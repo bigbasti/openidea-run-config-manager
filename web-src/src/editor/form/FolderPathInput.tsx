@@ -9,6 +9,7 @@ interface Warning {
 interface Props {
   id?: string;
   ariaLabel?: string;
+  ariaRequired?: true;
   value: string;
   onChange: (next: string) => void;
   onPick: () => void;
@@ -23,13 +24,14 @@ interface Props {
 }
 
 // A path field with the folder button inside its frame, like the IDE's TextFieldWithBrowseButton.
-export function FolderPathInput({ id, ariaLabel, value, onChange, onPick, onFocus, onBlur, warning, onApplySuggestion }: Props) {
+export function FolderPathInput({ id, ariaLabel, ariaRequired, value, onChange, onPick, onFocus, onBlur, warning, onApplySuggestion }: Props) {
   return (
     <>
       <div className="rcm-input-group">
         <input
           id={id}
           aria-label={ariaLabel}
+          aria-required={ariaRequired}
           value={value}
           onChange={e => onChange(e.target.value)}
           placeholder="(workspace folder)"

@@ -15,6 +15,7 @@ interface Props {
   options: SelectOption[];
   placeholder?: string;
   ariaLabel?: string;
+  ariaRequired?: true;
   onChange: (next: string) => void;
   onFocus?: () => void;
   onBlur?: () => void;
@@ -41,7 +42,7 @@ interface Props {
 // Kept backward-compatible with the previous plain {value, label} option
 // shape — if `group` is absent on every option we render an ungrouped
 // filterable list.
-export function SelectOrCustom({ value, options, placeholder, ariaLabel, onChange, onFocus, onBlur }: Props) {
+export function SelectOrCustom({ value, options, placeholder, ariaLabel, ariaRequired, onChange, onFocus, onBlur }: Props) {
   const storedIsOption = options.some(o => o.value === value);
   const [customMode, setCustomMode] = useState(!storedIsOption && value !== '');
   const [open, setOpen] = useState(false);
@@ -104,6 +105,7 @@ export function SelectOrCustom({ value, options, placeholder, ariaLabel, onChang
         <input
           value={value}
           aria-label={ariaLabel}
+          aria-required={ariaRequired}
           placeholder={placeholder ?? 'Enter custom value'}
           onChange={e => onChange(e.target.value)}
           onFocus={onFocus}
@@ -124,6 +126,7 @@ export function SelectOrCustom({ value, options, placeholder, ariaLabel, onChang
       <SelectBox>
       <select
         aria-label={ariaLabel}
+        aria-required={ariaRequired}
         value={storedIsOption ? value : ''}
         onChange={e => {
           if (e.target.value === '__custom__') setCustomMode(true);
@@ -182,7 +185,9 @@ export function SelectOrCustom({ value, options, placeholder, ariaLabel, onChang
         <button
           type="button"
           className="rcm-combo"
+          role="combobox"
           aria-label={ariaLabel}
+          aria-required={ariaRequired}
           aria-haspopup="listbox"
           aria-expanded={open}
           onClick={() => setOpen(o => !o)}

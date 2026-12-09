@@ -52,7 +52,7 @@ export function fieldId(key: string): string {
 export function FieldMarks({ field, pending }: { field: FormField; pending?: Set<string> }) {
   return (
     <>
-      {field.required && <span className="rcm-req" title="Required" aria-label="Required">*</span>}
+      {field.required && <span className="rcm-req" title="Required" aria-hidden="true">*</span>}
       {pending?.has(field.key) && <span className="rcm-pending" title="Detecting…"><Glyph name="loader" className="rcm-spin" /></span>}
     </>
   );
@@ -152,6 +152,7 @@ export function FieldControl({ field, values, pending, onChange, onPickFolder, o
           {renderInput(field, v, set, {
             id: fieldId(field.key),
             ariaLabel: hasLabelableControl(field) ? undefined : field.label,
+            ariaRequired: field.required ? true : undefined,
             onPickFolder,
             focus,
             blur,
@@ -268,6 +269,8 @@ interface RenderHandlers {
   id: string;
   /** The accessible name when no `<label htmlFor>` names the control. */
   ariaLabel?: string;
+  /** `aria-required` of the control: the visible `*` mark is hidden from assistive technology. */
+  ariaRequired?: true;
   onPickFolder?: () => void;
   focus: () => void;
   blur: () => void;
@@ -291,6 +294,7 @@ function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderH
         <input
           id={h.id}
           aria-label={h.ariaLabel}
+          aria-required={h.ariaRequired}
           value={v ?? ''}
           placeholder={field.placeholder ?? ''}
           onChange={e => set(e.target.value)}
@@ -311,6 +315,7 @@ function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderH
             rows={field.rows ?? 3}
             language={field.language}
             ariaLabel={h.ariaLabel ?? field.label}
+            ariaRequired={h.ariaRequired}
             onChange={set}
             onFocus={h.focus}
             onBlur={h.blur}
@@ -321,6 +326,7 @@ function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderH
         <textarea
           id={h.id}
           aria-label={h.ariaLabel}
+          aria-required={h.ariaRequired}
           value={v ?? ''}
           placeholder={field.placeholder ?? ''}
           rows={field.rows ?? 3}
@@ -335,6 +341,7 @@ function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderH
         <input
           id={h.id}
           aria-label={h.ariaLabel}
+          aria-required={h.ariaRequired}
           type="number"
           className="rcm-number"
           value={v ?? ''}
@@ -348,7 +355,8 @@ function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderH
     case 'select':
       return (
         <SelectBox>
-          <select id={h.id} aria-label={h.ariaLabel} value={v ?? ''} onChange={e => set(e.target.value)} onFocus={h.focus} onBlur={h.blur}>
+          <select id={h.id} aria-label={h.ariaLabel}
+          aria-required={h.ariaRequired} value={v ?? ''} onChange={e => set(e.target.value)} onFocus={h.focus} onBlur={h.blur}>
             {field.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
         </SelectBox>
@@ -383,6 +391,7 @@ function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderH
         <label className="rcm-check">
           <input
             type="checkbox"
+            aria-required={h.ariaRequired}
             checked={Boolean(v)}
             onChange={e => set(e.target.checked)}
             onFocus={h.focus}
@@ -429,6 +438,7 @@ function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderH
         <FolderPathInput
           id={h.id}
           ariaLabel={h.ariaLabel}
+          ariaRequired={h.ariaRequired}
           value={v ?? ''}
           onChange={set}
           onPick={() => h.onPickFolder?.()}

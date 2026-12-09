@@ -161,6 +161,25 @@ describe("editor dialog layout", () => {
     expect(row.querySelector(".rcm-pending")).toBeTruthy();
   });
 
+  it("required_fields_tell_assistive_technology", async () => {
+    await open("custom-command", custom());
+    expect(screen.getByLabelText("Name").getAttribute("aria-required")).toBe("true");
+    expect(screen.getByLabelText("Project path").getAttribute("aria-required")).toBeNull();
+  });
+
+  it("a_required_select_tells_assistive_technology", async () => {
+    await open("npm", { ...base, name: "Web", type: "npm", typeOptions: { scriptName: "start", packageManager: "npm" } }, golden("npm"));
+    const script = screen.getByLabelText("Script");
+    expect(script.tagName).toBe("SELECT");
+    expect(script.getAttribute("aria-required")).toBe("true");
+  });
+
+  it("paired_fields_tell_assistive_technology_which_is_required", async () => {
+    await open("http-request", { ...base, name: "H", type: "http-request", typeOptions: { method: "GET", url: "" } }, golden("http-request"));
+    expect(screen.getByLabelText("URL").getAttribute("aria-required")).toBe("true");
+    expect(screen.getByLabelText("Method").getAttribute("aria-required")).toBeNull();
+  });
+
   it("checkboxes_keep_their_spinner", async () => {
     const { container } = await open("custom-command", custom());
     deliver({ cmd: "schemaUpdate", kind: "custom-command", context: { dependencyOptions: [] }, pending: ["closeTerminalOnExit"] });

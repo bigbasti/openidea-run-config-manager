@@ -54,7 +54,7 @@ describe("escape in page popups", () => {
   it("closes_the_select_option_list_only", () => {
     const options = [{ value: "build", label: "build", group: "Build" }, { value: "test", label: "test", group: "Verify" }];
     render(<SelectOrCustom value="" options={options} ariaLabel="Task" onChange={() => {}} />);
-    const trigger = screen.getByRole("button", { name: "Task" });
+    const trigger = screen.getByRole("combobox", { name: "Task" });
     fireEvent.click(trigger);
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(escape(trigger)).toBe(false);
@@ -64,6 +64,6 @@ describe("escape in page popups", () => {
   it("is_left_to_the_ide_when_no_popup_is_open", () => {
     const options = [{ value: "build", label: "build", group: "Build" }];
     render(<SelectOrCustom value="" options={options} ariaLabel="Task" onChange={() => {}} />);
-    expect(escape(screen.getByRole("button", { name: "Task" }))).toBe(true);
+    expect(escape(screen.getByRole("combobox", { name: "Task" }))).toBe(true);
   });
 });

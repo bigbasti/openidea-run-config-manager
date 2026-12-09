@@ -10,6 +10,7 @@ interface Props {
   placeholder?: string;
   language: CodeLang;
   ariaLabel?: string;
+  ariaRequired?: true;
 }
 
 // Syntax-highlighted multiline editor. Uses the classic two-layer
@@ -21,7 +22,7 @@ interface Props {
 // short (typical request body, a few-line assert script). Bringing in
 // a full editor would add hundreds of KB to the webview bundle for a
 // minor visual lift.
-export function CodeTextarea({ value, onChange, onFocus, onBlur, rows = 6, placeholder, language, ariaLabel }: Props) {
+export function CodeTextarea({ value, onChange, onFocus, onBlur, rows = 6, placeholder, language, ariaLabel, ariaRequired }: Props) {
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const preRef = useRef<HTMLPreElement | null>(null);
 
@@ -57,6 +58,7 @@ export function CodeTextarea({ value, onChange, onFocus, onBlur, rows = 6, place
         ref={taRef}
         className="rcm-code"
         aria-label={ariaLabel}
+        aria-required={ariaRequired}
         value={value}
         onChange={e => onChange(e.target.value)}
         onFocus={onFocus}
