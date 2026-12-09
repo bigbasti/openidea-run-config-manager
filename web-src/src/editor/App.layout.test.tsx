@@ -140,6 +140,34 @@ describe("editor dialog layout", () => {
     expect(group("Advanced").getAttribute("aria-expanded")).toBe("true");
   });
 
+  it("a_field_error_reopens_its_group_on_every_save_attempt", async () => {
+    await open("custom-command", custom());
+    const errors = { cmd: "fieldErrors", errors: [{ fieldKey: "env", message: "Bad key." }] };
+    deliver(errors);
+    fireEvent.click(group("Advanced"));
+    expect(group("Advanced").getAttribute("aria-expanded")).toBe("false");
+    deliver(errors);
+    expect(group("Advanced").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("paired_fields_keep_their_required_marks_and_spinners", async () => {
+    const { container } = await open("http-request", { ...base, name: "H", type: "http-request", typeOptions: { method: "GET", url: "" } }, golden("http-request"));
+    deliver({ cmd: "schemaUpdate", kind: "http-request", context: golden("http-request"), pending: ["typeOptions.method"] });
+    const row = container.querySelector(".rcm-field[data-key='typeOptions.url']") as HTMLElement;
+    const labels = [...row.querySelectorAll(".rcm-label label")].map((l) => l.getAttribute("for"));
+    expect(labels).toEqual(["rcm-f-typeOptions-method", "rcm-f-typeOptions-url"]);
+    expect(screen.getByLabelText("Method").tagName).toBe("SELECT");
+    expect(row.querySelectorAll(".rcm-req")).toHaveLength(1); // URL is required, Method is not
+    expect(row.querySelector(".rcm-pending")).toBeTruthy();
+  });
+
+  it("checkboxes_keep_their_spinner", async () => {
+    const { container } = await open("custom-command", custom());
+    deliver({ cmd: "schemaUpdate", kind: "custom-command", context: { dependencyOptions: [] }, pending: ["closeTerminalOnExit"] });
+    const row = container.querySelector(".rcm-field[data-key='closeTerminalOnExit']") as HTMLElement;
+    expect(row.querySelector(".rcm-check .rcm-pending")).toBeTruthy();
+  });
+
   it("icon_buttons_have_accessible_labels_and_tooltips", async () => {
     const { container } = await open("custom-command", custom({ env: { MODE: "dev" } }));
     const icons = [...container.querySelectorAll<HTMLButtonElement>(".rcm-icon-btn")];

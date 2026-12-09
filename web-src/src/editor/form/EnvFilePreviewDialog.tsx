@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 interface Props {
   filePath: string;
@@ -23,6 +23,17 @@ export function EnvFilePreviewDialog({ filePath, variables, onClose }: Props) {
     if (next.has(k)) next.delete(k); else next.add(k);
     return next;
   });
+
+  // Escape closes this preview only; preventDefault keeps the IDE from closing the whole dialog.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
   return (
     <div

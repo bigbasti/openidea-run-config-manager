@@ -25,7 +25,7 @@ export function InspectDialog({ title, value, onClose }: Props) {
       <div className="inspect-dialog" onClick={e => e.stopPropagation()}>
         <div className="inspect-header">
           <h3 style={{ margin: 0 }}>Inspect: {title}</h3>
-          <IconButton icon="circle-slash" label="Close" onClick={onClose} />
+          <IconButton icon="close" label="Close" onClick={onClose} />
         </div>
         {tokens.length === 0 ? (
           <p className="empty">(empty)</p>

@@ -6,17 +6,21 @@ import { Glyph } from '../../tree/icons';
 interface Props {
   title: string;
   defaultOpen: boolean;
-  /** Opens the group (e.g. a field inside has an error); the user can close it again. */
-  forceOpen?: boolean;
+  /**
+   * Opens the group whenever it changes to a new value that is not `undefined`: pass the field
+   * errors of each save attempt that hit a field inside, and every such attempt opens it again
+   * (the user can still close it in between).
+   */
+  revealOn?: unknown;
   children: ReactNode;
 }
 
-export function Collapsible({ title, defaultOpen, forceOpen, children }: Props) {
+export function Collapsible({ title, defaultOpen, revealOn, children }: Props) {
   const [open, setOpen] = useState(defaultOpen);
   const id = useId();
   useEffect(() => {
-    if (forceOpen) setOpen(true);
-  }, [forceOpen]);
+    if (revealOn !== undefined) setOpen(true);
+  }, [revealOn]);
   return (
     <section className="rcm-group" data-open={open ? '' : undefined}>
       <button

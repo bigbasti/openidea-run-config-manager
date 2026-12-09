@@ -71,17 +71,25 @@ export function SelectOrCustom({ value, options, placeholder, ariaLabel, onChang
   const containerRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
 
-  // Close on outside click.
+  // Close on outside click, and on Escape wherever the focus is. That Escape stays with the page
+  // (preventDefault), so the IDE does not close the whole dialog.
   useEffect(() => {
     if (!open) return;
+    const close = () => { setOpen(false); setFilter(''); };
     const onDown = (e: MouseEvent) => {
-      if (!containerRef.current?.contains(e.target as Node)) {
-        setOpen(false);
-        setFilter('');
-      }
+      if (!containerRef.current?.contains(e.target as Node)) close();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      close();
     };
     window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [open]);
 
   // Auto-focus the filter input when the popup opens.

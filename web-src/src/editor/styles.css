@@ -646,3 +646,30 @@ input.rcm-cell:not([type="checkbox"]):focus { box-shadow: inset 0 0 0 1px var(--
 }
 .inspect-token code { font-family: var(--rcm-mono); word-break: break-all; }
 .empty { color: var(--rcm-fg-muted); }
+
+/* ---- popups placed on the page body (suggestion lists) ---- */
+
+.rcm-popup {
+  z-index: 1100;
+  overflow: auto;
+  padding: 4px;
+  background: var(--rcm-bg-elevated);
+  color: var(--rcm-fg);
+  border: 1px solid var(--rcm-border);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px color-mix(in srgb, CanvasText 18%, transparent);
+}
+.rcm-popup-item {
+  display: block;
+  width: 100%;
+  height: var(--rcm-h-row);
+  padding: 0 8px;
+  border-radius: var(--rcm-radius);
+  text-align: left;
+  white-space: nowrap;
+  font-size: var(--rcm-fs-small);
+}
+.rcm-popup-item:hover { background: var(--rcm-bg-selected); }
+.rcm-pair-label { flex-wrap: wrap; }
+.rcm-pair-label-part { display: inline-flex; align-items: center; gap: 4px; }
+.rcm-pair-sep { margin: 0 2px; color: var(--rcm-fg-muted); }

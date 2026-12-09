@@ -1,85 +1,96 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 
 interface Props {
   items: string[];
+  /** Names the list for assistive technology. */
+  label: string;
+  /** The element the list opens under (or above, when there is no room below). */
+  anchor: HTMLElement;
   onSelect: (item: string) => void;
   onClose: () => void;
 }
 
-// Generic suggestion dropdown. Renders absolutely positioned relative to
-// its nearest `position: relative` parent (the caller wraps the trigger
-// button in such a container). Closes when the user clicks outside or
-// picks an item.
-export function SuggestionDropdown({ items, onSelect, onClose }: Props) {
-  const ref = useRef<HTMLDivElement>(null);
+const MAX_HEIGHT = 240;
+const GAP = 2;
 
-  // Close on outside mousedown. Using mousedown (not click) so the
-  // dismissal fires before a potential focusout on the input, which keeps
-  // the interaction order consistent.
-  useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        onClose();
-      }
+/** Where the list goes: under the anchor, or above it when below has less room than above. */
+function placement(anchor: HTMLElement): CSSProperties {
+  const r = anchor.getBoundingClientRect();
+  const below = window.innerHeight - r.bottom - GAP;
+  const above = r.top - GAP;
+  const up = below < MAX_HEIGHT && above > below;
+  return {
+    position: 'fixed',
+    left: r.left,
+    minWidth: r.width,
+    maxHeight: Math.max(80, Math.min(MAX_HEIGHT, up ? above : below)),
+    ...(up ? { bottom: window.innerHeight - r.top + GAP } : { top: r.bottom + GAP }),
+  };
+}
+
+// Generic suggestion dropdown. Rendered in a portal on the page's body with `position: fixed`,
+// placed from the anchor, so the tables' scrolling and clipping never cut it off. Closes when the
+// user clicks outside, picks an item, or presses Escape (which then stays with the page, so the
+// IDE does not close the whole dialog).
+export function SuggestionDropdown({ items, label, anchor, onSelect, onClose }: Props) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [style, setStyle] = useState<CSSProperties>(() => placement(anchor));
+
+  // Follow the anchor when the form scrolls or the dialog is resized.
+  useLayoutEffect(() => {
+    const place = () => setStyle(placement(anchor));
+    place();
+    window.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
+    return () => {
+      window.removeEventListener('scroll', place, true);
+      window.removeEventListener('resize', place);
     };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [onClose]);
+  }, [anchor]);
+
+  // Close on outside mousedown (not click), so the dismissal fires before a focusout on the input.
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (!ref.current?.contains(t) && !anchor.contains(t)) onClose();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      onClose();
+    };
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [onClose, anchor]);
 
   if (items.length === 0) return null;
 
-  return (
-    <div
-      ref={ref}
-      style={{
-        position: 'absolute',
-        top: '100%',
-        left: 0,
-        zIndex: 100,
-        minWidth: '100%',
-        background: 'var(--vscode-dropdown-background)',
-        color: 'var(--vscode-dropdown-foreground)',
-        border: '1px solid var(--vscode-dropdown-border)',
-        borderRadius: 4,
-        boxShadow: '0 2px 8px rgba(0,0,0,0.3)',
-        // Nudge down 2px so the dropdown doesn't overlap the button border
-        marginTop: 2,
-      }}
-    >
+  return createPortal(
+    <div ref={ref} className="rcm-popup" role="listbox" aria-label={label} data-enter-local="" style={style}>
       {items.map((item, index) => (
         <button
           key={`${index}-${item}`}
           type="button"
+          role="option"
+          aria-selected={false}
+          className="rcm-popup-item"
           onMouseDown={e => {
-            // Prevent the document mousedown handler from firing first
-            // (which would close the dropdown before onSelect runs).
+            // Before the document mousedown handler, which would close the list first.
             e.stopPropagation();
+            e.preventDefault();
             onSelect(item);
             onClose();
-          }}
-          style={{
-            display: 'block',
-            width: '100%',
-            textAlign: 'left',
-            padding: '4px 10px',
-            background: 'transparent',
-            color: 'inherit',
-            border: 'none',
-            cursor: 'pointer',
-            fontSize: '0.95em',
-            whiteSpace: 'nowrap',
-          }}
-          onMouseEnter={e => {
-            (e.currentTarget as HTMLButtonElement).style.background =
-              'var(--vscode-list-hoverBackground)';
-          }}
-          onMouseLeave={e => {
-            (e.currentTarget as HTMLButtonElement).style.background = 'transparent';
           }}
         >
           {item}
         </button>
       ))}
-    </div>
+    </div>,
+    document.body,
   );
 }

@@ -48,16 +48,40 @@ export function fieldId(key: string): string {
   return `rcm-f-${key.replace(/[^A-Za-z0-9_-]/g, '-')}`;
 }
 
-/** The label column of a field row: label, a subtle required mark and the detecting spinner. */
+/** The subtle required mark and the "Detecting…" spinner that follow a field's label. */
+export function FieldMarks({ field, pending }: { field: FormField; pending?: Set<string> }) {
+  return (
+    <>
+      {field.required && <span className="rcm-req" title="Required" aria-label="Required">*</span>}
+      {pending?.has(field.key) && <span className="rcm-pending" title="Detecting…"><Glyph name="loader" className="rcm-spin" /></span>}
+    </>
+  );
+}
+
+/** The label column of a field row: the label with its marks. */
 export function FieldLabel({ field, pending, htmlFor }: { field: FormField; pending?: Set<string>; htmlFor?: string }) {
-  const isPending = pending?.has(field.key) ?? false;
   return (
     <div className="rcm-label">
-      <label htmlFor={htmlFor}>
-        {field.label}
-        {field.required && <span className="rcm-req" title="Required" aria-label="Required">*</span>}
-      </label>
-      {isPending && <span className="rcm-pending" title="Detecting…"><Glyph name="loader" className="rcm-spin" /></span>}
+      <label htmlFor={htmlFor}>{field.label}</label>
+      <FieldMarks field={field} pending={pending} />
+    </div>
+  );
+}
+
+/**
+ * The label column of two fields sharing a row (`inlineWith`): both labels, each with its marks,
+ * in the order of their controls.
+ */
+export function PairLabel({ fields, pending }: { fields: [FormField, FormField]; pending?: Set<string> }) {
+  return (
+    <div className="rcm-label rcm-pair-label">
+      {fields.map((f, i) => (
+        <span key={f.key} className="rcm-pair-label-part">
+          {i > 0 && <span className="rcm-pair-sep" aria-hidden="true">/</span>}
+          <label htmlFor={fieldId(f.key)}>{f.label}</label>
+          <FieldMarks field={f} pending={pending} />
+        </span>
+      ))}
     </div>
   );
 }
@@ -92,11 +116,8 @@ export function Field(props: Props) {
   );
 }
 
-/**
- * The control column of a field. `bare`: the field shares a row with a partner (`inlineWith`), so
- * its control names itself with `aria-label` instead of a label in the label column.
- */
-export function FieldControl({ field, values, onChange, onPickFolder, onFocusField, onFieldAction, busyActionId, pathWarnings, onValidatePath, fieldErrors, envFileStatus, onAddEnvFile, bare }: Props & { bare?: boolean }) {
+/** The control column of a field: control, inline actions, error, warning and the action row. */
+export function FieldControl({ field, values, pending, onChange, onPickFolder, onFocusField, onFieldAction, busyActionId, pathWarnings, onValidatePath, fieldErrors, envFileStatus, onAddEnvFile }: Props) {
   const [inspectOpen, setInspectOpen] = useState(false);
   if (!isFieldVisible(field, values)) return null;
 
@@ -130,7 +151,7 @@ export function FieldControl({ field, values, onChange, onPickFolder, onFocusFie
         <div className="rcm-control-main">
           {renderInput(field, v, set, {
             id: fieldId(field.key),
-            ariaLabel: bare || !hasLabelableControl(field) ? field.label : undefined,
+            ariaLabel: hasLabelableControl(field) ? undefined : field.label,
             onPickFolder,
             focus,
             blur,
@@ -139,6 +160,7 @@ export function FieldControl({ field, values, onChange, onPickFolder, onFocusFie
             envFileStatus,
             onAddEnvFile,
             trailing: field.kind === 'text' ? inspect : null,
+            marks: <FieldMarks field={field} pending={pending} />,
           })}
         </div>
         {field.kind !== 'text' && inspect}
@@ -258,6 +280,8 @@ interface RenderHandlers {
   onAddEnvFile?: () => void;
   /** Icon buttons drawn inside a text field's frame (e.g. Inspect). */
   trailing?: ReactNode;
+  /** The required mark and spinner, for a control that carries its own label (checkbox). */
+  marks?: ReactNode;
 }
 
 function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderHandlers) {
@@ -365,6 +389,7 @@ function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderH
             onBlur={h.blur}
           />
           <span>{field.label}</span>
+          {h.marks}
         </label>
       );
     case 'kv':

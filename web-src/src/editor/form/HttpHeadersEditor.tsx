@@ -51,7 +51,7 @@ function sameList(a: KvListRow[], b: KvListRow[]): boolean {
 }
 
 // Which dropdown is currently open. Only one at a time.
-type OpenDropdown = { rowId: number; which: 'key' | 'value' } | null;
+type OpenDropdown = { rowId: number; which: 'key' | 'value'; anchor: HTMLElement } | null;
 
 export function HttpHeadersEditor({ label, value, onChange, onFocus, onBlur }: Props) {
   const [selected, setSelected] = useState<number | null>(null);
@@ -95,11 +95,13 @@ export function HttpHeadersEditor({ label, value, onChange, onFocus, onBlur }: P
     focusLastRow(tableRef);
   };
 
-  const toggleDropdown = (rowId: number, which: 'key' | 'value') => {
+  // The list opens from the cell (input + button) it belongs to.
+  const toggleDropdown = (rowId: number, which: 'key' | 'value', from: HTMLElement) => {
+    const anchor = (from.closest('.rcm-cell-group') as HTMLElement | null) ?? from;
     setOpenDropdown(prev =>
       prev?.rowId === rowId && prev.which === which
         ? null
-        : { rowId, which },
+        : { rowId, which, anchor },
     );
   };
 
@@ -142,9 +144,11 @@ export function HttpHeadersEditor({ label, value, onChange, onFocus, onBlur }: P
                   onFocus={onFocus}
                   onBlur={onBlur}
                 />
-                <IconButton icon="sparkle" label="Pick a common header name" expanded={keyDropdownOpen} onClick={() => toggleDropdown(row.id, 'key')} />
+                <IconButton icon="sparkle" label="Pick a common header name" expanded={keyDropdownOpen} onClick={e => toggleDropdown(row.id, 'key', e.currentTarget)} />
                 {keyDropdownOpen && (
                   <SuggestionDropdown
+                    label="Header name suggestions"
+                    anchor={openDropdown!.anchor}
                     items={COMMON_HEADERS}
                     onSelect={item => updateKey(row.id, item)}
                     onClose={closeDropdown}
@@ -163,10 +167,12 @@ export function HttpHeadersEditor({ label, value, onChange, onFocus, onBlur }: P
                 />
                 {/* Only when there are suggestions for this header's name. */}
                 {valueSuggestions.length > 0 && (
-                  <IconButton icon="sparkle" label={`Pick a common value for ${row.key}`} expanded={valueDropdownOpen} onClick={() => toggleDropdown(row.id, 'value')} />
+                  <IconButton icon="sparkle" label={`Pick a common value for ${row.key}`} expanded={valueDropdownOpen} onClick={e => toggleDropdown(row.id, 'value', e.currentTarget)} />
                 )}
                 {valueDropdownOpen && (
                   <SuggestionDropdown
+                    label="Header value suggestions"
+                    anchor={openDropdown!.anchor}
                     items={valueSuggestions}
                     onSelect={item => updateValue(row.id, item)}
                     onClose={closeDropdown}

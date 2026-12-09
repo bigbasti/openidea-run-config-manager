@@ -2,7 +2,7 @@ import { useMemo, type ReactElement } from 'react';
 import type { FormSchema, FormField } from '../shared/formSchema';
 import type { RunConfig } from '../shared/types';
 import { buildCommandPreview } from '../shared/buildCommandPreview';
-import { Field, FieldControl, FieldLabel, fieldId } from './form/Field';
+import { Field, FieldControl, PairLabel } from './form/Field';
 import type { EnvFileStatus } from './form/EnvFileList';
 import { Collapsible } from './ui/Collapsible';
 import { advancedHasValues, isFieldVisible } from './fieldLogic';
@@ -42,15 +42,15 @@ export function ConfigForm({ schema, values, onChange, onPickFolder, onFocusFiel
     envFileStatus, onAddEnvFile,
   };
 
-  // Two fields on one row (`inlineWith`): the row is labelled by the expanding field; the small
-  // partner sits at its natural width beside it and names itself (aria-label). When either is
-  // hidden (`dependsOn`), the other is a normal row.
+  // Two fields on one row (`inlineWith`): both labels (with their required marks and spinners) in
+  // the label column, the small partner at its natural width beside the expanding one. When
+  // either is hidden (`dependsOn`), the other is a normal row.
   const pairRow = (small: FormField, big: FormField, smallFirst: boolean, extra?: Record<string, unknown>) => {
-    const smallCtl = <div key="s" className="rcm-pair-small"><FieldControl field={small} {...shared} {...(extra ?? {})} bare /></div>;
+    const smallCtl = <div key="s" className="rcm-pair-small"><FieldControl field={small} {...shared} {...(extra ?? {})} /></div>;
     const bigCtl = <div key="b" className="rcm-pair-big"><FieldControl field={big} {...shared} {...(extra ?? {})} /></div>;
     return (
       <div key={small.key + '+' + big.key} className="rcm-field" data-key={big.key}>
-        <FieldLabel field={big} pending={pending} htmlFor={fieldId(big.key)} />
+        <PairLabel fields={smallFirst ? [small, big] : [big, small]} pending={pending} />
         <div className="rcm-pair">{smallFirst ? [smallCtl, bigCtl] : [bigCtl, smallCtl]}</div>
       </div>
     );
@@ -80,9 +80,9 @@ export function ConfigForm({ schema, values, onChange, onPickFolder, onFocusFiel
     return out;
   };
 
-  // A field error opens the group that holds the field.
-  const typeError = schema.typeSpecific.some(f => fieldErrors?.has(f.key));
-  const advancedError = schema.advanced.some(f => fieldErrors?.has(f.key));
+  // Every save attempt rejected on a field opens the group that holds it: App sets a new
+  // `fieldErrors` map per attempt, which is the group's reveal signal.
+  const revealOn = (fields: FormField[]) => (fields.some(f => fieldErrors?.has(f.key)) ? fieldErrors : undefined);
 
   return (
     <div className="rcm-form">
@@ -90,12 +90,12 @@ export function ConfigForm({ schema, values, onChange, onPickFolder, onFocusFiel
         {renderFields(schema.common, { onPickFolder })}
       </div>
       {schema.typeSpecific.length > 0 && (
-        <Collapsible title="Run configuration" defaultOpen forceOpen={typeError}>
+        <Collapsible title="Run configuration" defaultOpen revealOn={revealOn(schema.typeSpecific)}>
           <div className="rcm-fields">{renderFields(schema.typeSpecific)}</div>
         </Collapsible>
       )}
       {schema.advanced.length > 0 && (
-        <Collapsible title="Advanced" defaultOpen={advancedHasValues(schema.advanced, vals)} forceOpen={advancedError}>
+        <Collapsible title="Advanced" defaultOpen={advancedHasValues(schema.advanced, vals)} revealOn={revealOn(schema.advanced)}>
           <div className="rcm-fields">{renderFields(schema.advanced)}</div>
         </Collapsible>
       )}

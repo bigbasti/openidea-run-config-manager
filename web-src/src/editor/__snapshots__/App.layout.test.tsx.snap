@@ -82,14 +82,14 @@ exports[`editor dialog layout > http-request form > matches_the_structure_snapsh
                   for="rcm-f-name"
                 >
                   Name
-                  <span
-                    aria-label="Required"
-                    class="rcm-req"
-                    title="Required"
-                  >
-                    *
-                  </span>
                 </label>
+                <span
+                  aria-label="Required"
+                  class="rcm-req"
+                  title="Required"
+                >
+                  *
+                </span>
               </div>
               <div
                 class="rcm-control"
@@ -147,12 +147,31 @@ exports[`editor dialog layout > http-request form > matches_the_structure_snapsh
                   data-key="typeOptions.url"
                 >
                   <div
-                    class="rcm-label"
+                    class="rcm-label rcm-pair-label"
                   >
-                    <label
-                      for="rcm-f-typeOptions-url"
+                    <span
+                      class="rcm-pair-label-part"
                     >
-                      URL
+                      <label
+                        for="rcm-f-typeOptions-method"
+                      >
+                        Method
+                      </label>
+                    </span>
+                    <span
+                      class="rcm-pair-label-part"
+                    >
+                      <span
+                        aria-hidden="true"
+                        class="rcm-pair-sep"
+                      >
+                        /
+                      </span>
+                      <label
+                        for="rcm-f-typeOptions-url"
+                      >
+                        URL
+                      </label>
                       <span
                         aria-label="Required"
                         class="rcm-req"
@@ -160,7 +179,7 @@ exports[`editor dialog layout > http-request form > matches_the_structure_snapsh
                       >
                         *
                       </span>
-                    </label>
+                    </span>
                   </div>
                   <div
                     class="rcm-pair"
@@ -181,7 +200,6 @@ exports[`editor dialog layout > http-request form > matches_the_structure_snapsh
                               class="rcm-select"
                             >
                               <select
-                                aria-label="Method"
                                 id="rcm-f-typeOptions-method"
                               >
                                 <option
@@ -927,14 +945,14 @@ exports[`editor dialog layout > npm form > matches_the_structure_snapshot 1`] = 
                   for="rcm-f-name"
                 >
                   Name
-                  <span
-                    aria-label="Required"
-                    class="rcm-req"
-                    title="Required"
-                  >
-                    *
-                  </span>
                 </label>
+                <span
+                  aria-label="Required"
+                  class="rcm-req"
+                  title="Required"
+                >
+                  *
+                </span>
               </div>
               <div
                 class="rcm-control"
@@ -1045,14 +1063,14 @@ exports[`editor dialog layout > npm form > matches_the_structure_snapshot 1`] = 
                       for="rcm-f-typeOptions-scriptName"
                     >
                       Script
-                      <span
-                        aria-label="Required"
-                        class="rcm-req"
-                        title="Required"
-                      >
-                        *
-                      </span>
                     </label>
+                    <span
+                      aria-label="Required"
+                      class="rcm-req"
+                      title="Required"
+                    >
+                      *
+                    </span>
                   </div>
                   <div
                     class="rcm-control"
@@ -1733,14 +1751,14 @@ exports[`editor dialog layout > spring-boot form > matches_the_structure_snapsho
                   for="rcm-f-name"
                 >
                   Name
-                  <span
-                    aria-label="Required"
-                    class="rcm-req"
-                    title="Required"
-                  >
-                    *
-                  </span>
                 </label>
+                <span
+                  aria-label="Required"
+                  class="rcm-req"
+                  title="Required"
+                >
+                  *
+                </span>
               </div>
               <div
                 class="rcm-control"
