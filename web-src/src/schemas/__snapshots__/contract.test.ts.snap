@@ -1,0 +1,171 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`golden detection contexts > 'custom-command' > the form built from the context matches the snapshot 1`] = `
+{
+  "advanced": [
+    {
+      "help": "Load environment variables from one or more \`.env\` files. Files are loaded fresh on every run, so editing a file takes effect without re-saving the config.
+
+Files are loaded **top-to-bottom** — when two files declare the same key, the later file wins. The "Environment variables" table below has the highest priority and overrides any values from \`.env\` files.
+
+**Merge order at launch:**
+- process env
+- \`.env\` files (top to bottom)
+- the table below
+- adapter overrides
+
+A missing file is highlighted in orange and skipped at run time (the launch continues).
+
+**Supported syntax:** \`KEY=value\`, \`# comments\`, single/double quotes, and a leading \`export \`. Inline \`\${OTHER}\` expansion is intentionally NOT supported — keep values literal.",
+      "key": "envFiles",
+      "kind": "envFileList",
+      "label": ".env files",
+    },
+    {
+      "examples": [
+        "NODE_ENV=production",
+        "DB_URL=\${DB_URL}",
+        "DEBUG=app:*",
+      ],
+      "help": "Merged on top of inherited env. Supports \`\${VAR}\` and \`\${env:VAR}\` (environment variables), \`\${workspaceFolder}\`, \`\${userHome}\`, and \`\${cwd}\` / \`\${projectPath}\`. Unresolved variables expand to an empty string at launch.",
+      "key": "env",
+      "kind": "kv",
+      "label": "Environment variables",
+    },
+    {
+      "help": "Configurations that must be started before this one.
+
+The runner walks the list **in order** — each dependency is started and waited on until it reaches a running state, then the delay (in seconds) elapses, then the next step runs.
+
+Recursive: a dependency with its own dependencies triggers them first. Cycles are detected at run time.",
+      "key": "dependsOn",
+      "kind": "dependencyList",
+      "label": "Depends on",
+      "options": [],
+    },
+    {
+      "help": "When **enabled** (default), the integrated terminal closes automatically once the process exits — either naturally or via the Stop button.
+
+When **disabled**, the terminal lingers after the process ends so you can scroll back through the logs; press any key to dismiss it.
+
+Useful for diagnosing crashes — the typical case where stopping a config blanked out the terminal before you could read the error.",
+      "inlineLabel": true,
+      "key": "closeTerminalOnExit",
+      "kind": "boolean",
+      "label": "Close terminal as soon as process ends",
+    },
+  ],
+  "common": [
+    {
+      "examples": [
+        "Seed DB",
+        "Rebuild assets",
+        "Deploy to staging",
+      ],
+      "help": "Display name shown in the sidebar.",
+      "key": "name",
+      "kind": "text",
+      "label": "Name",
+      "placeholder": "My Script",
+      "required": true,
+    },
+    {
+      "examples": [
+        "",
+        "backend",
+        "tools/scripts",
+      ],
+      "help": "Path to the project the command belongs to. Used as the default working directory if "Working directory" below is blank.",
+      "key": "projectPath",
+      "kind": "folderPath",
+      "label": "Project path",
+      "relativeTo": "workspaceFolder",
+    },
+  ],
+  "typeSpecific": [
+    {
+      "examples": [
+        "./scripts/seed.sh --profile dev",
+        "docker compose up -d && docker compose logs -f api",
+        "node build/gen.js > dist/output.json",
+        "pytest tests/ -k "not slow"",
+      ],
+      "help": "The command to run. The whole string is passed through a shell, so operators like \`&&\`, \`|\`, \`>\`, globs (\`*.txt\`), and shell variables (\`$FOO\`) all work.
+
+Use \`\${workspaceFolder}\` / \`\${env:FOO}\` for cross-environment paths.
+
+Supports \`\${VAR}\` and \`\${env:VAR}\` (environment variables), \`\${workspaceFolder}\`, \`\${userHome}\`, and \`\${cwd}\` / \`\${projectPath}\`. Unresolved variables expand to an empty string at launch.",
+      "inspectable": true,
+      "key": "typeOptions.command",
+      "kind": "textarea",
+      "label": "Command",
+      "placeholder": "./scripts/seed.sh --profile dev",
+      "required": true,
+      "rows": 3,
+    },
+    {
+      "examples": [
+        "",
+        "scripts",
+        "\${workspaceFolder}/tools",
+      ],
+      "help": "Where the command runs. Leave blank to use the project path above. Supports \`\${VAR}\` and \`\${env:VAR}\` (environment variables), \`\${workspaceFolder}\`, \`\${userHome}\`, and \`\${cwd}\` / \`\${projectPath}\`. Unresolved variables expand to an empty string at launch.",
+      "key": "typeOptions.cwd",
+      "kind": "folderPath",
+      "label": "Working directory (optional)",
+      "relativeTo": "workspaceFolder",
+    },
+    {
+      "help": "Which shell interprets the command. **Default** picks \`$SHELL\` on Unix, \`COMSPEC\` on Windows.
+
+Pin to a specific shell when your script relies on shell-specific features.
+
+PowerShell scripts on mixed teams: pick \`pwsh\` to force PowerShell 7+ regardless of the user's default.",
+      "key": "typeOptions.shell",
+      "kind": "select",
+      "label": "Shell",
+      "options": [
+        {
+          "label": "Default ($SHELL / COMSPEC)",
+          "value": "default",
+        },
+        {
+          "label": "bash",
+          "value": "bash",
+        },
+        {
+          "label": "sh (POSIX)",
+          "value": "sh",
+        },
+        {
+          "label": "zsh",
+          "value": "zsh",
+        },
+        {
+          "label": "PowerShell Core (pwsh)",
+          "value": "pwsh",
+        },
+        {
+          "label": "cmd.exe",
+          "value": "cmd",
+        },
+      ],
+    },
+    {
+      "help": "When **enabled**, VS Code owns the terminal and your script can read from stdin, receive \`Ctrl+C\`, display interactive prompts, and redraw (spinners, TUIs). Output prettification (colored log levels, clickable paths) is **disabled** in this mode.
+
+Leave **off** for scripts that just print output — they get the prettifier plus output-channel logging.",
+      "key": "typeOptions.interactive",
+      "kind": "boolean",
+      "label": "Interactive (stdin, Ctrl+C)",
+    },
+    {
+      "help": "Sets FORCE_COLOR=1 / CLICOLOR_FORCE=1 so libraries that auto-detect TTY don't strip ANSI codes.",
+      "inlineLabel": true,
+      "key": "typeOptions.colorOutput",
+      "kind": "boolean",
+      "label": "Force colored output",
+    },
+  ],
+}
+`;
