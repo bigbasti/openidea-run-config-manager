@@ -114,6 +114,8 @@ enum Stage {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Orch {
+    /// The root configuration's id (`grp:<path>` for a group run): one chain per id at a time.
+    id: String,
     steps: Vec<Step>,
     cur: usize,
     stage: Stage,
@@ -124,30 +126,47 @@ struct Orch {
     group: bool,
 }
 
-fn key(root: &str) -> String {
-    format!("orch/{}", fnv1a64_hex(root))
+fn prefix(root: &str) -> String {
+    format!("orch/{}/", fnv1a64_hex(root))
 }
 
-fn load(root: &str) -> Option<Orch> {
-    serde_json::from_str(&host::storage::get(&key(root)).ok().flatten()?).ok()
+fn key(root: &str, id: &str) -> String {
+    format!("{}{}", prefix(root), fnv1a64_hex(id))
+}
+
+fn load(root: &str, id: &str) -> Option<Orch> {
+    serde_json::from_str(&host::storage::get(&key(root, id)).ok().flatten()?).ok()
+}
+
+fn load_all(root: &str) -> Vec<Orch> {
+    host::storage::keys(&prefix(root))
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|k| serde_json::from_str(&host::storage::get(k).ok().flatten()?).ok())
+        .collect()
 }
 
 fn save(root: &str, o: &Orch) {
     if let Ok(t) = serde_json::to_string(o) {
-        let _ = host::storage::set(&key(root), &t);
+        let _ = host::storage::set(&key(root, &o.id), &t);
     }
 }
 
-fn clear(root: &str) {
-    let _ = host::storage::delete(&key(root));
+/// Removes the chain and its pending timers.
+fn clear(root: &str, o: &Orch) {
+    let _ = host::storage::delete(&key(root, &o.id));
+    for step in 0..=o.cur {
+        host::cancel_schedule(&step_timer(root, &o.id, step));
+        host::cancel_schedule(&timeout_timer(root, &o.id, step));
+    }
 }
 
-fn step_timer(root: &str, step: usize) -> String {
-    format!("orch:{}:{step}", fnv1a64_hex(root))
+fn step_timer(root: &str, id: &str, step: usize) -> String {
+    format!("orch:{}:{}:{step}", fnv1a64_hex(root), fnv1a64_hex(id))
 }
 
-fn timeout_timer(root: &str, step: usize) -> String {
-    format!("orch:{}:t{step}", fnv1a64_hex(root))
+fn timeout_timer(root: &str, id: &str, step: usize) -> String {
+    format!("orch:{}:{}:t{step}", fnv1a64_hex(root), fnv1a64_hex(id))
 }
 
 fn configs_of(project: &Project) -> Result<Vec<RunConfig>, String> {
@@ -193,23 +212,25 @@ pub fn start_with_deps(project: &Project, config_id: &str) -> Result<String, Str
     if st.get(config_id).is_some_and(RunRecord::is_active) {
         return Err("already running".into());
     }
-    // A dependency that is up already is not restarted and its delay does not apply.
+    // A dependency that is up already is not restarted and its delay does not apply. One that is
+    // starting (maybe for another chain) is not restarted either, but still awaited.
     let steps: Vec<Step> = steps
         .into_iter()
-        .filter(|(id, _)| !st.get(id).is_some_and(RunRecord::is_active))
+        .filter(|(id, _)| !st.get(id).is_some_and(ready))
         .map(|(id, delay)| Step { id, delay })
         .collect();
     if steps.is_empty() {
         return controller::start(project, config_id);
     }
     let subject = name_of(&configs, config_id);
-    begin(project, &root, &configs, steps, vec![config_id.to_string()], subject, false)?;
+    begin(project, &root, &configs, config_id, steps, vec![config_id.to_string()], subject, false)?;
     Ok(String::new())
 }
 
-fn begin(project: &Project, root: &str, configs: &[RunConfig], steps: Vec<Step>, finals: Vec<String>, subject: String, group: bool) -> Result<(), String> {
-    if load(root).is_some() {
-        return Err("A dependency chain is already starting. Stop it or wait for it to finish.".into());
+#[allow(clippy::too_many_arguments)]
+fn begin(project: &Project, root: &str, configs: &[RunConfig], id: &str, steps: Vec<Step>, finals: Vec<String>, subject: String, group: bool) -> Result<(), String> {
+    if load(root, id).is_some() {
+        return Err("Its dependency chain is already starting. Stop it or wait for it to finish.".into());
     }
     let mut st = RunState::load(root);
     let ide = ids::ide_ids(configs);
@@ -225,7 +246,7 @@ fn begin(project: &Project, root: &str, configs: &[RunConfig], steps: Vec<Step>,
         st.upsert(rec);
     }
     st.save();
-    let mut o = Orch { steps, cur: 0, stage: Stage::Start, finals, subject, group };
+    let mut o = Orch { id: id.to_string(), steps, cur: 0, stage: Stage::Start, finals, subject, group };
     drive(project, root, &mut o);
     Ok(())
 }
@@ -268,7 +289,7 @@ pub fn run_group(project: &Project, path: &str, sequential: bool) -> Result<(), 
         match plan_steps(id, &configs) {
             Ok(deps) => {
                 for (dep, delay) in deps {
-                    if !active(&dep) && !chain.iter().any(|s| s.id == dep) {
+                    if !st.get(&dep).is_some_and(ready) && !chain.iter().any(|s| s.id == dep) {
                         // Sequential chains are without delays; parallel ones keep the edge delay.
                         chain.push(Step { id: dep, delay: if sequential { 0 } else { delay } });
                     }
@@ -301,15 +322,15 @@ pub fn run_group(project: &Project, path: &str, sequential: bool) -> Result<(), 
             .collect();
         return if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) };
     }
-    begin(project, &root, &configs, chain, finals, path.to_string(), true)
+    begin(project, &root, &configs, &format!("grp:{path}"), chain, finals, path.to_string(), true)
 }
 
 /// Stops a folder's running members and cancels a chain that is still starting them.
 pub fn stop_group(project: &Project, path: &str) -> Result<(), String> {
     let root = project.root().map_err(|e| e.to_string())?;
     let (configs, members) = members_of(project, path)?;
-    if load(&root).is_some() {
-        clear(&root);
+    if let Some(o) = load(&root, &format!("grp:{path}")) {
+        clear(&root, &o);
     }
     let st = RunState::load(&root);
     let targets: Vec<(String, String)> = members
@@ -342,7 +363,7 @@ fn skip_pending(root: &str, ids: impl Iterator<Item = String>) {
 
 /// Ends the chain: what is still queued is skipped and the failing step is named.
 fn abort(project: &Project, root: &str, o: &Orch, failed: &str, reason: &str) {
-    clear(root);
+    clear(root, o);
     skip_pending(root, o.steps.iter().skip(o.cur + 1).map(|s| s.id.clone()).chain(o.finals.iter().cloned()));
     let name = configs_of(project).map_or(failed.to_string(), |c| name_of(&c, failed));
     notify_error(&if o.group {
@@ -363,7 +384,7 @@ fn exit_reason(rec: Option<&RunRecord>) -> String {
 }
 
 fn finish(project: &Project, root: &str, o: &Orch) {
-    clear(root);
+    clear(root, o);
     let st = RunState::load(root);
     let configs = configs_of(project).unwrap_or_default();
     let errors: Vec<String> = o
@@ -391,23 +412,22 @@ fn drive(project: &Project, root: &str, o: &mut Orch) {
                 match st.get(&step.id) {
                     // Dropped while queued: the user cancelled the chain.
                     None => {
-                        clear(root);
+                        clear(root, o);
                         skip_pending(root, o.steps.iter().skip(o.cur + 1).map(|s| s.id.clone()).chain(o.finals.iter().cloned()));
                         return;
                     }
                     // Became active in the meantime: not restarted, no delay.
-                    Some(r) if r.is_active() => {
-                        o.cur += 1;
-                        continue;
+                    // (Another chain may have started it: still awaited, but its delay is moot.)
+                    Some(r) if r.is_active() => o.steps[o.cur].delay = 0,
+                    Some(_) => {
+                        if let Err(e) = controller::start(project, &step.id) {
+                            abort(project, root, o, &step.id, &e);
+                            return;
+                        }
                     }
-                    Some(_) => {}
-                }
-                if let Err(e) = controller::start(project, &step.id) {
-                    abort(project, root, o, &step.id, &e);
-                    return;
                 }
                 o.stage = Stage::Waiting;
-                if let Err(e) = host::schedule(&timeout_timer(root, o.cur), RUNNING_TIMEOUT_MS) {
+                if let Err(e) = host::schedule(&timeout_timer(root, &o.id, o.cur), RUNNING_TIMEOUT_MS) {
                     host::log(openidea_plugin::LogLevel::Warn, &format!("orchestration timeout timer: {e}"));
                 }
             }
@@ -419,7 +439,7 @@ fn drive(project: &Project, root: &str, o: &mut Orch) {
                         let delay = o.steps[o.cur].delay;
                         if delay > 0 {
                             o.stage = Stage::Delaying;
-                            if let Err(e) = host::schedule(&step_timer(root, o.cur), delay.saturating_mul(1000)) {
+                            if let Err(e) = host::schedule(&step_timer(root, &o.id, o.cur), delay.saturating_mul(1000)) {
                                 abort(project, root, o, &id, &format!("cannot schedule the {delay}s delay: {e}"));
                                 return;
                             }
@@ -463,28 +483,43 @@ fn project_of(hash: &str) -> Option<(Project, String)> {
     })
 }
 
-/// Re-examines the chain of every project after a run event.
+/// Re-examines the chains of every project after a run event.
 pub fn poll_all() {
     let Ok(projects) = host::projects() else { return };
     for p in projects {
         let Ok(root) = p.root() else { continue };
-        if let Some(mut o) = load(&root) {
+        for mut o in load_all(&root) {
             drive(&p, &root, &mut o);
         }
     }
 }
 
+/// A start the controller retried later (the IDE had not listed the configuration) failed for good.
+/// When a chain was waiting for it the chain aborts naming the error; `true` then (the user was told).
+pub fn on_start_failed(project: &Project, config_id: &str, error: &str) -> bool {
+    let Ok(root) = project.root() else { return false };
+    let mut hit = false;
+    for o in load_all(&root) {
+        if o.stage == Stage::Waiting && o.steps.get(o.cur).is_some_and(|s| s.id == config_id) {
+            abort(project, &root, &o, config_id, &format!("could not be started: {error}"));
+            hit = true;
+        }
+    }
+    hit
+}
+
 /// A delay or timeout timer of a chain fired.
-pub fn on_timer(id: &str) {
-    let Some(rest) = id.strip_prefix("orch:") else { return };
-    let Some((hash, step)) = rest.split_once(':') else { return };
+pub fn on_timer(timer: &str) {
+    let Some(rest) = timer.strip_prefix("orch:") else { return };
+    let mut parts = rest.splitn(3, ':');
+    let (Some(hash), Some(chain), Some(step)) = (parts.next(), parts.next(), parts.next()) else { return };
     let Some((project, root)) = project_of(hash) else { return };
-    let Some(mut o) = load(&root) else { return };
+    let Some(mut o) = load_all(&root).into_iter().find(|o| fnv1a64_hex(&o.id) == chain) else { return };
     if let Some(n) = step.strip_prefix('t').and_then(|n| n.parse::<usize>().ok()) {
         if o.cur == n && o.stage == Stage::Waiting {
             // One last look: the start may have been noticed just now.
             drive(&project, &root, &mut o);
-            if load(&root).is_some_and(|o2| o2.cur == n && o2.stage == Stage::Waiting) {
+            if load(&root, &o.id).is_some_and(|o2| o2.cur == n && o2.stage == Stage::Waiting) {
                 let id = o.steps[n].id.clone();
                 abort(&project, &root, &o, &id, &format!("did not reach running state within {}s", RUNNING_TIMEOUT_MS / 1000));
             }
@@ -621,7 +656,7 @@ mod tests {
         start_with_deps(&project, "a").unwrap();
         assert!(host.timers().keys().all(|k| !k.ends_with(":0")), "no delay timer before the dependency is up");
         started("b");
-        let timer = format!("orch:{}:0", fnv1a64_hex(ROOT));
+        let timer = step_timer(ROOT, "a", 0);
         assert_eq!(host.timers().get(&timer), Some(&5000));
         assert_eq!(started_ids(&host), ["rcm-b"], "root waits for the delay");
         let e = host.fire_timer(&timer).unwrap();
@@ -689,7 +724,7 @@ mod tests {
     fn start_timeout_aborts() {
         let (host, project) = setup(vec![cc("a", &[("rcm:b", 0)], None), cc("b", &[], None)]);
         start_with_deps(&project, "a").unwrap();
-        let t = format!("orch:{}:t0", fnv1a64_hex(ROOT));
+        let t = timeout_timer(ROOT, "a", 0);
         assert_eq!(host.timers().get(&t), Some(&RUNNING_TIMEOUT_MS));
         let e = host.fire_timer(&t).unwrap();
         controller::on_event(&e);
@@ -777,6 +812,84 @@ mod tests {
         stop_group(&project, "G").unwrap();
         assert_eq!(host.stopped_runs().len(), 1);
         assert!(RunState::load(ROOT).get("b").is_none());
+        assert!(host.storage().keys().all(|k| !k.starts_with("orch/")));
+    }
+
+    // ---- fix round: reload-and-retry, concurrent chains ----
+
+    /// Like `setup`, with `ide.commands` granted and the IDE's list still empty (start_run: NotFound).
+    fn unlisted(configs: Vec<Value>) -> (MockHost, Project) {
+        let caps_list = ["process:sh", "project.read", "project.write", "events", "storage", "ide.commands"];
+        let host = MockHost::install().with_capabilities(&caps_list);
+        host.set_project_root(Some(ROOT));
+        caps::set(&caps_list.iter().map(|c| c.to_string()).collect::<Vec<_>>());
+        host.add_file(".vscode/run.json", &json!({"version":"1.1.0","configurations":configs}).to_string());
+        host.on_command(crate::runs::reload::RELOAD_ACTION, |_| Ok(None));
+        let project = host.invocation().project().expect("project");
+        (host, project)
+    }
+
+    fn fire(host: &MockHost, timer: &str) {
+        controller::on_event(&host.fire_timer(timer).unwrap_or_else(|| panic!("timer {timer} not armed: {:?}", host.timers())));
+    }
+
+    #[test]
+    fn retry_success_advances_the_chain() {
+        let (host, project) = unlisted(vec![cc("a", &[("rcm:b", 0)], None), cc("b", &[], None)]);
+        start_with_deps(&project, "a").unwrap();
+        let retry = crate::runs::reload::retry_timer(ROOT, "b", 1);
+        assert!(host.timers().contains_key(&retry));
+        assert_eq!(phase("b"), Some(RunPhase::Preparing));
+        host.set_execution_configurations(execution_list(&project));
+        fire(&host, &retry);
+        assert_eq!(started_ids(&host), ["rcm-b"]);
+        started("b");
+        assert_eq!(started_ids(&host), ["rcm-b", "rcm-a"]);
+        assert!(errors(&host).is_empty());
+    }
+
+    #[test]
+    fn retry_failure_aborts_at_once_with_the_start_error() {
+        let (host, project) = unlisted(vec![cc("a", &[("rcm:b", 0)], None), cc("b", &[], None)]);
+        start_with_deps(&project, "a").unwrap();
+        for attempt in 1..=3 {
+            fire(&host, &crate::runs::reload::retry_timer(ROOT, "b", attempt));
+        }
+        let e = errors(&host);
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(e[0].starts_with("Dependency \"Cfg b\" failed: could not be started:") && e[0].contains("after reloading"), "{e:?}");
+        assert_eq!(phase("a"), Some(RunPhase::Skipped));
+        assert!(host.storage().keys().all(|k| !k.starts_with("orch/")), "chain over without waiting for the timeout");
+    }
+
+    #[test]
+    fn unrelated_roots_run_concurrently() {
+        let (host, project) = setup(vec![
+            cc("a", &[("rcm:x", 0)], None),
+            cc("b", &[("rcm:y", 0)], None),
+            cc("x", &[], None),
+            cc("y", &[], None),
+        ]);
+        start_with_deps(&project, "a").unwrap();
+        start_with_deps(&project, "b").unwrap();
+        assert_eq!(started_ids(&host), ["rcm-x", "rcm-y"]);
+        started("y");
+        started("x");
+        assert_eq!(started_ids(&host), ["rcm-x", "rcm-y", "rcm-b", "rcm-a"]);
+        // The same root twice while its chain is active is refused.
+        let (_h, project) = setup(vec![cc("a", &[("rcm:x", 0)], None), cc("x", &[], None)]);
+        start_with_deps(&project, "a").unwrap();
+        assert!(start_with_deps(&project, "a").is_err());
+    }
+
+    #[test]
+    fn shared_dep_is_started_once() {
+        let (host, project) = setup(vec![cc("a", &[("rcm:x", 0)], None), cc("b", &[("rcm:x", 0)], None), cc("x", &[], None)]);
+        start_with_deps(&project, "a").unwrap();
+        start_with_deps(&project, "b").unwrap();
+        assert_eq!(started_ids(&host), ["rcm-x"]);
+        started("x");
+        assert_eq!(started_ids(&host), ["rcm-x", "rcm-a", "rcm-b"]);
         assert!(host.storage().keys().all(|k| !k.starts_with("orch/")));
     }
 }

@@ -154,6 +154,10 @@ fn retry_start(timer: &str) {
         platform: platform::current(),
     };
     if let Err(e) = launch(&project, &mut st, &cfg, &rec.ide_id, &ctx, attempt) {
+        // A chain waiting for this start reports the failure itself.
+        if super::orchestrator::on_start_failed(&project, config_id, &e) {
+            return;
+        }
         host::notify(openidea_plugin::NotificationLevel::Error, "Run Configurations", &format!("{}: {e}", cfg.name()));
     }
 }
@@ -273,7 +277,10 @@ fn locate(op_id: &str, config: &str) -> Option<(Project, RunState, String, Match
 pub fn on_event(event: &Event) {
     match event {
         Event::Timer(id) if id == HEARTBEAT_TIMER => heartbeat(),
-        Event::Timer(id) if id.starts_with("retry-start:") => retry_start(id),
+        Event::Timer(id) if id.starts_with("retry-start:") => {
+            retry_start(id);
+            super::orchestrator::poll_all();
+        }
         Event::Timer(id) if id.starts_with("orch:") => super::orchestrator::on_timer(id),
         Event::Other { kind, .. } if kind == "run-started" => match event.run_started() {
             Some(e) => {
