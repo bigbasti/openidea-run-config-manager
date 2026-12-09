@@ -128,6 +128,22 @@ describe("TreeView", () => {
     expect(sent()).toContainEqual({ cmd: "action", action: "run-in-terminal", key: "cfg:1" });
   });
 
+  it("detached_row_offers_forget", () => {
+    render(<TreeView />);
+    const description = "Detached \u2014 stop it in the Run tool window";
+    deliver(model([node({ key: "cfg:1", label: "API", state: "detached", description, actions: ["run", "forget", "edit", "clone", "delete"] })]));
+    const api = row("API");
+    expect(within(api).getByText(description)).toBeTruthy();
+    expect(api.querySelector(".state-detached.tone-warning")).toBeTruthy();
+    fireEvent.mouseEnter(api);
+    expect(within(api).getAllByRole("button").map((b) => b.getAttribute("title"))).toEqual(["Run", "Forget", "Edit", "Clone", "Delete"]);
+    fireEvent.contextMenu(api);
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitem").map((m) => m.textContent);
+    expect(items).toEqual(["Run", "Run in Terminal", "Forget", "Edit", "Clone", "Delete", "Add to Group…"]);
+    fireEvent.click(screen.getByText("Forget"));
+    expect(sent()).toContainEqual({ cmd: "action", action: "forget", key: "cfg:1" });
+  });
+
   it("stop_all_hidden_when_nothing_running", () => {
     render(<TreeView />);
     deliver(sample);

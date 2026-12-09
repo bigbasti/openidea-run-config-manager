@@ -668,11 +668,11 @@ fn stop_of_a_terminal_run_sends_ctrl_c() {
     let exit = Event::Other { kind: "terminal-exited".into(), data: json!({"id": op, "key": "rcm:rcm-a", "status": 130, "closed": false}).to_string() };
     Main.handle_events(&[exit], &host.invocation());
     assert!(RunState::load(ROOT).get("a").is_none());
-    // A session the host no longer has: the record is dropped.
+    // A session the host no longer has (the plugin was reloaded): detached, never dropped silently.
     action(&host, "run-in-terminal", "cfg:a");
     host.finish_terminal("rcm:rcm-a");
     action(&host, "stop", "cfg:a");
-    assert!(RunState::load(ROOT).get("a").is_none());
+    assert_eq!(RunState::load(ROOT).get("a").unwrap().phase, RunPhase::Detached);
     assert!(errors(&host).is_empty(), "{:?}", errors(&host));
 }
 
@@ -726,14 +726,42 @@ fn stop_of_a_record_without_op_id_removes_it_without_stop_run() {
     assert!(errors(&host).is_empty());
 }
 
+fn warnings(host: &MockHost) -> Vec<String> {
+    host.notifications().into_iter().filter(|n| n.level == openidea_plugin::NotificationLevel::Warning).map(|n| n.body).collect()
+}
+
 #[test]
-fn stop_run_invalid_drops_the_record_silently() {
+fn stop_run_invalid_detaches_the_record_with_a_warning() {
     let (host, _project) = setup(vec![cc("a", None)]);
     set_phase("a", RunPhase::Running, None);
     crate::util::calls::fail_next_stop(openidea_plugin::Error::Invalid("invalid run id".into()));
     action(&host, "stop", "cfg:a");
-    assert!(RunState::load(ROOT).get("a").is_none());
+    assert_eq!(RunState::load(ROOT).get("a").unwrap().phase, RunPhase::Detached);
     assert!(errors(&host).is_empty(), "{:?}", errors(&host));
+    assert_eq!(warnings(&host), ["Couldn't stop \"Cfg a\": OpenIDEA no longer links this run to the plugin (the plugin was reloaded). Use the Stop button in the Run tool window."]);
+}
+
+#[test]
+fn detached_row_offers_forget_and_forget_removes_the_record() {
+    let mut parent = cc("p", None);
+    parent["dependsOn"] = json!([{"ref":"rcm:a","delaySeconds":0}]);
+    let (host, _project) = setup(vec![cc("a", None), parent]);
+    set_phase("a", RunPhase::Detached, None);
+    send(&host, json!({"cmd":"toolbar","id":"refresh"}));
+    let model = last_tree(&host);
+    let n = node(&model, "cfg:a");
+    assert_eq!(n["state"], "detached");
+    assert_eq!(n["description"], "Detached \u{2014} stop it in the Run tool window");
+    assert_eq!(n["actions"], json!(["run", "forget", "edit", "clone", "delete"]));
+    assert!(n["tooltip"].as_str().unwrap().contains("Run tool window"));
+    assert_eq!(model["anyRunning"], false, "Stop All cannot stop it");
+    let dep = node(&model, "dep:p:0");
+    assert_eq!(dep["description"], "custom-command \u{b7} detached");
+    assert_eq!(dep["actions"], json!(["run"]));
+    action(&host, "forget", "cfg:a");
+    assert!(RunState::load(ROOT).get("a").is_none());
+    assert!(node(&last_tree(&host), "cfg:a").get("state").is_none());
+    assert!(host.stopped_runs().is_empty());
 }
 
 #[test]

@@ -200,6 +200,7 @@ fn action(project: &Project, action: &str, key: &str) -> Result<(), String> {
         ("run-in-terminal", Target::Config(id)) => runs::run_in_terminal(project, &id).map(|_| ()),
         ("stop", Target::Config(id)) => runs::stop(project, &id),
         ("restart", Target::Config(id)) => runs::restart(project, &id),
+        ("forget", Target::Config(id)) => runs::forget(project, &id),
         ("edit" | "fix", Target::Config(id)) => crate::editor::open_edit(project, &find_config(project, &id)?),
         ("edit" | "fix", Target::Invalid(i)) => {
             let file = current_file(project).ok_or("run.json cannot be read")?;

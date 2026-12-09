@@ -235,7 +235,7 @@ fn begin(project: &Project, root: &str, configs: &[RunConfig], id: &str, steps: 
     let mut st = RunState::load(root);
     let ide = ids::ide_ids(configs);
     for id in steps.iter().map(|s| &s.id).chain(&finals) {
-        if st.get(id).is_some_and(RunRecord::is_active) {
+        if st.get(id).is_some_and(RunRecord::is_up) {
             continue;
         }
         let ide_id = ide.iter().find(|(c, _)| c == id).map(|(_, i)| i.clone()).unwrap_or_default();
@@ -281,7 +281,8 @@ pub fn run_group(project: &Project, path: &str, sequential: bool) -> Result<(), 
     let root = project.root().map_err(|e| e.to_string())?;
     let (configs, members) = members_of(project, path)?;
     let st = RunState::load(&root);
-    let active = |id: &str| st.get(id).is_some_and(RunRecord::is_active);
+    // A detached member is still up: not started a second time.
+    let active = |id: &str| st.get(id).is_some_and(RunRecord::is_up);
     let mut errors = Vec::new();
     let mut chain: Vec<Step> = Vec::new();
     let mut finals: Vec<String> = Vec::new();
@@ -343,9 +344,10 @@ pub fn stop_group(project: &Project, path: &str) -> Result<(), String> {
 
 // ---- driving ----
 
+/// A `Detached` run (the plugin lost control after a reload) is up as far as dependants care.
 fn ready(rec: &RunRecord) -> bool {
     match rec.phase {
-        RunPhase::Running | RunPhase::Rebuilding => true,
+        RunPhase::Running | RunPhase::Rebuilding | RunPhase::Detached => true,
         RunPhase::Starting => rec.run_id.is_some(),
         _ => false,
     }
@@ -423,7 +425,7 @@ fn drive(project: &Project, root: &str, o: &mut Orch) {
                     }
                     // Became active in the meantime: not restarted, no delay.
                     // (Another chain may have started it: still awaited, but its delay is moot.)
-                    Some(r) if r.is_active() => o.steps[o.cur].delay = 0,
+                    Some(r) if r.is_up() => o.steps[o.cur].delay = 0,
                     Some(_) => {
                         if let Err(e) = controller::start(project, &step.id) {
                             abort(project, root, o, &step.id, &e);
@@ -663,6 +665,37 @@ mod tests {
         start_with_deps(&project, "a").unwrap();
         assert_eq!(started_ids(&host), ["rcm-b", "rcm-a"], "b once, then a without waiting out the delay");
         assert!(host.timers().keys().all(|k| !k.starts_with("orch:")));
+    }
+
+    fn detach(id: &str) {
+        let mut st = RunState::load(ROOT);
+        let mut rec = RunRecord::new(id, &format!("rcm-{id}"), RunPhase::Detached);
+        rec.op_id = format!("old-op-{id}");
+        st.upsert(rec);
+        st.save();
+    }
+
+    #[test]
+    fn detached_dependency_counts_as_running() {
+        let (host, project) = setup(vec![cc("a", &[("rcm:b", 5)], None), cc("b", &[], None)]);
+        detach("b");
+        start_with_deps(&project, "a").unwrap();
+        assert_eq!(started_ids(&host), ["rcm-a"], "the detached b is not started again");
+        assert_eq!(phase("b"), Some(RunPhase::Detached));
+        assert!(host.timers().keys().all(|k| !k.starts_with("orch:")));
+    }
+
+    #[test]
+    fn detached_members_and_dependencies_are_not_restarted_by_group_runs() {
+        for sequential in [true, false] {
+            let (host, project) = setup(vec![cc("a", &[("rcm:c", 0)], Some("G")), cc("b", &[], Some("G")), cc("c", &[], None)]);
+            detach("b");
+            detach("c");
+            run_group(&project, "G", sequential).unwrap();
+            started("a");
+            assert_eq!(started_ids(&host), ["rcm-a"], "sequential {sequential}");
+            assert_eq!((phase("b"), phase("c")), (Some(RunPhase::Detached), Some(RunPhase::Detached)));
+        }
     }
 
     #[test]

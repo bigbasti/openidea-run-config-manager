@@ -146,6 +146,7 @@ fn phase_description(phase: RunPhase) -> Option<&'static str> {
         RunPhase::Failed => Some("Failed"),
         RunPhase::Skipped => Some("Skipped"),
         RunPhase::Stopping => Some("Stopping…"),
+        RunPhase::Detached => Some("Detached \u{2014} stop it in the Run tool window"),
     }
 }
 
@@ -171,6 +172,7 @@ fn state_line(rec: &RunRecord) -> String {
         RunPhase::Queued => "Queued.".into(),
         RunPhase::Skipped => "Skipped.".into(),
         RunPhase::Stopping => "Stopping…".into(),
+        RunPhase::Detached => "Detached \u{2014} the plugin was reloaded and no longer controls this run. Stop it with the Stop button in the Run tool window, then Forget it here.".into(),
     }
 }
 
@@ -202,6 +204,7 @@ struct Builder<'a> {
 
 const IDLE: &[&str] = &["run", "edit", "clone", "delete"];
 const ACTIVE: &[&str] = &["restart", "stop", "edit", "clone", "delete"];
+const DETACHED: &[&str] = &["run", "forget", "edit", "clone", "delete"];
 
 impl Builder<'_> {
     fn push(&mut self, row: Row) {
@@ -260,7 +263,13 @@ impl Builder<'_> {
             parent,
             children: !cfg.depends_on().is_empty(),
             expanded_default: false,
-            actions: if active { ACTIVE } else { IDLE },
+            actions: if active {
+                ACTIVE
+            } else if rec.is_some_and(RunRecord::is_detached) {
+                DETACHED
+            } else {
+                IDLE
+            },
         });
         let mut seen = HashSet::from([cfg.id().to_string()]);
         self.deps(cfg, &key, &format!("dep:{}:", cfg.id()), 1, &mut seen);
@@ -308,6 +317,13 @@ impl Builder<'_> {
             let rec = self.runs.get(id);
             let active = rec.is_some_and(is_active);
             let delay = if dep.delay_seconds > 0 { format!(" · +{}s", dep.delay_seconds) } else { String::new() };
+            let status = if active {
+                " · running"
+            } else if rec.is_some_and(RunRecord::is_detached) {
+                " · detached"
+            } else {
+                ""
+            };
             let mut tip = format!("Run configuration: {}", target.name());
             if dep.delay_seconds > 0 {
                 tip.push_str(&format!("\n\nDelay after start: {}s", dep.delay_seconds));
@@ -316,7 +332,7 @@ impl Builder<'_> {
             let icon = brand(self.project, target);
             self.push(Row {
                 label: target.name(),
-                description: Some(format!("{}{delay}{}", target.kind(), if active { " · running" } else { "" })),
+                description: Some(format!("{}{delay}{status}", target.kind())),
                 tooltip: Some(tip),
                 icon: &icon,
                 state: rec.map(|r| r.phase),

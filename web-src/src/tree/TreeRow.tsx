@@ -17,6 +17,8 @@ const STATE_GLYPH: Record<Phase, { glyph: string; className: string }> = {
   failed: { glyph: "error", className: "tone-danger" },
   skipped: { glyph: "circle-slash", className: "tone-muted" },
   stopping: { glyph: "loader", className: "spin" },
+  // The plugin was reloaded and lost control of the run (it may still be alive).
+  detached: { glyph: "warning", className: "tone-warning" },
 };
 
 function RowIcon({ node, dark }: { node: TreeNode; dark: boolean }) {

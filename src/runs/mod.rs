@@ -6,6 +6,6 @@ pub mod ready;
 pub mod unlisted;
 pub mod state;
 
-pub use controller::{on_activate, on_event, restart, run_in_terminal, start, stop};
+pub use controller::{forget, on_activate, on_event, restart, run_in_terminal, start, stop};
 pub use orchestrator::{run_group, start_with_deps, stop_group};
 pub use state::{RunPhase, RunRecord, RunState};

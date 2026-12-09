@@ -4,7 +4,7 @@ export type StatusKind = "ok" | "missing" | "broken" | "no-shell";
 
 export type Platform = "mac" | "linux" | "windows";
 
-export type Phase = "queued" | "preparing" | "starting" | "running" | "rebuilding" | "failed" | "skipped" | "stopping";
+export type Phase = "queued" | "preparing" | "starting" | "running" | "rebuilding" | "failed" | "skipped" | "stopping" | "detached";
 
 /**
  * `group`: a user folder; `type`: the bucket of ungrouped configurations of one type (more than one);

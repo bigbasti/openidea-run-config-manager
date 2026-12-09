@@ -13,6 +13,7 @@ export const ACTIONS: Record<string, ActionInfo> = {
   run: { title: "Run", glyph: "play" },
   stop: { title: "Stop", glyph: "stop" },
   restart: { title: "Restart", glyph: "restart", tone: "tone-info" },
+  forget: { title: "Forget", glyph: "circle-slash" },
   edit: { title: "Edit", glyph: "edit" },
   clone: { title: "Clone", glyph: "copy" },
   delete: { title: "Delete", glyph: "trash" },
@@ -61,6 +62,8 @@ export function menuFor(node: TreeNode): MenuEntry[][] {
           : [
               { label: "Run", action: "run" },
               { label: "Run in Terminal", action: "run-in-terminal" },
+              // A detached run: drop the row's run state (the Run tool window stops the process).
+              ...(node.actions.includes("forget") ? [{ label: "Forget", action: "forget" }] : []),
             ],
         node.buildActions.map((b) => ({ label: b.label, action: `build:${b.id}` })),
         [

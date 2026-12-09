@@ -20,6 +20,9 @@ pub enum RunPhase {
     Failed,
     Skipped,
     Stopping,
+    /// The host no longer links the run to the plugin (it reloaded the plugin and dropped its
+    /// operations): the process may still be alive, but only the Run tool window can stop it.
+    Detached,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +48,10 @@ pub struct RunRecord {
     /// key `rcm:<ide id>`. No readiness detection: `Running` from the start.
     #[serde(default)]
     pub terminal: bool,
+    /// The plugin instance ([`instance_id`]) that started the run. The host drops every operation
+    /// of a plugin it reloads, so a run of an earlier instance can no longer be controlled.
+    #[serde(default)]
+    pub instance_id: String,
 }
 
 /// Longest carried-over partial line.
@@ -65,6 +72,7 @@ impl RunRecord {
             kind: String::new(),
             tail: String::new(),
             terminal: false,
+            instance_id: instance_id(),
         }
     }
 
@@ -81,8 +89,34 @@ impl RunRecord {
 
     /// A process of this configuration is (or is about to be) alive.
     pub fn is_active(&self) -> bool {
-        !self.is_pending() && self.is_live()
+        !self.is_pending() && self.is_live() && self.phase != RunPhase::Detached
     }
+
+    /// The host lost the run (see [`RunPhase::Detached`]).
+    pub fn is_detached(&self) -> bool {
+        self.phase == RunPhase::Detached
+    }
+
+    /// A process of this configuration is up, whether or not the plugin still controls it.
+    pub fn is_up(&self) -> bool {
+        self.is_active() || self.is_detached()
+    }
+}
+
+thread_local! {
+    static INSTANCE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Random id of this plugin instance, made on first use (activation). Kept in memory only: a new
+/// instance (reload, crash restart, idle reclaim) gets a new one.
+pub fn instance_id() -> String {
+    INSTANCE.with(|i| i.borrow_mut().get_or_insert_with(|| uuid::Uuid::new_v4().simple().to_string()).clone())
+}
+
+/// Simulates a new plugin instance.
+#[cfg(test)]
+pub fn new_instance_for_test() {
+    INSTANCE.with(|i| *i.borrow_mut() = None);
 }
 
 #[cfg(test)]
