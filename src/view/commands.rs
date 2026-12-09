@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use super::tree::{invalid_label, is_active, post_tree, push_tree, set_expanded};
 use crate::model::run_file::is_valid_folder_path;
 use crate::model::{RunConfig, RunFile};
-use crate::runs::{self, unlisted, RunState};
+use crate::runs::{self, unlisted, RunPhase, RunState};
 use crate::store::{ConfigStore, Loaded};
 
 /// Key of the "Create new folder…" entry of the Add-to-Group picker.
@@ -521,14 +521,26 @@ fn auto_create(project: &Project) -> Result<(), String> {
 fn stop_all(project: &Project) -> Result<(), String> {
     let known: Vec<String> = current_file(project).map(|f| f.configs().0.iter().map(|c| c.id().to_string()).collect()).unwrap_or_default();
     let running: Vec<String> = active_ids(project).into_iter().filter(|id| known.contains(id)).collect();
-    if running.is_empty() {
+    let root = project.root().map_err(|e| e.to_string())?;
+    let queued = RunState::load(&root).records.iter().any(|r| r.phase == RunPhase::Queued);
+    if running.is_empty() && !queued {
         return Ok(());
     }
     let n = running.len();
-    let body = format!("Stop {n} running configuration{}?", if n == 1 { "" } else { "s" });
+    let body = match (n, queued) {
+        (0, _) => "Cancel the dependency chains that are still starting?".to_string(),
+        (n, false) => format!("Stop {n} running configuration{}?", if n == 1 { "" } else { "s" }),
+        (n, true) => format!("Stop {n} running configuration{} and cancel the dependency chains that are still starting?", if n == 1 { "" } else { "s" }),
+    };
     if !host::confirm("Stop All", &body).map_err(prompt_err)? {
         return Ok(());
     }
+    // Chains first: a dependency stopped below must not make a chain start its next step, or
+    // report it as failed.
+    runs::orchestrator::cancel_all(&root);
+    let mut st = RunState::load(&root);
+    st.records.retain(|r| !r.is_pending());
+    st.save();
     let configs = current_file(project).map(|f| f.configs().0).unwrap_or_default();
     let targets: Vec<(String, String)> = running
         .into_iter()

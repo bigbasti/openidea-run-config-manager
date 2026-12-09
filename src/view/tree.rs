@@ -226,6 +226,8 @@ struct Builder<'a> {
 const IDLE: &[&str] = &["run", "edit", "clone", "delete"];
 const ACTIVE: &[&str] = &["restart", "stop", "edit", "clone", "delete"];
 const DETACHED: &[&str] = &["restart", "stop", "forget", "edit", "clone", "delete"];
+/// A row waiting in a dependency chain: Stop drops it (on the chain's root: cancels the chain).
+const QUEUED: &[&str] = &["stop", "edit", "clone", "delete"];
 
 impl Builder<'_> {
     fn push(&mut self, row: Row) {
@@ -267,8 +269,9 @@ impl Builder<'_> {
         let key = format!("cfg:{}", cfg.id());
         let rec = self.runs.get(cfg.id());
         let active = rec.is_some_and(is_active);
-        // Stop All also tries detached runs.
-        self.any_running |= active || rec.is_some_and(RunRecord::is_detached);
+        // Stop All also tries detached runs and cancels chains that are still starting.
+        let queued = rec.is_some_and(|r| r.phase == RunPhase::Queued);
+        self.any_running |= active || queued || rec.is_some_and(RunRecord::is_detached);
         let mut tip = format!("{} ({})", cfg.name(), cfg.kind());
         if !cfg.project_path().is_empty() {
             tip.push_str(&format!("\nPath: {}", cfg.project_path()));
@@ -296,6 +299,8 @@ impl Builder<'_> {
                 ACTIVE
             } else if rec.is_some_and(RunRecord::is_detached) {
                 DETACHED
+            } else if queued {
+                QUEUED
             } else {
                 IDLE
             },

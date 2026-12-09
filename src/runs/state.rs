@@ -166,6 +166,41 @@ impl RunRecord {
     pub fn is_up(&self) -> bool {
         self.is_active() || self.is_detached()
     }
+
+    /// The host may have given this record's op ids to other runs (a new run got one of them, or
+    /// the host process was restarted): they no longer match any event. The op id keeps a
+    /// [`LOST_OP`] mark, so Stop still goes the "host lost it" way instead of dropping the record.
+    /// `true` when something changed.
+    pub fn forget_op(&mut self) -> bool {
+        let before = (self.op_id.clone(), self.watch_op_id.clone(), self.run_id.clone());
+        if !self.op_id.is_empty() && !self.op_id.starts_with(LOST_OP) {
+            self.op_id = format!("{LOST_OP}{}", self.op_id);
+        }
+        self.watch_op_id = None;
+        self.run_id = None;
+        before != (self.op_id.clone(), self.watch_op_id.clone(), self.run_id.clone())
+    }
+}
+
+/// Prefix of an op id that no longer identifies the record's run (see [`RunRecord::forget_op`]).
+pub const LOST_OP: &str = "lost:";
+/// Storage key of the highest host op sequence number a launch of this plugin got.
+const OP_SEQ_KEY: &str = "op-seq";
+
+/// The sequence number of a host op id (`plugin-op-<n>`; the host counts them per process).
+pub fn op_seq(op_id: &str) -> Option<u64> {
+    let digits: String = op_id.chars().rev().take_while(char::is_ascii_digit).collect::<Vec<_>>().into_iter().rev().collect();
+    digits.parse().ok()
+}
+
+/// Notes the op id of a fresh launch. `true` when it is not above every id an earlier launch got:
+/// the host process was restarted (its op counter started over), so op ids that records of
+/// earlier plugin instances hold may now name other runs.
+pub fn note_op_seq(op_id: &str) -> bool {
+    let Some(n) = op_seq(op_id) else { return false };
+    let seen = storage::get(OP_SEQ_KEY).ok().flatten().and_then(|t| t.trim().parse::<u64>().ok());
+    let _ = storage::set(OP_SEQ_KEY, &n.to_string());
+    seen.is_some_and(|max| n <= max)
 }
 
 thread_local! {

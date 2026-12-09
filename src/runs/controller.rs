@@ -122,6 +122,7 @@ fn launch(st: &mut RunState, cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx) -> 
                 r.instance_id = state::instance_id();
             }
             st.save();
+            claim_op(st, config_id, &op, true);
             arm_heartbeat();
             start_watcher(cfg, ide_id, ctx, st);
             Ok(op)
@@ -135,6 +136,43 @@ fn launch(st: &mut RunState, cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx) -> 
             st.remove(config_id);
             st.save();
             Err(e.to_string())
+        }
+    }
+}
+
+/// `config_id` (of the state `st`) just got the host op id `op`. Host op ids are only unique
+/// within one host process: every other record holding `op` loses it, and when `fresh_launch`
+/// reveals a restarted host ([`state::note_op_seq`]) so does every record of an earlier plugin
+/// instance (M1). Other open projects are checked too.
+fn claim_op(st: &mut RunState, config_id: &str, op: &str, fresh_launch: bool) {
+    let restarted = fresh_launch && state::note_op_seq(op);
+    let me = state::instance_id();
+    let stale = |r: &RunRecord| {
+        let holds = r.op_id == op || r.watch_op_id.as_deref() == Some(op) || r.run_id.as_deref() == Some(op);
+        holds || (restarted && r.instance_id != me && !r.op_id.is_empty())
+    };
+    let mut changed = false;
+    for r in st.records.iter_mut().filter(|r| r.config_id != config_id) {
+        if stale(r) {
+            changed |= r.forget_op();
+        }
+    }
+    if changed {
+        log(LogLevel::Info, &format!("op {op} was reissued by the host; older records no longer match it"));
+        st.save();
+    }
+    for p in host::projects().unwrap_or_default() {
+        let Ok(root) = p.root() else { continue };
+        if root == st.root() {
+            continue;
+        }
+        let mut other = RunState::load(&root);
+        let mut changed = false;
+        for r in other.records.iter_mut().filter(|r| stale(r)) {
+            changed |= r.forget_op();
+        }
+        if changed {
+            other.save();
         }
     }
 }
@@ -214,6 +252,8 @@ pub fn run_in_terminal(project: &Project, config_id: &str) -> Result<String, Str
         r.op_id = op.clone();
     }
     st.save();
+    // A terminal session of the same key keeps its op id: not a fresh issue of the counter.
+    claim_op(&mut st, config_id, &op, false);
     arm_heartbeat();
     Ok(op)
 }
@@ -230,9 +270,10 @@ fn start_watcher(cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx, st: &mut RunSta
     match started {
         Ok(op) => {
             if let Some(r) = st.get_mut(cfg.id()) {
-                r.watch_op_id = Some(op);
+                r.watch_op_id = Some(op.clone());
             }
             st.save();
+            claim_op(st, cfg.id(), &op, true);
         }
         Err(e) => log(LogLevel::Warn, &format!("watcher of {} not started: {e}", cfg.id())),
     }
@@ -414,15 +455,24 @@ pub fn restart(project: &Project, config_id: &str) -> Result<(), String> {
     let mut st = RunState::load(&root);
     // A detached run is stopped through the host first, like a live one: after a crash restart
     // the host still has it; after a reload Stop leaves it detached with the hint.
-    match st.get_mut(config_id) {
-        Some(r) if r.is_up() => r.restart_pending = true,
+    let terminal = match st.get_mut(config_id) {
+        Some(r) if r.is_up() => {
+            r.restart_pending = true;
+            r.terminal
+        }
         _ => return start(project, config_id).map(|_| ()),
-    }
+    };
     st.save();
     stop(project, config_id)?;
-    // The record went (a start that never reached the host): nothing will exit, start right away.
+    // The record went (a start that never reached the host, or a re-attached run the plugin
+    // stopped itself): nothing will exit, start right away, the way it ran before (a terminal run
+    // stays a terminal run, as `reattach::poll_now` does).
     if RunState::load(&root).get(config_id).is_none() {
-        start(project, config_id)?;
+        if terminal {
+            run_in_terminal(project, config_id)?;
+        } else {
+            start(project, config_id)?;
+        }
     }
     Ok(())
 }
@@ -1496,6 +1546,59 @@ mod tests {
         let tail = carried_tail(ROOT, "a");
         assert!(tail.len() <= state::TAIL_MAX && tail.len() > state::TAIL_MAX - 4);
         assert!(tail.chars().all(|c| c == 'é'));
+    }
+
+    /// M1: host op ids come from a counter of the host process; after a quick IDE restart a new
+    /// run can get the op id an older record still holds. The new run owns it.
+    #[test]
+    fn a_reissued_op_id_never_binds_to_an_older_record() {
+        let (host, project) = setup();
+        let mut st = RunState::load(ROOT);
+        let mut old = RunRecord::new("b", "rcm-b", RunPhase::Detached);
+        old.op_id = "mock-run-0".into();
+        old.instance_id = "earlier".into();
+        st.upsert(old);
+        st.save();
+        let op = start(&project, "a").unwrap();
+        assert_eq!(op, "mock-run-0", "the mock reissues the old id");
+        let b = RunState::load(ROOT).get("b").cloned().unwrap();
+        assert_ne!(b.op_id, op);
+        assert_eq!(b.phase, RunPhase::Detached);
+        on_event(&exited(&op, "rcm-a", 0, false));
+        assert!(RunState::load(ROOT).get("a").is_none(), "the exit is a's");
+        assert_eq!(RunState::load(ROOT).get("b").unwrap().phase, RunPhase::Detached, "b untouched");
+        // Stop on b still goes the detached way (the host does not know its old id).
+        stop(&project, "b").unwrap();
+        assert_eq!(RunState::load(ROOT).get("b").unwrap().phase, RunPhase::Detached);
+        assert!(host.stopped_runs().is_empty());
+    }
+
+    /// M1: a launch whose op id is not above every id seen before means the host process was
+    /// restarted (its counter started over): op ids of earlier instances are void.
+    #[test]
+    fn a_host_restart_voids_op_ids_of_earlier_instances() {
+        let (_host, project) = setup();
+        let _ = host::storage::set("op-seq", "50");
+        let mut st = RunState::load(ROOT);
+        let mut old = RunRecord::new("b", "rcm-b", RunPhase::Detached);
+        old.op_id = "mock-run-7".into();
+        old.instance_id = "earlier".into();
+        st.upsert(old);
+        st.save();
+        start(&project, "a").unwrap();
+        // Another configuration's run (started from the IDE) gets op 7 of the new host process.
+        on_event(&ev("run-started", json!({"id":"mock-run-7","config":"rcm-x","debug":false})));
+        assert_eq!(RunState::load(ROOT).get("b").unwrap().phase, RunPhase::Detached, "not healed by a reissued id");
+        // Without a restart (ids above every id seen) nothing is voided.
+        let (_host, project) = setup();
+        let mut st = RunState::load(ROOT);
+        let mut old = RunRecord::new("b", "rcm-b", RunPhase::Detached);
+        old.op_id = "mock-run-7".into();
+        old.instance_id = "earlier".into();
+        st.upsert(old);
+        st.save();
+        start(&project, "a").unwrap();
+        assert_eq!(RunState::load(ROOT).get("b").unwrap().op_id, "mock-run-7");
     }
 
     /// I3: a chatty run costs one state read per chunk; the carried tail is persisted only every

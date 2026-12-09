@@ -176,8 +176,10 @@ fn no_shell_status_when_capability_missing() {
 fn state_descriptions_match_vscode() {
     let idle = json!(["run", "edit", "clone", "delete"]);
     let live = json!(["restart", "stop", "edit", "clone", "delete"]);
+    // M3: a queued row can be stopped (and Stop All covers it).
+    let queued = json!(["stop", "edit", "clone", "delete"]);
     let cases = [
-        (RunPhase::Queued, None, Some("Queued"), &idle),
+        (RunPhase::Queued, None, Some("Queued"), &queued),
         (RunPhase::Preparing, None, Some("Preparing…"), &live),
         (RunPhase::Starting, None, Some("Starting…"), &live),
         (RunPhase::Running, None, None, &live),
@@ -195,7 +197,7 @@ fn state_descriptions_match_vscode() {
         assert_eq!(n["state"], state, "{phase:?}");
         assert_eq!(n["description"].as_str(), desc, "{phase:?}");
         assert_eq!(&n["actions"], actions, "{phase:?}");
-        assert_eq!(m["anyRunning"], *actions == live, "{phase:?}");
+        assert_eq!(m["anyRunning"], *actions != idle, "{phase:?}");
         assert!(node(&m, "cfg:b").get("state").is_none());
         assert_eq!(node(&m, "grp:G")["description"], "(1)");
     }
@@ -388,6 +390,33 @@ fn stop_all_confirms_and_stops_live_runs() {
     host.answer_next_prompt(Some(&["ok"]));
     send(&host, json!({"cmd":"toolbar","id":"stop-all"}));
     assert_eq!(host.stopped_runs(), [op]);
+}
+
+/// M3: Stop All cancels dependency chains that are still starting, and a Queued row has Stop.
+#[test]
+fn stop_all_cancels_chains_and_queued_rows_can_be_stopped() {
+    let mut a = cc("a", None);
+    a["dependsOn"] = json!([{"ref":"rcm:b","delaySeconds":0}]);
+    let mut c = cc("c", None);
+    c["dependsOn"] = json!([{"ref":"rcm:d","delaySeconds":0}]);
+    let (host, project) = setup(vec![a, cc("b", None), c, cc("d", None)]);
+    host.set_execution_configurations(crate::launch::scripts::execution_list(&project));
+    action(&host, "run", "cfg:a");
+    action(&host, "run", "cfg:c");
+    let queued = node(&last_tree(&host), "cfg:a");
+    assert_eq!(queued["state"], "queued");
+    assert_eq!(queued["actions"], json!(["stop", "edit", "clone", "delete"]));
+    // Stop on the queued root cancels its chain.
+    action(&host, "stop", "cfg:c");
+    assert!(RunState::load(ROOT).get("c").is_none());
+    host.answer_next_prompt(Some(&["ok"]));
+    send(&host, json!({"cmd":"toolbar","id":"stop-all"}));
+    assert!(host.storage().keys().all(|k| !k.starts_with("orch/")), "chains cancelled");
+    let op_b = RunState::load(ROOT).get("b").unwrap().op_id.clone();
+    let exit = Event::Other { kind: "run-exited".into(), data: json!({"id":op_b,"config":"rcm-b","status":143,"killed":true}).to_string() };
+    Main.handle_events(&[exit], &host.invocation());
+    assert_eq!(host.configuration_runs().len(), 2, "b and d only: a is not started after Stop All");
+    assert!(host.notifications().iter().all(|n| n.level != openidea_plugin::NotificationLevel::Error), "no 'failed' toast");
 }
 
 #[test]

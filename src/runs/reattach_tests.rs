@@ -322,6 +322,34 @@ fn restart_of_a_reattached_run_stops_it_then_starts_it() {
     assert_eq!(host.configuration_runs().len(), 2);
 }
 
+/// M2: a terminal run that was re-attached restarts as a terminal run.
+#[test]
+fn restart_of_a_reattached_terminal_run_starts_a_terminal_run() {
+    let (host, project) = setup();
+    controller::run_in_terminal(&project, "a").unwrap();
+    host.finish_terminal("rcm:rcm-a");
+    state::new_instance_for_test();
+    on_activate();
+    let r = rec("a").unwrap();
+    pid_file(&host, "rcm-a", 4242, START, &r.launch_nonce);
+    let alive = Rc::new(RefCell::new(true));
+    let a2 = alive.clone();
+    answer(&host, "sh", move |s| {
+        if s.contains("kill -s TERM") {
+            return "gone\n".into();
+        }
+        if *a2.borrow() { "k0=Wed Dec 9 10:00:00 2026\n".into() } else { "k0=\n".into() }
+    });
+    fire(&host, CHECK_TIMER);
+    assert!(rec("a").unwrap().is_reattached());
+    let before = crate::util::calls::terminals().len();
+    *alive.borrow_mut() = false;
+    controller::restart(&project, "a").unwrap();
+    assert!(host.configuration_runs().is_empty(), "not a host run");
+    assert_eq!(crate::util::calls::terminals().len(), before + 1, "a terminal run again");
+    assert!(rec("a").unwrap().terminal);
+}
+
 #[test]
 fn restart_waits_for_the_poll_when_the_process_lingers() {
     let (host, project) = setup();
