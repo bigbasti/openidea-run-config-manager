@@ -16,6 +16,4 @@ Requirements: Rust with the `wasm32-wasip2` target and the `openidea-plugin` CLI
 `web/` and `dist/` are build output and git-ignored. `openidea-plugin check` needs `web/tree.html` and
 `web/editor.html` to exist because the manifest references them.
 
-IDE check status: manual check pending (allow the plugin, confirm the optional `process:powershell`
-capability on macOS does not block the install dialog, and that the "Run Configurations" icon appears
-on the right tool-window stripe and opens an empty window).
+IDE check status: Verified 2026-12-09 on OpenIDEA 0.1.59 (macOS): linked plugin appears after Settings › Plugins › gear › Rescan Plugins; the right-stripe icon opens an empty Run Configurations window; optional `process:powershell` is accepted on macOS without blocking (no executable resolved), `process:sh` resolves to /bin/sh.
