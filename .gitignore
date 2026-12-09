@@ -1,0 +1,7 @@
+.worktrees/
+.superpowers/
+target/
+dist/
+web/
+node_modules/
+*.oiplugin
