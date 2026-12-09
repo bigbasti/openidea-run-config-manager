@@ -30,7 +30,7 @@ pub fn script_path(root: &str, ide_id: &str, p: Platform) -> Result<String, Erro
     Ok(format!("{dir}{sep}launch-{}-{ide_id}.{}", fnv1a64_hex(root), p.script_ext()))
 }
 
-fn project_for(root: &str) -> Option<Project> {
+pub(crate) fn project_for(root: &str) -> Option<Project> {
     host::projects().ok()?.into_iter().find(|p| p.root().is_ok_and(|r| r == root))
 }
 

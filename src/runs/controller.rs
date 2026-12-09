@@ -1,0 +1,425 @@
+//! Starts and stops runs through the host and reacts to run events.
+
+use openidea_plugin::{Error, Event, EventKind, LogLevel, Project, RunStartOptions, host};
+
+use super::state::{self, RunPhase, RunRecord, RunState, now_ms};
+use crate::caps;
+use crate::launch::scripts::write_script;
+use crate::launch::{LaunchCtx, ids};
+use crate::store::{ConfigStore, Loaded};
+use crate::util::platform;
+
+const HEARTBEAT_TIMER: &str = "heartbeat";
+const HEARTBEAT_EVERY_MS: u32 = 60_000;
+
+fn log(level: LogLevel, msg: &str) {
+    host::log(level, msg);
+}
+
+fn arm_heartbeat() {
+    state::write_heartbeat();
+    if let Err(e) = host::schedule(HEARTBEAT_TIMER, HEARTBEAT_EVERY_MS) {
+        log(LogLevel::Warn, &format!("heartbeat timer: {e}"));
+    }
+}
+
+/// Starts a run of `config_id`; returns the host's operation id.
+pub fn start(project: &Project, config_id: &str) -> Result<String, String> {
+    let root = project.root().map_err(|e| e.to_string())?;
+    let mut st = RunState::load(&root);
+    if st.get(config_id).is_some_and(|r| r.phase != RunPhase::Failed) {
+        return Err("already running".into());
+    }
+    let file = match ConfigStore::load(project) {
+        Loaded::Ok(f) | Loaded::Broken { last_good: Some(f), .. } => f,
+        Loaded::Missing => return Err("no run.json".into()),
+        Loaded::Broken { error, .. } => return Err(error),
+    };
+    let (configs, _) = file.configs();
+    let ide_id = ids::ide_ids(&configs)
+        .into_iter()
+        .find(|(c, _)| c == config_id)
+        .map(|(_, i)| i)
+        .ok_or_else(|| format!("unknown configuration {config_id}"))?;
+    let cfg = configs.iter().find(|c| c.id() == config_id).ok_or_else(|| format!("unknown configuration {config_id}"))?;
+
+    st.upsert(RunRecord::new(config_id, &ide_id, RunPhase::Preparing));
+    st.save();
+    let ctx = LaunchCtx {
+        workspace_folder_name: root.rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or("").to_string(),
+        root: root.clone(),
+        platform: platform::current(),
+    };
+    let launched = write_script(cfg, &ide_id, &ctx, false).and_then(|_| {
+        if let Some(r) = st.get_mut(config_id) {
+            r.phase = RunPhase::Starting;
+        }
+        st.save();
+        host::start_run_with_options(&ide_id, &[], &RunStartOptions { debug: false, output_mode: None })
+            .map_err(|e| e.to_string())
+    });
+    match launched {
+        Ok(op) => {
+            if let Some(r) = st.get_mut(config_id) {
+                r.op_id = op.clone();
+            }
+            st.save();
+            arm_heartbeat();
+            Ok(op)
+        }
+        Err(e) => {
+            st.remove(config_id);
+            st.save();
+            Err(e)
+        }
+    }
+}
+
+fn stop_quiet(op: &str) -> Result<(), Error> {
+    host::stop_run(op)
+}
+
+/// Stops the run; a run the host no longer knows is dropped from the state.
+pub fn stop(project: &Project, config_id: &str) -> Result<(), String> {
+    let root = project.root().map_err(|e| e.to_string())?;
+    let mut st = RunState::load(&root);
+    let Some(rec) = st.get(config_id).cloned() else { return Err("not running".into()) };
+    if let Some(w) = &rec.watch_op_id {
+        let _ = stop_quiet(w);
+    }
+    match stop_quiet(&rec.op_id) {
+        Ok(()) => {
+            if let Some(r) = st.get_mut(config_id) {
+                r.phase = RunPhase::Stopping;
+            }
+            st.save();
+            Ok(())
+        }
+        Err(Error::NotFound(_)) => {
+            st.remove(config_id);
+            st.save();
+            Ok(())
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Stops and starts again once the host reports the exit.
+pub fn restart(project: &Project, config_id: &str) -> Result<(), String> {
+    let root = project.root().map_err(|e| e.to_string())?;
+    let mut st = RunState::load(&root);
+    match st.get_mut(config_id) {
+        Some(r) if r.phase != RunPhase::Failed => r.restart_pending = true,
+        _ => return start(project, config_id).map(|_| ()),
+    }
+    st.save();
+    stop(project, config_id)?;
+    // The host no longer knew the run: nothing will exit, start right away.
+    if RunState::load(&root).get(config_id).is_none() {
+        start(project, config_id)?;
+    }
+    Ok(())
+}
+
+fn ide_matches(event_config: &str, ide_id: &str) -> bool {
+    event_config == ide_id || event_config.rsplit(':').next() == Some(ide_id)
+}
+
+/// The project whose state holds the run an event is about: by op id first, then IDE config id.
+fn locate(op_id: &str, config: &str) -> Option<(Project, RunState, String)> {
+    let found: Vec<(Project, RunState)> = host::projects()
+        .ok()?
+        .into_iter()
+        .filter_map(|p| {
+            let st = RunState::load(&p.root().ok()?);
+            Some((p, st))
+        })
+        .collect();
+    let by_op = found.iter().position(|(_, st)| st.by_op(op_id).is_some());
+    let (i, id) = match by_op {
+        Some(i) => (i, found[i].1.by_op(op_id)?.config_id.clone()),
+        None => {
+            let i = found.iter().position(|(_, st)| st.records.iter().any(|r| ide_matches(config, &r.ide_id)))?;
+            let id = found[i].1.records.iter().find(|r| ide_matches(config, &r.ide_id))?.config_id.clone();
+            (i, id)
+        }
+    };
+    let (p, st) = found.into_iter().nth(i)?;
+    Some((p, st, id))
+}
+
+/// Reacts to host events; malformed events are logged and ignored.
+pub fn on_event(event: &Event) {
+    match event {
+        Event::Timer(id) if id == HEARTBEAT_TIMER => heartbeat(),
+        Event::Other { kind, .. } if kind == "run-started" => match event.run_started() {
+            Some(e) => run_started(&e.id, &e.config),
+            None => log(LogLevel::Warn, "ignoring malformed run-started event"),
+        },
+        Event::Other { kind, .. } if kind == "run-exited" => match event.run_exited() {
+            Some(e) => run_exited(&e.id, &e.config, e.status, e.killed),
+            None => log(LogLevel::Warn, "ignoring malformed run-exited event"),
+        },
+        _ => {}
+    }
+}
+
+fn run_started(id: &str, config: &str) {
+    let Some((_, mut st, cfg_id)) = locate(id, config) else { return };
+    if let Some(r) = st.get_mut(&cfg_id) {
+        r.run_id = Some(id.to_string());
+        // With run.output the output tracker (later task) decides when it is running.
+        if r.phase == RunPhase::Starting && !caps::granted("run.output") {
+            r.phase = RunPhase::Running;
+        }
+    }
+    st.save();
+}
+
+fn run_exited(id: &str, config: &str, status: Option<i32>, killed: bool) {
+    let Some((project, mut st, cfg_id)) = locate(id, config) else { return };
+    let Some(rec) = st.get(&cfg_id).cloned() else { return };
+    if let Some(w) = &rec.watch_op_id {
+        let _ = stop_quiet(w);
+    }
+    let failed = !killed && status.is_some_and(|s| s != 0);
+    if rec.restart_pending {
+        st.remove(&cfg_id);
+        st.save();
+        if let Err(e) = start(&project, &cfg_id) {
+            log(LogLevel::Warn, &format!("restart of {cfg_id} failed: {e}"));
+        }
+        return;
+    }
+    if failed {
+        if let Some(r) = st.get_mut(&cfg_id) {
+            r.phase = RunPhase::Failed;
+            r.exit_status = status;
+            r.watch_op_id = None;
+        }
+    } else {
+        st.remove(&cfg_id);
+    }
+    st.save();
+}
+
+fn heartbeat() {
+    let Ok(projects) = host::projects() else { return };
+    let any = projects.iter().any(|p| p.root().is_ok_and(|r| !RunState::load(&r).records.is_empty()));
+    if any {
+        arm_heartbeat();
+    }
+}
+
+/// Activation: subscribe to run events and drop records of a previous IDE session.
+pub fn on_activate() {
+    for k in [EventKind::RunStarted, EventKind::RunExited, EventKind::Scheduled] {
+        if let Err(e) = host::subscribe(k) {
+            log(LogLevel::Warn, &format!("subscribe {k:?}: {e}"));
+        }
+    }
+    let fresh = state::read_heartbeat().is_some_and(|hb| now_ms().saturating_sub(hb) <= state::STALE_MS);
+    let Ok(projects) = host::projects() else { return };
+    let mut any = false;
+    for p in projects {
+        let Ok(root) = p.root() else { continue };
+        let mut st = RunState::load(&root);
+        if st.records.is_empty() {
+            continue;
+        }
+        if !fresh {
+            st.records.clear();
+            st.save();
+        } else {
+            any = true;
+        }
+    }
+    if any {
+        arm_heartbeat();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::launch::scripts::execution_list;
+    use openidea_plugin::mock::MockHost;
+    use serde_json::json;
+
+    const ROOT: &str = "/p";
+
+    fn setup() -> (MockHost, Project) {
+        let host = MockHost::install().with_capabilities(&["process:sh", "project.read", "project.write", "events", "storage"]);
+        host.set_project_root(Some(ROOT));
+        caps::set(&["process:sh".to_string()]);
+        let cc = |id: &str| {
+            json!({"id":id,"name":id,"type":"custom-command","projectPath":"","workspaceFolder":"p","env":{},"programArgs":"","vmArgs":"","typeOptions":{"command":"echo","cwd":"","shell":"default","interactive":false}})
+        };
+        let text = json!({"version":"1.1.0","configurations":[cc("a"),cc("b")]}).to_string();
+        host.add_file(".vscode/run.json", &text);
+        let project = host.invocation().project().expect("project");
+        host.set_execution_configurations(execution_list(&project));
+        (host, project)
+    }
+
+    fn ev(kind: &str, data: serde_json::Value) -> Event {
+        Event::Other { kind: kind.into(), data: data.to_string() }
+    }
+
+    fn exited(op: &str, cfg: &str, status: i32, killed: bool) -> Event {
+        ev("run-exited", json!({"id":op,"config":cfg,"status":status,"killed":killed}))
+    }
+
+    #[test]
+    fn start_records_and_launches() {
+        let (host, project) = setup();
+        let op = start(&project, "a").unwrap();
+        let runs = host.configuration_runs();
+        assert_eq!(runs[0].1, "rcm-a");
+        assert_eq!(runs[0].0, op);
+        let rec = RunState::load(ROOT).get("a").cloned().unwrap();
+        assert_eq!(rec.phase, RunPhase::Starting);
+        assert_eq!(rec.op_id, op);
+    }
+
+    #[test]
+    fn double_start_refused() {
+        let (host, project) = setup();
+        start(&project, "a").unwrap();
+        assert_eq!(start(&project, "a").unwrap_err(), "already running");
+        assert_eq!(host.configuration_runs().len(), 1);
+    }
+
+    #[test]
+    fn started_event_marks_running_by_op_and_by_ide_id() {
+        let (_h, project) = setup();
+        caps::set(&["process:sh".to_string()]);
+        let op = start(&project, "a").unwrap();
+        on_event(&ev("run-started", json!({"id":op,"config":"plugin:x:rcm-a","debug":false})));
+        let rec = RunState::load(ROOT).get("a").cloned().unwrap();
+        assert_eq!((rec.phase, rec.run_id.as_deref()), (RunPhase::Running, Some(op.as_str())));
+        let op_b = start(&project, "b").unwrap();
+        // Fallback: unknown op id, matching config.
+        on_event(&ev("run-started", json!({"id":"zzz","config":"rcm-b","debug":false})));
+        let rec = RunState::load(ROOT).get("b").cloned().unwrap();
+        assert_eq!(rec.phase, RunPhase::Running);
+        assert_eq!(rec.op_id, op_b);
+    }
+
+    #[test]
+    fn run_output_capability_keeps_starting() {
+        let (_h, project) = setup();
+        caps::set(&["process:sh".to_string(), "run.output".to_string()]);
+        let op = start(&project, "a").unwrap();
+        on_event(&ev("run-started", json!({"id":op,"config":"rcm-a","debug":false})));
+        assert_eq!(RunState::load(ROOT).get("a").unwrap().phase, RunPhase::Starting);
+    }
+
+    #[test]
+    fn exit_removes_record_and_stops_watch() {
+        let (host, project) = setup();
+        let op = start(&project, "a").unwrap();
+        let watch = host::start_run_with_options("rcm-a", &[], &RunStartOptions::default()).unwrap();
+        let mut st = RunState::load(ROOT);
+        st.get_mut("a").unwrap().watch_op_id = Some(watch.clone());
+        st.save();
+        on_event(&exited(&op, "rcm-a", 0, false));
+        assert!(RunState::load(ROOT).records.is_empty());
+        assert_eq!(host.stopped_runs(), vec![watch]);
+    }
+
+    #[test]
+    fn failed_exit_keeps_failed_record_until_dropped() {
+        let (_h, project) = setup();
+        let op = start(&project, "a").unwrap();
+        on_event(&exited(&op, "rcm-a", 3, false));
+        let rec = RunState::load(ROOT).get("a").cloned().unwrap();
+        assert_eq!((rec.phase, rec.exit_status), (RunPhase::Failed, Some(3)));
+        // A failed record does not block a new start.
+        start(&project, "a").unwrap();
+        // Killed or clean exits leave nothing.
+        let op2 = RunState::load(ROOT).get("a").unwrap().op_id.clone();
+        on_event(&exited(&op2, "rcm-a", 143, true));
+        assert!(RunState::load(ROOT).records.is_empty());
+    }
+
+    #[test]
+    fn restart_starts_again_after_exit() {
+        let (host, project) = setup();
+        let op = start(&project, "a").unwrap();
+        restart(&project, "a").unwrap();
+        assert_eq!(host.stopped_runs(), vec![op.clone()]);
+        assert!(RunState::load(ROOT).get("a").unwrap().restart_pending);
+        on_event(&exited(&op, "rcm-a", 0, true));
+        assert_eq!(host.configuration_runs().len(), 2);
+        assert_eq!(host.stopped_runs().len(), 1);
+        let rec = RunState::load(ROOT).get("a").cloned().unwrap();
+        assert!(!rec.restart_pending);
+        assert_ne!(rec.op_id, op);
+    }
+
+    #[test]
+    fn stop_sets_stopping_and_unknown_run_drops_record() {
+        let (host, project) = setup();
+        let op = start(&project, "a").unwrap();
+        stop(&project, "a").unwrap();
+        assert_eq!(RunState::load(ROOT).get("a").unwrap().phase, RunPhase::Stopping);
+        assert_eq!(host.stopped_runs(), vec![op]);
+
+        let mut st = RunState::load(ROOT);
+        let mut ghost = RunRecord::new("b", "rcm-b", RunPhase::Running);
+        ghost.op_id = "never-started".into();
+        st.upsert(ghost);
+        st.save();
+        stop(&project, "b").unwrap();
+        assert!(RunState::load(ROOT).get("b").is_none());
+        assert!(stop(&project, "b").is_err());
+    }
+
+    #[test]
+    fn malformed_events_are_ignored() {
+        let (_h, project) = setup();
+        start(&project, "a").unwrap();
+        on_event(&Event::Other { kind: "run-exited".into(), data: "not json".into() });
+        on_event(&Event::Other { kind: "run-started".into(), data: "{".into() });
+        on_event(&ev("run-exited", json!({"id": 5})));
+        assert_eq!(RunState::load(ROOT).records.len(), 1);
+    }
+
+    #[test]
+    fn stale_records_dropped_after_restart() {
+        for (age, survives) in [(200_000u64, false), (30_000, true)] {
+            let (host, _project) = setup();
+            state::set_now_for_test(1_000_000_000);
+            let mut st = RunState::load(ROOT);
+            let mut rec = RunRecord::new("a", "rcm-a", RunPhase::Running);
+            rec.op_id = "op".into();
+            st.upsert(rec);
+            st.save();
+            host.context("bigbasti.run-config-manager");
+            let _ = openidea_plugin::host::storage::set("heartbeat-ms", &(1_000_000_000u64 - age).to_string());
+            on_activate();
+            assert_eq!(!RunState::load(ROOT).records.is_empty(), survives, "age {age}");
+            assert_eq!(host.timers().contains_key("heartbeat"), survives);
+        }
+    }
+
+    #[test]
+    fn heartbeat_rearmed_while_running() {
+        let (host, project) = setup();
+        state::set_now_for_test(5_000);
+        let op = start(&project, "a").unwrap();
+        assert_eq!(host.timers().get("heartbeat"), Some(&60_000));
+        assert_eq!(host.storage().get("heartbeat-ms").map(String::as_str), Some("5000"));
+        state::set_now_for_test(65_000);
+        let e = host.fire_timer("heartbeat").unwrap();
+        on_event(&e);
+        assert_eq!(host.storage().get("heartbeat-ms").map(String::as_str), Some("65000"));
+        assert!(host.timers().contains_key("heartbeat"));
+        // No records left: the timer is not re-armed.
+        on_event(&exited(&op, "rcm-a", 0, false));
+        let e = host.fire_timer("heartbeat").unwrap();
+        on_event(&e);
+        assert!(!host.timers().contains_key("heartbeat"));
+    }
+}

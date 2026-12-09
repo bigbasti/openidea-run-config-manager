@@ -8,6 +8,7 @@ use openidea_plugin::{
 pub mod adapters;
 pub mod caps;
 pub mod launch;
+pub mod runs;
 pub mod model;
 pub mod envfile;
 pub mod store;
@@ -20,7 +21,14 @@ pub struct Main;
 impl Plugin for Main {
     fn activate(&mut self, ctx: &Context) -> Result<(), Error> {
         caps::set(&ctx.capabilities);
+        runs::on_activate();
         Ok(())
+    }
+
+    fn handle_events(&mut self, events: &[openidea_plugin::Event], _ctx: &Invocation) {
+        for e in events {
+            runs::on_event(e);
+        }
     }
 
     fn run_command(&mut self, _command: &str, _ctx: &Invocation, _input: Option<&str>) -> Result<Option<String>, Error> {

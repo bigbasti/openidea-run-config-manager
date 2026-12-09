@@ -1,0 +1,163 @@
+//! Persistent run records (storage `runs/<fnv(root)>`) and the heartbeat clock.
+
+use openidea_plugin::host::storage;
+use serde::{Deserialize, Serialize};
+
+use crate::util::hash::fnv1a64_hex;
+
+pub const HEARTBEAT_KEY: &str = "heartbeat-ms";
+/// Records whose heartbeat is older than this belong to a previous IDE session.
+pub const STALE_MS: u64 = 150_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RunPhase {
+    Queued,
+    Preparing,
+    Starting,
+    Running,
+    Rebuilding,
+    Failed,
+    Skipped,
+    Stopping,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunRecord {
+    pub config_id: String,
+    pub ide_id: String,
+    pub op_id: String,
+    pub run_id: Option<String>,
+    pub phase: RunPhase,
+    pub started_ms: u64,
+    pub watch_op_id: Option<String>,
+    pub restart_pending: bool,
+    /// Exit status of a `Failed` record (shown as "exited with <code>").
+    #[serde(default)]
+    pub exit_status: Option<i32>,
+}
+
+impl RunRecord {
+    pub fn new(config_id: &str, ide_id: &str, phase: RunPhase) -> Self {
+        RunRecord {
+            config_id: config_id.to_string(),
+            ide_id: ide_id.to_string(),
+            op_id: String::new(),
+            run_id: None,
+            phase,
+            started_ms: now_ms(),
+            watch_op_id: None,
+            restart_pending: false,
+            exit_status: None,
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_CLOCK: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub fn set_now_for_test(ms: u64) {
+    TEST_CLOCK.with(|c| c.set(Some(ms)));
+}
+
+/// Wall clock in epoch milliseconds.
+pub fn now_ms() -> u64 {
+    #[cfg(test)]
+    if let Some(t) = TEST_CLOCK.with(|c| c.get()) {
+        return t;
+    }
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+pub fn read_heartbeat() -> Option<u64> {
+    storage::get(HEARTBEAT_KEY).ok().flatten()?.trim().parse().ok()
+}
+
+pub fn write_heartbeat() {
+    let _ = storage::set(HEARTBEAT_KEY, &now_ms().to_string());
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunState {
+    root: String,
+    pub records: Vec<RunRecord>,
+}
+
+impl RunState {
+    fn key(root: &str) -> String {
+        format!("runs/{}", fnv1a64_hex(root))
+    }
+
+    pub fn empty(root: &str) -> Self {
+        RunState { root: root.to_string(), records: Vec::new() }
+    }
+
+    /// Unreadable or malformed storage counts as no runs.
+    pub fn load(root: &str) -> Self {
+        let records = storage::get(&Self::key(root))
+            .ok()
+            .flatten()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        RunState { root: root.to_string(), records }
+    }
+
+    pub fn root(&self) -> &str {
+        &self.root
+    }
+
+    pub fn save(&self) {
+        let key = Self::key(&self.root);
+        if self.records.is_empty() {
+            let _ = storage::delete(&key);
+        } else if let Ok(text) = serde_json::to_string(&self.records) {
+            let _ = storage::set(&key, &text);
+        }
+    }
+
+    pub fn get(&self, config_id: &str) -> Option<&RunRecord> {
+        self.records.iter().find(|r| r.config_id == config_id)
+    }
+
+    pub fn get_mut(&mut self, config_id: &str) -> Option<&mut RunRecord> {
+        self.records.iter_mut().find(|r| r.config_id == config_id)
+    }
+
+    pub fn by_ide_id(&self, ide_id: &str) -> Option<&RunRecord> {
+        self.records.iter().find(|r| r.ide_id == ide_id)
+    }
+
+    pub fn by_op(&self, op_id: &str) -> Option<&RunRecord> {
+        self.records.iter().find(|r| !op_id.is_empty() && (r.op_id == op_id || r.watch_op_id.as_deref() == Some(op_id)))
+    }
+
+    /// Replaces the record of the same config id, or appends.
+    pub fn upsert(&mut self, rec: RunRecord) {
+        match self.records.iter_mut().find(|r| r.config_id == rec.config_id) {
+            Some(slot) => *slot = rec,
+            None => self.records.push(rec),
+        }
+    }
+
+    pub fn remove_by_op(&mut self, op_id: &str) -> Option<RunRecord> {
+        let i = self.records.iter().position(|r| !op_id.is_empty() && r.op_id == op_id)?;
+        Some(self.records.remove(i))
+    }
+
+    pub fn remove(&mut self, config_id: &str) -> Option<RunRecord> {
+        let i = self.records.iter().position(|r| r.config_id == config_id)?;
+        Some(self.records.remove(i))
+    }
+
+    /// Drops `Failed` records (they are shown for one render only).
+    pub fn drop_failed(&mut self) -> bool {
+        let n = self.records.len();
+        self.records.retain(|r| r.phase != RunPhase::Failed);
+        self.records.len() != n
+    }
+}
