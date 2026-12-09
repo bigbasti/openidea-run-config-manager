@@ -1,0 +1,95 @@
+/** Titles and glyphs of the inline buttons, toolbar and context menu (the VS Code command titles). */
+
+import type { TreeNode } from "./types";
+
+export interface ActionInfo {
+  title: string;
+  glyph: string;
+  /** Extra class for a coloured glyph. */
+  tone?: string;
+}
+
+export const ACTIONS: Record<string, ActionInfo> = {
+  run: { title: "Run", glyph: "play" },
+  stop: { title: "Stop", glyph: "stop" },
+  restart: { title: "Restart", glyph: "restart", tone: "tone-info" },
+  edit: { title: "Edit", glyph: "edit" },
+  clone: { title: "Clone", glyph: "copy" },
+  delete: { title: "Delete", glyph: "trash" },
+  fix: { title: "Fix Invalid Configuration", glyph: "wrench" },
+  open: { title: "Open run.json", glyph: "go-to-file" },
+  "add-item": { title: "Add Sub-folder or Configuration…", glyph: "plus" },
+  "run-group-sequential": { title: "Run All Sequentially", glyph: "run-all" },
+};
+
+export interface ToolbarButton extends ActionInfo {
+  id: string;
+}
+
+/** The view title buttons, in the VS Code `navigation@n` order. */
+export function toolbarButtons(anyRunning: boolean): ToolbarButton[] {
+  const all: ToolbarButton[] = [
+    { id: "add", title: "Add Run Configuration", glyph: "plus" },
+    { id: "auto-create", title: "Auto-create Configurations", glyph: "sparkle" },
+    { id: "stop-all", title: "Stop All Running", glyph: "stop-all" },
+    { id: "refresh", title: "Refresh", glyph: "refresh" },
+    { id: "open-run-json", title: "Open run.json", glyph: "json" },
+  ];
+  return all.filter((b) => b.id !== "stop-all" || anyRunning);
+}
+
+export interface MenuEntry {
+  label: string;
+  action: string;
+}
+
+/**
+ * Right-click menu of a row: the `view/item/context` groups of the VS Code extension (sorted by group
+ * id as VS Code shows them), without debug, monitoring and the npm/python/go quick actions.
+ */
+export function menuFor(node: TreeNode): MenuEntry[][] {
+  switch (node.kind) {
+    case "config": {
+      const live = node.actions.includes("stop");
+      const grouped = node.parent?.startsWith("grp:") ?? false;
+      return [
+        live
+          ? [
+              { label: "Stop", action: "stop" },
+              { label: "Restart", action: "restart" },
+            ]
+          : [{ label: "Run", action: "run" }],
+        node.buildActions.map((b) => ({ label: b.label, action: `build:${b.id}` })),
+        [
+          { label: "Edit", action: "edit" },
+          { label: "Clone", action: "clone" },
+          { label: "Delete", action: "delete" },
+        ],
+        grouped ? [{ label: "Remove from Group", action: "remove-from-group" }] : [{ label: "Add to Group…", action: "add-to-group" }],
+      ];
+    }
+    case "group":
+      return [
+        [{ label: "Add Sub-folder or Configuration…", action: "add-item" }],
+        [
+          { label: "Run All Sequentially", action: "run-group-sequential" },
+          { label: "Run All in Parallel", action: "run-group-parallel" },
+          { label: "Stop All", action: "stop-group" },
+        ],
+        [
+          { label: "Rename Group…", action: "rename-group" },
+          { label: "Delete Group", action: "delete-group" },
+        ],
+      ];
+    case "invalid":
+      return [
+        [
+          { label: "Fix Invalid Configuration", action: "fix" },
+          { label: "Open run.json", action: "open" },
+        ],
+        [{ label: "Delete", action: "delete" }],
+      ];
+    default:
+      return [];
+  }
+}

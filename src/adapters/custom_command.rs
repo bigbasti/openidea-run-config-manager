@@ -21,10 +21,6 @@ impl Adapter for CustomCommand {
         "Custom Command"
     }
 
-    fn icon(&self) -> &'static str {
-        "terminal"
-    }
-
     fn needs_folder_pick(&self) -> bool {
         false
     }

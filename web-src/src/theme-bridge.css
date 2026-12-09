@@ -1,0 +1,46 @@
+/*
+ * VS Code theme variables used by the pages, mapped to the IDE's (`--openidea-*`, set on the frame's
+ * root and updated on theme changes). Task 10 extends this list for the editor form.
+ */
+:root {
+  --vscode-font-family: var(--openidea-font-ui, system-ui, sans-serif);
+  --vscode-font-size: var(--openidea-font-size, 13px);
+  --vscode-editor-font-family: var(--openidea-font-mono, monospace);
+  --vscode-foreground: var(--openidea-fg, #cccccc);
+  --vscode-descriptionForeground: var(--openidea-fg-muted, #9d9d9d);
+  --vscode-sideBar-background: var(--openidea-bg, transparent);
+  --vscode-sideBarSectionHeader-foreground: var(--openidea-fg-strong, var(--openidea-fg, #cccccc));
+  --vscode-list-hoverBackground: var(--openidea-bg-hover, rgba(128, 128, 128, 0.12));
+  --vscode-list-activeSelectionBackground: var(--openidea-bg-selected, rgba(0, 120, 212, 0.3));
+  --vscode-list-inactiveSelectionBackground: var(--openidea-bg-selected, rgba(128, 128, 128, 0.2));
+  --vscode-focusBorder: var(--openidea-focus-ring, #0078d4);
+  --vscode-tree-indentGuidesStroke: var(--openidea-border, rgba(128, 128, 128, 0.4));
+  --vscode-toolbar-hoverBackground: var(--openidea-bg-hover, rgba(128, 128, 128, 0.2));
+  --vscode-menu-background: var(--openidea-bg-elevated, #252526);
+  --vscode-menu-foreground: var(--openidea-fg, #cccccc);
+  --vscode-menu-border: var(--openidea-border, #454545);
+  --vscode-menu-selectionBackground: var(--openidea-accent, #0078d4);
+  --vscode-menu-selectionForeground: var(--openidea-fg-on-accent, #ffffff);
+  --vscode-menu-separatorBackground: var(--openidea-border, #454545);
+  --vscode-button-background: var(--openidea-accent, #0078d4);
+  --vscode-button-foreground: var(--openidea-fg-on-accent, #ffffff);
+  --vscode-textLink-foreground: var(--openidea-link, #3794ff);
+  --vscode-errorForeground: var(--openidea-danger, #f48771);
+  --vscode-charts-red: var(--openidea-danger, #f14c4c);
+  --vscode-charts-green: var(--openidea-success, #89d185);
+  --vscode-charts-yellow: var(--openidea-warning, #cca700);
+  --vscode-charts-blue: var(--openidea-info, #3794ff);
+  --vscode-charts-foreground: var(--openidea-fg, #cccccc);
+  --vscode-inputValidation-warningBorder: var(--openidea-warning, #cca700);
+  --vscode-inputValidation-errorBorder: var(--openidea-danger, #be1100);
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+}

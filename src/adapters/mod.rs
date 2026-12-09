@@ -34,7 +34,6 @@ pub struct FieldError {
 pub trait Adapter: Sync {
     fn kind(&self) -> &'static str;
     fn label(&self) -> &'static str;
-    fn icon(&self) -> &'static str;
     fn needs_folder_pick(&self) -> bool {
         true
     }

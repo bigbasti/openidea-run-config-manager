@@ -62,6 +62,12 @@ impl RunRecord {
             tail: String::new(),
         }
     }
+
+    /// The run's process may still be alive: every record except a `Failed` one whose run exited
+    /// (a failure pattern matched on output keeps the process running, as in VS Code).
+    pub fn is_live(&self) -> bool {
+        self.phase != RunPhase::Failed || self.exit_status.is_none()
+    }
 }
 
 #[cfg(test)]
@@ -171,10 +177,11 @@ impl RunState {
         Some(self.records.remove(i))
     }
 
-    /// Drops `Failed` records (they are shown for one render only).
+    /// Drops `Failed` records of runs that exited (they are shown for one render only).
+    /// A failure matched on the output of a run that is still alive stays until the run ends.
     pub fn drop_failed(&mut self) -> bool {
         let n = self.records.len();
-        self.records.retain(|r| r.phase != RunPhase::Failed);
+        self.records.retain(RunRecord::is_live);
         self.records.len() != n
     }
 }

@@ -1,0 +1,529 @@
+//! The tree model posted to the tool window page: the rows of the VS Code "Run Configurations" view
+//! (port of `src/ui/RunConfigTreeProvider.ts` and `computeBrand` of `src/ui/iconForConfig.ts`).
+
+use std::collections::{BTreeMap, HashSet};
+
+use openidea_plugin::{host, LogLevel, Project};
+use regex::Regex;
+use serde_json::{json, Map, Value};
+
+use super::VIEW;
+use crate::caps;
+use crate::model::{RunConfig, RunFile};
+use crate::runs::{RunPhase, RunRecord, RunState};
+use crate::store::{ConfigStore, Loaded};
+use crate::util::hash::fnv1a64_hex;
+use crate::util::platform::{self, Platform};
+
+/// Deepest level of dependency rows (the VS Code UI-only safety net).
+const MAX_DEP_DEPTH: usize = 10;
+
+// ---- expansion state (port of CollapseStateStore.ts) ----
+
+fn expanded_key(root: &str) -> String {
+    format!("expanded/{}", fnv1a64_hex(root))
+}
+
+/// The user's expand/collapse choices: node key → `"expanded"` | `"collapsed"`.
+fn load_expansion(root: &str) -> BTreeMap<String, String> {
+    host::storage::get(&expanded_key(root))
+        .ok()
+        .flatten()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn save_expansion(root: &str, state: &BTreeMap<String, String>) {
+    let key = expanded_key(root);
+    let _ = if state.is_empty() {
+        host::storage::delete(&key)
+    } else {
+        host::storage::set(&key, &serde_json::to_string(state).unwrap_or_default())
+    };
+}
+
+/// Records one expand/collapse choice.
+pub(crate) fn set_expanded(root: &str, key: &str, expanded: bool) {
+    let mut state = load_expansion(root);
+    let value = if expanded { "expanded" } else { "collapsed" };
+    if state.get(key).map(String::as_str) != Some(value) {
+        state.insert(key.to_string(), value.to_string());
+        save_expansion(root, &state);
+    }
+}
+
+// ---- brands ----
+
+/// Brand of a type (also `iconForGroupType` of the tree provider).
+fn brand_of_type(kind: &str) -> &'static str {
+    match kind {
+        "spring-boot" => "spring-boot",
+        "tomcat" => "tomcat",
+        "quarkus" => "quarkus",
+        "java" => "java",
+        "python" => "python",
+        "maven-goal" => "maven",
+        "gradle-task" => "gradle",
+        "custom-command" => "bash",
+        "docker" => "docker",
+        "http-request" => "http-request",
+        "go" => "go",
+        _ => "npm",
+    }
+}
+
+/// `labelForType` of the tree provider.
+fn type_label(kind: &str) -> &str {
+    match kind {
+        "npm" => "npm / Node.js",
+        "spring-boot" => "Spring Boot",
+        "tomcat" => "Tomcat",
+        "quarkus" => "Quarkus",
+        "java" => "Java Application",
+        "python" => "Python",
+        "maven-goal" => "Maven Goal",
+        "gradle-task" => "Gradle Task",
+        "custom-command" => "Custom Command",
+        "docker" => "Docker",
+        "http-request" => "HTTP Requests",
+        "go" => "Go",
+        other => other,
+    }
+}
+
+fn matches(re: &str, line: &str) -> bool {
+    Regex::new(re).is_ok_and(|r| r.is_match(line))
+}
+
+/// `detectNpmSubtype`: config-file tell-tales, then the chosen script, then dependencies.
+fn npm_subtype(project: &Project, project_path: &str, script: &str) -> Option<&'static str> {
+    let base = project_path.replace('\\', "/").trim_end_matches('/').to_string();
+    let at = |file: &str| if base.is_empty() { file.to_string() } else { format!("{base}/{file}") };
+    let has = |file: &str| project.exists(&at(file)).unwrap_or(false);
+    if has("angular.json") {
+        return Some("angular");
+    }
+    // Next.js often coexists with a vite.config in monorepos, so it is checked first.
+    if has("next.config.js") || has("next.config.mjs") || has("next.config.ts") {
+        return Some("nextjs");
+    }
+    if has("svelte.config.js") || has("svelte.config.ts") {
+        return Some("svelte");
+    }
+    if has("vite.config.js") || has("vite.config.ts") || has("vite.config.mjs") {
+        return Some("vite");
+    }
+    if has("vue.config.js") {
+        return Some("vue");
+    }
+    let pkg: Value = serde_json::from_str(&project.read_file(&at("package.json")).ok()?).ok()?;
+    let scripts = pkg.get("scripts").filter(|s| s.is_object());
+    let line = scripts.and_then(|s| s.get(script)).and_then(Value::as_str).unwrap_or("");
+    for (re, brand) in [
+        (r"\bng\b", "angular"),
+        (r"\bnext\b", "nextjs"),
+        (r"\bvite\b", "vite"),
+        (r"\bvue-cli-service\b", "vue"),
+        (r"\bsvelte-kit\b|\bsveltekit\b", "svelte"),
+        (r"\breact-scripts\b", "react"),
+    ] {
+        if matches(re, line) {
+            return Some(brand);
+        }
+    }
+    let has_dep = |name: &str| ["dependencies", "devDependencies"].iter().any(|k| pkg.get(*k).and_then(|d| d.get(name)).is_some());
+    for (dep, brand) in [("@angular/core", "angular"), ("next", "nextjs"), ("vue", "vue"), ("svelte", "svelte"), ("react", "react")] {
+        if has_dep(dep) {
+            return Some(brand);
+        }
+    }
+    if scripts.is_some() && (matches(r"^\s*node\b", line) || matches(r"\bts-node(-dev)?\b", line) || matches(r"\bnodemon\b", line)) {
+        return Some("node");
+    }
+    None
+}
+
+/// The brand icon of a configuration (`icons/<brand>.svg` of the page).
+pub fn brand(project: &Project, cfg: &RunConfig) -> String {
+    if cfg.kind() == "npm" {
+        return npm_subtype(project, cfg.project_path(), cfg.opt_str("scriptName")).unwrap_or("npm").to_string();
+    }
+    brand_of_type(cfg.kind()).to_string()
+}
+
+// ---- run state of a row ----
+
+/// The row description of a phase, in the words of the VS Code tree.
+fn phase_description(phase: RunPhase) -> Option<&'static str> {
+    match phase {
+        RunPhase::Queued => Some("Queued"),
+        RunPhase::Preparing => Some("Preparing…"),
+        RunPhase::Starting => Some("Starting…"),
+        RunPhase::Running => None,
+        RunPhase::Rebuilding => Some("Rebuilding…"),
+        RunPhase::Failed => Some("Failed"),
+        RunPhase::Skipped => Some("Skipped"),
+        RunPhase::Stopping => Some("Stopping…"),
+    }
+}
+
+/// The run's process is (or is about to be) alive: the row gets the RUNNING actions.
+pub(crate) fn is_active(rec: &RunRecord) -> bool {
+    !matches!(rec.phase, RunPhase::Queued | RunPhase::Skipped) && rec.is_live()
+}
+
+fn phase_name(phase: RunPhase) -> Value {
+    serde_json::to_value(phase).unwrap_or(Value::Null)
+}
+
+fn state_line(rec: &RunRecord) -> String {
+    match rec.phase {
+        RunPhase::Preparing => "Preparing (writing the launch script)…".into(),
+        RunPhase::Starting => "Starting…".into(),
+        RunPhase::Running => "Running.".into(),
+        RunPhase::Rebuilding => "Rebuilding — the dev server detected a file change.".into(),
+        RunPhase::Failed => match rec.exit_status {
+            Some(code) => format!("Exited with code {code}."),
+            None => "Startup failed — see the Run tool window for details.".into(),
+        },
+        RunPhase::Queued => "Queued.".into(),
+        RunPhase::Skipped => "Skipped.".into(),
+        RunPhase::Stopping => "Stopping…".into(),
+    }
+}
+
+// ---- model ----
+
+/// One row of the page (`Node` of `web-src/src/tree/types.ts`).
+struct Row<'a> {
+    key: &'a str,
+    kind: &'a str,
+    label: &'a str,
+    description: Option<String>,
+    tooltip: Option<String>,
+    icon: &'a str,
+    state: Option<RunPhase>,
+    parent: Option<&'a str>,
+    children: bool,
+    expanded_default: bool,
+    actions: &'a [&'a str],
+}
+
+struct Builder<'a> {
+    project: &'a Project,
+    configs: &'a [RunConfig],
+    runs: &'a RunState,
+    expansion: &'a BTreeMap<String, String>,
+    nodes: Vec<Value>,
+    any_running: bool,
+}
+
+const IDLE: &[&str] = &["run", "edit", "clone", "delete"];
+const ACTIVE: &[&str] = &["restart", "stop", "edit", "clone", "delete"];
+
+impl Builder<'_> {
+    fn push(&mut self, row: Row) {
+        let mut m = Map::new();
+        m.insert("key".into(), json!(row.key));
+        m.insert("kind".into(), json!(row.kind));
+        m.insert("label".into(), json!(row.label));
+        if let Some(d) = row.description {
+            m.insert("description".into(), json!(d));
+        }
+        if let Some(t) = row.tooltip {
+            m.insert("tooltip".into(), json!(t));
+        }
+        m.insert("icon".into(), json!(row.icon));
+        if let Some(p) = row.state {
+            m.insert("state".into(), phase_name(p));
+        }
+        if let Some(p) = row.parent {
+            m.insert("parent".into(), json!(p));
+        }
+        m.insert("children".into(), json!(row.children));
+        if row.children {
+            let expanded = match self.expansion.get(row.key).map(String::as_str) {
+                Some("expanded") => true,
+                Some("collapsed") => false,
+                _ => row.expanded_default,
+            };
+            m.insert("expanded".into(), json!(expanded));
+        }
+        m.insert("actions".into(), json!(row.actions));
+        m.insert("buildActions".into(), json!([]));
+        self.nodes.push(Value::Object(m));
+    }
+
+    fn config(&mut self, cfg: &RunConfig, parent: Option<&str>) {
+        let key = format!("cfg:{}", cfg.id());
+        let rec = self.runs.get(cfg.id());
+        let active = rec.is_some_and(is_active);
+        self.any_running |= active;
+        let mut tip = format!("{} ({})", cfg.name(), cfg.kind());
+        if !cfg.project_path().is_empty() {
+            tip.push_str(&format!("\nPath: {}", cfg.project_path()));
+        }
+        if let Some(r) = rec {
+            tip.push_str(&format!("\n\n{}", state_line(r)));
+        }
+        let icon = brand(self.project, cfg);
+        self.push(Row {
+            key: &key,
+            kind: "config",
+            label: cfg.name(),
+            description: rec.and_then(|r| phase_description(r.phase)).map(str::to_string),
+            tooltip: Some(tip),
+            icon: &icon,
+            state: rec.map(|r| r.phase),
+            parent,
+            children: !cfg.depends_on().is_empty(),
+            expanded_default: false,
+            actions: if active { ACTIVE } else { IDLE },
+        });
+        let mut seen = HashSet::from([cfg.id().to_string()]);
+        self.deps(cfg, &key, &format!("dep:{}:", cfg.id()), 1, &mut seen);
+    }
+
+    /// One row per `dependsOn` entry; `rcm:` rows recurse into their own dependencies.
+    fn deps(&mut self, cfg: &RunConfig, parent: &str, prefix: &str, depth: usize, seen: &mut HashSet<String>) {
+        if depth > MAX_DEP_DEPTH {
+            return;
+        }
+        for (i, dep) in cfg.depends_on().iter().enumerate() {
+            let key = format!("{prefix}{i}");
+            let base = Row {
+                key: &key,
+                kind: "dep",
+                label: &dep.reference,
+                description: None,
+                tooltip: None,
+                icon: "warning",
+                state: None,
+                parent: Some(parent),
+                children: false,
+                expanded_default: false,
+                actions: &[],
+            };
+            let Some(id) = dep.reference.strip_prefix("rcm:") else {
+                self.push(Row {
+                    description: Some("Not supported in OpenIDEA".into()),
+                    tooltip: Some(format!("{}\n\nVS Code launch/task dependencies are not supported in OpenIDEA.", dep.reference)),
+                    ..base
+                });
+                continue;
+            };
+            let Some(target) = self.configs.iter().find(|c| c.id() == id) else {
+                self.push(Row {
+                    description: Some("missing dependency".into()),
+                    tooltip: Some(format!(
+                        "Missing dependency\n\nRef: {}\n\nThe referenced configuration could not be found — it may have been renamed or removed. Edit the parent config to fix.",
+                        dep.reference
+                    )),
+                    ..base
+                });
+                continue;
+            };
+            let rec = self.runs.get(id);
+            let active = rec.is_some_and(is_active);
+            let delay = if dep.delay_seconds > 0 { format!(" · +{}s", dep.delay_seconds) } else { String::new() };
+            let mut tip = format!("Run configuration: {}", target.name());
+            if dep.delay_seconds > 0 {
+                tip.push_str(&format!("\n\nDelay after start: {}s", dep.delay_seconds));
+            }
+            let recurse = !target.depends_on().is_empty() && seen.insert(id.to_string());
+            let icon = brand(self.project, target);
+            self.push(Row {
+                label: target.name(),
+                description: Some(format!("{}{delay}{}", target.kind(), if active { " · running" } else { "" })),
+                tooltip: Some(tip),
+                icon: &icon,
+                state: rec.map(|r| r.phase),
+                children: recurse,
+                actions: if active { &["stop"] } else { &["run"] },
+                ..base
+            });
+            if recurse {
+                self.deps(target, &key, &format!("{key}."), depth + 1, seen);
+                seen.remove(id);
+            }
+        }
+    }
+
+    fn group(&mut self, all: &[String], path: &str, parent: Option<&str>) {
+        let key = format!("grp:{path}");
+        let in_subtree = |g: &str| g == path || g.starts_with(&format!("{path}/"));
+        let count = self.configs.iter().filter(|c| c.group().map(str::trim).is_some_and(in_subtree)).count();
+        // Nested rows show only the last segment ("API", not "Backend/API").
+        let name = if parent.is_some() { path.rsplit('/').next().unwrap_or(path) } else { path };
+        let tip = format!(
+            "Folder: {path}\n\n{count} configuration{} (incl. sub-folders).\n\nRight-click to run all (sequential / parallel), rename, or delete the folder. Click + to add a sub-folder or another configuration here. Deleting a folder keeps the configs — they just go back to the top level.",
+            if count == 1 { "" } else { "s" }
+        );
+        let subs = child_folders(all, path);
+        let members: Vec<&RunConfig> = self.configs.iter().filter(|c| c.group().map(str::trim) == Some(path)).collect();
+        self.push(Row {
+            key: &key,
+            kind: "group",
+            label: name,
+            description: Some(format!("({count})")),
+            tooltip: Some(tip),
+            icon: "folder",
+            state: None,
+            parent,
+            children: !subs.is_empty() || !members.is_empty(),
+            expanded_default: true,
+            actions: &["add-item", "run-group-sequential"],
+        });
+        for sub in subs {
+            self.group(all, &sub, Some(&key));
+        }
+        for cfg in members {
+            self.config(cfg, Some(&key));
+        }
+    }
+}
+
+/// Direct sub-folders of `parent` (top level for `""`), in `groups()` order.
+fn child_folders(groups: &[String], parent: &str) -> Vec<String> {
+    let depth = if parent.is_empty() { 0 } else { parent.split('/').count() };
+    let prefix = if parent.is_empty() { String::new() } else { format!("{parent}/") };
+    groups.iter().filter(|g| g.starts_with(&prefix) && g.split('/').count() == depth + 1).cloned().collect()
+}
+
+/// The row label of an invalid entry.
+pub(crate) fn invalid_label(entry: &Value, index: usize) -> String {
+    let text = |k: &str| entry.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+    text("name").or_else(|| text("id")).unwrap_or_else(|| format!("configurations[{index}]"))
+}
+
+fn first_chars(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+
+/// Root order of the VS Code tree: type buckets and loose configs, invalid entries, then folders.
+fn rows(project: &Project, file: &RunFile, runs: &RunState, expansion: &BTreeMap<String, String>) -> (Vec<Value>, bool) {
+    let (configs, invalid) = file.configs();
+    let mut b = Builder { project, configs: &configs, runs, expansion, nodes: Vec::new(), any_running: false };
+    // Ungrouped configurations, bucketed by type in order of first appearance.
+    let mut by_type: Vec<(&str, Vec<&RunConfig>)> = Vec::new();
+    for cfg in configs.iter().filter(|c| c.group().map(str::trim).is_none_or(str::is_empty)) {
+        match by_type.iter_mut().find(|(k, _)| *k == cfg.kind()) {
+            Some((_, bucket)) => bucket.push(cfg),
+            None => by_type.push((cfg.kind(), vec![cfg])),
+        }
+    }
+    for (kind, bucket) in by_type {
+        if let [only] = bucket[..] {
+            b.config(only, None);
+            continue;
+        }
+        let key = format!("type:{kind}");
+        b.push(Row {
+            key: &key,
+            kind: "type",
+            label: type_label(kind),
+            description: Some(format!("({})", bucket.len())),
+            tooltip: None,
+            icon: brand_of_type(kind),
+            state: None,
+            parent: None,
+            children: true,
+            expanded_default: true,
+            actions: &[],
+        });
+        for cfg in bucket {
+            b.config(cfg, Some(&key));
+        }
+    }
+    for inv in &invalid {
+        let raw = file.raw_entry(inv.index).cloned().unwrap_or(Value::Null);
+        let short = if inv.reason.chars().count() > 80 { format!("{}…", first_chars(&inv.reason, 77)) } else { inv.reason.clone() };
+        let raw_text = serde_json::to_string_pretty(&raw).unwrap_or_default();
+        let key = format!("bad:{}", inv.index);
+        let label = invalid_label(&raw, inv.index);
+        b.push(Row {
+            key: &key,
+            kind: "invalid",
+            label: &label,
+            description: Some(format!("(invalid — {short})")),
+            tooltip: Some(format!("{}\n\n{}", inv.reason, first_chars(&raw_text, 400))),
+            icon: "warning",
+            state: None,
+            parent: None,
+            children: false,
+            expanded_default: false,
+            actions: &["fix", "open", "edit", "delete"],
+        });
+    }
+    let groups = file.groups();
+    for path in child_folders(&groups, "") {
+        b.group(&groups, &path, None);
+    }
+    (b.nodes, b.any_running)
+}
+
+fn platform_name(p: Platform) -> &'static str {
+    match p {
+        Platform::Mac => "mac",
+        Platform::Linux => "linux",
+        Platform::Windows => "windows",
+    }
+}
+
+/// The whole tool window content for `project`.
+pub fn tree_model(project: &Project) -> Value {
+    let root = project.root().unwrap_or_default();
+    let platform = platform::current();
+    let (status, file) = match ConfigStore::load(project) {
+        Loaded::Missing => (json!({"kind": "missing"}), None),
+        Loaded::Ok(f) if !caps::granted(platform.shell_capability()) => (json!({"kind": "no-shell"}), Some(f)),
+        Loaded::Ok(f) => (json!({"kind": "ok"}), Some(f)),
+        Loaded::Broken { error, last_good } => (json!({"kind": "broken", "error": error}), last_good),
+    };
+    let mut expansion = load_expansion(&root);
+    let (nodes, any_running) = match &file {
+        Some(f) => rows(project, f, &RunState::load(&root), &expansion),
+        None => (Vec::new(), false),
+    };
+    // Forget choices for rows that no longer exist (CollapseStateStore.prune).
+    if file.is_some() {
+        let live: HashSet<&str> = nodes.iter().filter_map(|n| n["key"].as_str()).collect();
+        let before = expansion.len();
+        expansion.retain(|k, _| live.contains(k.as_str()));
+        if expansion.len() != before {
+            save_expansion(&root, &expansion);
+        }
+    }
+    json!({
+        "root": root,
+        "status": status,
+        "platform": platform_name(platform),
+        "anyRunning": any_running,
+        "nodes": nodes,
+    })
+}
+
+/// Posts the tree to the tool window, then forgets failures of runs that exited (shown once).
+pub fn push_tree(project: &Project) {
+    post_tree(project, false);
+}
+
+/// `ready`: the answer to the page's `ready`, which tells the page its project (event-driven trees
+/// reach every window; a page keeps only those of its own root).
+pub(crate) fn post_tree(project: &Project, ready: bool) {
+    let mut msg = json!({"cmd": "tree", "model": tree_model(project)});
+    if ready {
+        msg["ready"] = json!(true);
+    }
+    let msg = msg.to_string();
+    if let Err(e) = host::post_view_message(VIEW, &msg) {
+        host::log(LogLevel::Debug, &format!("tree not posted: {e}"));
+        return;
+    }
+    if let Ok(root) = project.root() {
+        let mut st = RunState::load(&root);
+        if st.drop_failed() {
+            st.save();
+        }
+    }
+}

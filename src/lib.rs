@@ -2,7 +2,8 @@
 
 use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
 use openidea_plugin::{
-    register_plugin, Context, Error, ExecutionConfigurations, Invocation, Plugin, PluginExecutionConfiguration,
+    host, register_plugin, Context, Error, Event, ExecutionConfigurations, Invocation, LogLevel, Plugin,
+    PluginExecutionConfiguration, Project,
 };
 
 pub mod adapters;
@@ -14,6 +15,7 @@ pub mod envfile;
 pub mod store;
 pub mod util;
 pub mod vars;
+pub mod view;
 
 #[derive(Default)]
 pub struct Main;
@@ -22,27 +24,66 @@ impl Plugin for Main {
     fn activate(&mut self, ctx: &Context) -> Result<(), Error> {
         caps::set(&ctx.capabilities);
         runs::on_activate();
+        if let Err(e) = host::subscribe_paths("files-changed", &[".vscode/run.json"]) {
+            host::log(LogLevel::Warn, &format!("subscribe run.json changes: {e}"));
+        }
         Ok(())
     }
 
-    fn handle_events(&mut self, events: &[openidea_plugin::Event], _ctx: &Invocation) {
+    fn handle_events(&mut self, events: &[Event], ctx: &Invocation) {
+        let projects = host::projects().unwrap_or_default();
+        let before: Vec<_> = projects.iter().map(run_signature).collect();
+        let mut changed_files: Vec<String> = Vec::new();
         for e in events {
-            runs::on_event(e);
+            match e {
+                Event::FilesChanged(batch) => match batch.project.clone().or_else(|| ctx.project().and_then(|p| p.root().ok())) {
+                    Some(root) => changed_files.push(root),
+                    None => changed_files.extend(projects.iter().filter_map(|p| p.root().ok())),
+                },
+                other => runs::on_event(other),
+            }
+        }
+        // Every open window gets the tree of each project whose rows changed; a page keeps only its own root's.
+        for (p, sig) in projects.iter().zip(before) {
+            let root = p.root().unwrap_or_default();
+            if changed_files.contains(&root) || run_signature(p) != sig {
+                view::push_tree(p);
+            }
         }
     }
 
-    fn run_command(&mut self, _command: &str, _ctx: &Invocation, _input: Option<&str>) -> Result<Option<String>, Error> {
-        Ok(None)
+    fn run_command(&mut self, command: &str, ctx: &Invocation, _input: Option<&str>) -> Result<Option<String>, Error> {
+        view::commands::run_command(command, ctx)
     }
 }
 
+/// What of a project's run state the tree shows (the output tail is not part of it).
+fn run_signature(project: &Project) -> Vec<(String, runs::RunPhase, Option<i32>)> {
+    let root = project.root().unwrap_or_default();
+    runs::RunState::load(&root).records.into_iter().map(|r| (r.config_id, r.phase, r.exit_status)).collect()
+}
+
 impl Views for Main {
-    fn render(&mut self, _view: &str, _viewport: Option<Viewport>, _ctx: &Invocation) -> Result<View, Error> {
-        Ok(View::message(""))
+    fn render(&mut self, view: &str, _viewport: Option<Viewport>, _ctx: &Invocation) -> Result<View, Error> {
+        if view != view::VIEW {
+            return Err(Error::NotFound(view.into()));
+        }
+        // The tool window is the plugin's page; nothing is rendered here.
+        Ok(View::message("The Run Configurations window is shown by the plugin's page."))
     }
 
-    fn handle(&mut self, _view: &str, _event: ViewEvent, _ctx: &Invocation) -> Result<(), Error> {
-        Ok(())
+    fn handle(&mut self, view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
+        let ViewEvent::Message(text) = event else { return Ok(()) };
+        if view != view::VIEW {
+            return Ok(());
+        }
+        match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(msg) => view::on_tree_message(&msg, ctx),
+            Err(_) => {
+                host::log(LogLevel::Warn, "ignoring a malformed tree message");
+                Ok(())
+            }
+        }
     }
 }
 

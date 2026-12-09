@@ -151,6 +151,21 @@ impl RunFile {
         self.entries_mut().push(cfg);
     }
 
+    /// The stored entry at `index` of `configurations`, valid or not.
+    pub fn raw_entry(&self, index: usize) -> Option<&Value> {
+        self.entries().get(index)
+    }
+
+    /// Removes the entry at `index` (used for invalid entries, which may lack an id).
+    pub fn remove_at(&mut self, index: usize) -> bool {
+        if index < self.entries().len() {
+            self.entries_mut().remove(index);
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn remove(&mut self, id: &str) -> bool {
         match self.position(id) {
             Some(i) => {

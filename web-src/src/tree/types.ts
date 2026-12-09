@@ -1,0 +1,52 @@
+/** The tree model the plugin posts as `{ cmd: "tree", model, ready? }` (mirrors `src/view/tree.rs`). */
+
+export type StatusKind = "ok" | "missing" | "broken" | "no-shell";
+
+export type Platform = "mac" | "linux" | "windows";
+
+export type Phase = "queued" | "preparing" | "starting" | "running" | "rebuilding" | "failed" | "skipped" | "stopping";
+
+/**
+ * `group`: a user folder; `type`: the bucket of ungrouped configurations of one type (more than one);
+ * `config`; `invalid`: an entry of run.json that failed validation; `dep`: a `dependsOn` entry.
+ */
+export type NodeKind = "group" | "type" | "config" | "invalid" | "dep";
+
+export interface BuildAction {
+  id: string;
+  label: string;
+}
+
+export interface TreeNode {
+  key: string;
+  kind: NodeKind;
+  label: string;
+  description?: string;
+  tooltip?: string;
+  /** Brand name (`icons/<brand>.svg`), `folder` or `warning`. */
+  icon: string;
+  state?: Phase;
+  parent?: string;
+  children: boolean;
+  /** Present when `children`: the persisted expand state. */
+  expanded?: boolean;
+  /** Inline buttons, in order. */
+  actions: string[];
+  buildActions: BuildAction[];
+}
+
+export interface TreeModel {
+  /** The project root the model belongs to. */
+  root: string;
+  status: { kind: StatusKind; error?: string };
+  platform: Platform;
+  anyRunning: boolean;
+  nodes: TreeNode[];
+}
+
+/** Messages of the page to the plugin. */
+export type PageMessage =
+  | { cmd: "ready" }
+  | { cmd: "action"; action: string; key: string }
+  | { cmd: "toolbar"; id: string }
+  | { cmd: "toggle"; key: string; expanded: boolean };

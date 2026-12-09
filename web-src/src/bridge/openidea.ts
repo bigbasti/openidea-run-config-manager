@@ -1,0 +1,53 @@
+/**
+ * The IDE's frame bridge (`window.openidea`, injected before the page's scripts) and JSON helpers
+ * shared by both pages. Messages travel as JSON text in both directions.
+ */
+
+export interface OpenideaTheme {
+  dark: boolean;
+  vars: Readonly<Record<string, string>>;
+}
+
+export interface OpenideaBridge {
+  postMessage(text: string): void;
+  onMessage(fn: (text: string) => void): void;
+  readonly theme: OpenideaTheme | null;
+  onThemeChange(fn: (theme: OpenideaTheme) => void): void;
+}
+
+declare global {
+  interface Window {
+    openidea?: OpenideaBridge;
+  }
+}
+
+export function bridge(): OpenideaBridge | undefined {
+  return window.openidea;
+}
+
+/** Sends `msg` to the plugin as JSON text (dropped outside the IDE). */
+export function post(msg: object): void {
+  bridge()?.postMessage(JSON.stringify(msg));
+}
+
+/** Calls `fn` with every message of the plugin that parses as a JSON object. */
+export function onMessage(fn: (msg: Record<string, unknown>) => void): void {
+  bridge()?.onMessage((text) => {
+    let msg: unknown;
+    try {
+      msg = JSON.parse(text);
+    } catch {
+      return;
+    }
+    if (msg && typeof msg === "object") fn(msg as Record<string, unknown>);
+  });
+}
+
+/** Is the IDE theme dark (dark is assumed outside the IDE)? */
+export function isDark(): boolean {
+  return bridge()?.theme?.dark ?? true;
+}
+
+export function onThemeChange(fn: (dark: boolean) => void): void {
+  bridge()?.onThemeChange((theme) => fn(theme.dark));
+}

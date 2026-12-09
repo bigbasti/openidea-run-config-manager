@@ -1,0 +1,318 @@
+/* The VS Code "Run Configurations" view drawn with the IDE's colours (theme-bridge.css). */
+
+.view {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--vscode-sideBar-background);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* ---- title bar (header = "none": the IDE's Options/Hide sit in the top-right corner) ---- */
+
+.titlebar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  box-sizing: border-box;
+  min-height: var(--openidea-corner-inset-height, 35px);
+  padding: 0 calc(var(--openidea-corner-inset-width, 0px) + 4px) 0 20px;
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--vscode-sideBarSectionHeader-foreground);
+}
+
+.title-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.icon-button:hover {
+  background: var(--vscode-toolbar-hoverBackground);
+}
+
+.icon-button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.glyph {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.glyph svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* ---- tree ---- */
+
+.tree {
+  flex: 1;
+  overflow: auto;
+  outline: none;
+  padding-bottom: 8px;
+}
+
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 22px;
+  line-height: 22px;
+  padding-left: 8px;
+  padding-right: 4px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.row.hovered {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.row.selected {
+  background: var(--vscode-list-inactiveSelectionBackground);
+}
+
+.tree:focus-within .row.selected {
+  background: var(--vscode-list-activeSelectionBackground);
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.indent {
+  position: relative;
+  flex: none;
+  align-self: stretch;
+}
+
+/* Indent guides appear while the pointer is over the tree (VS Code `renderIndentGuides: onHover`). */
+.guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  box-sizing: border-box;
+  border-right: 1px solid transparent;
+}
+
+.tree:hover .guide {
+  border-right-color: var(--vscode-tree-indentGuidesStroke);
+}
+
+.twistie {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 22px;
+  padding-right: 4px;
+}
+
+.twistie .glyph {
+  transition: transform 0.1s ease;
+}
+
+.twistie.expanded .glyph {
+  transform: rotate(90deg);
+}
+
+.row-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  width: 16px;
+  height: 22px;
+  margin-right: 6px;
+}
+
+.row-icon .brand {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+
+.label-container {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.description {
+  margin-left: 0.5em;
+  font-size: 0.9em;
+  color: var(--vscode-descriptionForeground);
+}
+
+.inline-actions {
+  display: inline-flex;
+  flex: none;
+  gap: 0;
+  margin-left: 4px;
+}
+
+.inline-actions .icon-button {
+  width: 20px;
+  height: 20px;
+}
+
+.spacer {
+  height: 22px;
+}
+
+/* ---- state colours (VS Code charts.* colours) ---- */
+
+.tone-success {
+  color: var(--vscode-charts-green);
+}
+
+.tone-danger {
+  color: var(--vscode-charts-red);
+}
+
+.tone-warning {
+  color: var(--vscode-charts-yellow);
+}
+
+.tone-info {
+  color: var(--vscode-charts-blue);
+}
+
+.tone-muted {
+  color: var(--vscode-charts-foreground);
+}
+
+.spin svg {
+  animation: rcm-spin 1.5s linear infinite;
+}
+
+@keyframes rcm-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin svg {
+    animation: none;
+  }
+}
+
+/* ---- banners and the empty state ---- */
+
+.banner,
+.empty {
+  margin: 4px 12px 8px 20px;
+  line-height: 1.4;
+}
+
+.banner p,
+.empty p {
+  margin: 0 0 4px;
+}
+
+.banner-warning {
+  border-left: 2px solid var(--vscode-inputValidation-warningBorder);
+  padding-left: 8px;
+}
+
+.banner-error {
+  border-left: 2px solid var(--vscode-inputValidation-errorBorder);
+  padding-left: 8px;
+}
+
+.banner-detail {
+  margin-bottom: 4px;
+  font-family: var(--vscode-editor-font-family);
+  font-size: 0.9em;
+  color: var(--vscode-errorForeground);
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.banner code {
+  font-family: var(--vscode-editor-font-family);
+}
+
+.link-button {
+  display: block;
+  padding: 0;
+  margin: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--vscode-textLink-foreground);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.link-button:hover {
+  text-decoration: underline;
+}
+
+/* ---- context menu ---- */
+
+.context-menu {
+  position: fixed;
+  z-index: 10;
+  min-width: 180px;
+  padding: 4px 0;
+  border: 1px solid var(--vscode-menu-border);
+  border-radius: 5px;
+  background: var(--vscode-menu-background);
+  color: var(--vscode-menu-foreground);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.36);
+  outline: none;
+}
+
+.menu-item {
+  margin: 0 4px;
+  padding: 0 24px 0 20px;
+  height: 24px;
+  line-height: 24px;
+  border-radius: 3px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.menu-item:hover {
+  background: var(--vscode-menu-selectionBackground);
+  color: var(--vscode-menu-selectionForeground);
+}
+
+.menu-separator {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--vscode-menu-separatorBackground);
+}

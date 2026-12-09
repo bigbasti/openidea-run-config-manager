@@ -30,7 +30,7 @@ fn arm_heartbeat() {
 pub fn start(project: &Project, config_id: &str) -> Result<String, String> {
     let root = project.root().map_err(|e| e.to_string())?;
     let mut st = RunState::load(&root);
-    if st.get(config_id).is_some_and(|r| r.phase != RunPhase::Failed) {
+    if st.get(config_id).is_some_and(RunRecord::is_live) {
         return Err("already running".into());
     }
     let file = match ConfigStore::load(project) {
@@ -135,7 +135,7 @@ pub fn restart(project: &Project, config_id: &str) -> Result<(), String> {
     let root = project.root().map_err(|e| e.to_string())?;
     let mut st = RunState::load(&root);
     match st.get_mut(config_id) {
-        Some(r) if r.phase != RunPhase::Failed => r.restart_pending = true,
+        Some(r) if r.is_live() => r.restart_pending = true,
         _ => return start(project, config_id).map(|_| ()),
     }
     st.save();
@@ -467,6 +467,20 @@ mod tests {
     }
 
     #[test]
+    fn output_failure_of_a_live_run_blocks_a_second_start() {
+        let (host, project) = setup();
+        let op = start(&project, "a").unwrap();
+        let mut st = RunState::load(ROOT);
+        st.get_mut("a").unwrap().phase = RunPhase::Failed;
+        st.save();
+        assert_eq!(start(&project, "a").unwrap_err(), "already running");
+        assert!(!st.drop_failed(), "a live failure is not dropped");
+        restart(&project, "a").unwrap();
+        assert_eq!(host.stopped_runs(), vec![op]);
+        assert_eq!(host.configuration_runs().len(), 1);
+    }
+
+    #[test]
     fn restart_starts_again_after_exit() {
         let (host, project) = setup();
         let op = start(&project, "a").unwrap();
@@ -701,9 +715,6 @@ mod tests {
             "custom-command"
         }
         fn label(&self) -> &'static str {
-            "t"
-        }
-        fn icon(&self) -> &'static str {
             "t"
         }
         fn detect(&self, _p: &Project, _f: &str) -> adapters::Detection {
