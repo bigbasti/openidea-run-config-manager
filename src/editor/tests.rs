@@ -226,6 +226,33 @@ fn edit_opens_stored_config_and_saves_in_place() {
     assert_eq!(file.configs().0.len(), 2);
 }
 
+/// M8: the configuration was deleted while its dialog was open: Save asks before it creates it
+/// again, and saves nothing when the user declines.
+#[test]
+fn edit_save_of_a_config_deleted_meanwhile_asks_first() {
+    for recreate in [false, true] {
+        let (host, project) = setup(Some(vec![cc("a"), cc("b")]));
+        tree(&host, json!({"cmd":"action","action":"edit","key":"cfg:a"}));
+        page(&host, json!({"cmd":"ready"}));
+        let cfg = last(&host, "init")["config"].clone();
+        crate::store::ConfigStore::mutate(&project, |f| {
+            f.remove("a");
+            Ok(())
+        })
+        .unwrap();
+        host.answer_next_prompt(if recreate { Some(&["ok"]) } else { None });
+        page(&host, json!({"cmd":"save","config":cfg}));
+        let file = RunFile::parse(&project.read_file(".vscode/run.json").unwrap()).unwrap();
+        assert_eq!(file.find("a").is_some(), recreate, "recreate {recreate}");
+        if recreate {
+            last(&host, "saved");
+        } else {
+            assert!(last(&host, "error")["message"].as_str().unwrap().contains("no longer exists"));
+            assert!(dialog_messages(&host).iter().all(|m| m["cmd"] != "saved"));
+        }
+    }
+}
+
 #[test]
 fn fix_opens_raw_invalid_entry() {
     let bad = json!({"name":"Broken","type":"custom-command","typeOptions":{"command":"ls"},"x-keep":1});

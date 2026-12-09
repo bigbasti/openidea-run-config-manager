@@ -243,6 +243,9 @@ pub fn sanitize(cfg: &Value) -> Value {
     Value::Object(map)
 }
 
+/// Why an Edit-mode save of a deleted configuration saved nothing.
+const GONE: &str = "This configuration no longer exists (it was deleted while the dialog was open). Nothing was saved.";
+
 fn save(project: &Project, s: &EditorSession, msg: &Value) -> Result<(), String> {
     let mut cfg = sanitize(msg.get("config").unwrap_or(&Value::Null));
     match (s.mode, s.config_id.as_deref()) {
@@ -263,8 +266,24 @@ fn save(project: &Project, s: &EditorSession, msg: &Value) -> Result<(), String>
         return Ok(());
     }
     post(field_errors(&[]));
+    // Deleted while the dialog was open: create it again only when the user says so (M8).
+    let mut recreate = false;
+    if let (Mode::Edit, Some(id)) = (s.mode, s.config_id.as_deref()) {
+        if current_file(project).is_some_and(|f| f.find(id).is_none()) {
+            let body = format!("\"{}\" was deleted while it was open. Save it as a configuration again?", parsed.name());
+            recreate = host::confirm("Save configuration", &body).map_err(|e| e.to_string())?;
+            if !recreate {
+                post_error(GONE);
+                return Ok(());
+            }
+        }
+    }
     let index = s.invalid_index;
+    let edit_id = s.config_id.clone().filter(|_| s.mode == Mode::Edit);
     ConfigStore::mutate(project, |f| {
+        if edit_id.as_deref().is_some_and(|id| f.find(id).is_none()) && !recreate {
+            return Err(GONE.to_string());
+        }
         // A repaired entry without an id is replaced where it stands.
         if let Some(i) = index.filter(|_| s.config_id.is_none()) {
             if f.raw_entry(i).is_some_and(|e| e.get("id").and_then(Value::as_str).is_none_or(str::is_empty)) {
