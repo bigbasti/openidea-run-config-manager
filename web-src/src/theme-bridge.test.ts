@@ -20,6 +20,17 @@ describe("theme bridge", () => {
     const css = readFileSync(path.join(src, "theme-bridge.css"), "utf8");
     const defined = new Set([...css.matchAll(/^\s*(--vscode-[a-zA-Z0-9-]+)\s*:/gm)].map((m) => m[1]));
     expect([...used].filter((v) => !defined.has(v))).toEqual([]);
-    expect(used.size).toBeGreaterThan(50);
+    // The scan finds the copied form's many inline styles (the dialog's own stylesheet uses the
+    // IDE's `--openidea-*` variables directly since Task 25).
+    expect(used.size).toBeGreaterThan(40);
+  });
+
+  it("dialog_stylesheet_takes_every_colour_from_the_ide", () => {
+    const css = readFileSync(path.resolve(import.meta.dirname, "editor/styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    // No literal colours: hex, rgb()/hsl(), or named colours other than CSS system colours.
+    expect(css.match(/#[0-9a-fA-F]{3,8}\b/g)).toBeNull();
+    expect(css.match(/\b(rgba?|hsla?)\(/g)).toBeNull();
+    expect(css.match(/:\s*(white|black|red|green|blue|gray|grey|orange|yellow)\b/g)).toBeNull();
+    expect(css).toContain("var(--openidea-bg-elevated");
   });
 });

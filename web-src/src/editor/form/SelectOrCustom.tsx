@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { Glyph } from '../../tree/icons';
+import { IconButton } from '../ui/IconButton';
+import { SelectBox } from '../ui/SelectBox';
 
 export interface SelectOption {
   value: string;
@@ -11,6 +14,7 @@ interface Props {
   value: string;
   options: SelectOption[];
   placeholder?: string;
+  ariaLabel?: string;
   onChange: (next: string) => void;
   onFocus?: () => void;
   onBlur?: () => void;
@@ -37,7 +41,7 @@ interface Props {
 // Kept backward-compatible with the previous plain {value, label} option
 // shape — if `group` is absent on every option we render an ungrouped
 // filterable list.
-export function SelectOrCustom({ value, options, placeholder, onChange, onFocus, onBlur }: Props) {
+export function SelectOrCustom({ value, options, placeholder, ariaLabel, onChange, onFocus, onBlur }: Props) {
   const storedIsOption = options.some(o => o.value === value);
   const [customMode, setCustomMode] = useState(!storedIsOption && value !== '');
   const [open, setOpen] = useState(false);
@@ -88,18 +92,16 @@ export function SelectOrCustom({ value, options, placeholder, onChange, onFocus,
   // Custom mode: plain text input.
   if (customMode) {
     return (
-      <div style={{ display: 'flex', gap: 6 }}>
+      <div className="rcm-input-group">
         <input
           value={value}
+          aria-label={ariaLabel}
           placeholder={placeholder ?? 'Enter custom value'}
           onChange={e => onChange(e.target.value)}
           onFocus={onFocus}
           onBlur={onBlur}
-          style={{ flex: 1 }}
         />
-        <button type="button" className="secondary" onClick={() => setCustomMode(false)}>
-          Use list
-        </button>
+        <IconButton icon="list" label="Use list" tooltip="Choose from the list" onClick={() => setCustomMode(false)} />
       </div>
     );
   }
@@ -111,7 +113,9 @@ export function SelectOrCustom({ value, options, placeholder, onChange, onFocus,
     // (package manager, gradle command, etc.) so we don't replace a good
     // UX with a heavier one when it isn't warranted.
     return (
+      <SelectBox>
       <select
+        aria-label={ariaLabel}
         value={storedIsOption ? value : ''}
         onChange={e => {
           if (e.target.value === '__custom__') setCustomMode(true);
@@ -124,6 +128,7 @@ export function SelectOrCustom({ value, options, placeholder, onChange, onFocus,
         {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
         <option value="__custom__">Custom…</option>
       </select>
+      </SelectBox>
     );
   }
 
@@ -165,36 +170,29 @@ export function SelectOrCustom({ value, options, placeholder, onChange, onFocus,
 
   return (
     <div ref={containerRef} style={{ position: 'relative' }}>
-      <div style={{ display: 'flex', gap: 6 }}>
+      <div className="rcm-combo-row">
         <button
           type="button"
+          className="rcm-combo"
+          aria-label={ariaLabel}
+          aria-haspopup="listbox"
+          aria-expanded={open}
           onClick={() => setOpen(o => !o)}
           onFocus={onFocus}
           onBlur={onBlur}
-          style={{
-            flex: 1,
-            textAlign: 'left',
-            background: 'var(--vscode-input-background)',
-            color: 'var(--vscode-input-foreground)',
-            border: '1px solid var(--vscode-input-border, transparent)',
-            padding: '2px 6px',
-            fontFamily: 'inherit',
-            cursor: 'pointer',
-          }}
         >
           {value
-            ? <span>{labelForCurrent}</span>
-            : <span style={{ color: 'var(--vscode-input-placeholderForeground)' }}>{placeholder ?? '(select)'}</span>
+            ? <span className="rcm-combo-value">{labelForCurrent}</span>
+            : <span className="rcm-combo-value rcm-placeholder">{placeholder ?? '(select)'}</span>
           }
-          <span style={{ float: 'right', opacity: 0.6 }}>▾</span>
+          <Glyph name="chevron" className="rcm-select-chevron" />
         </button>
-        <button type="button" className="secondary" onClick={() => setCustomMode(true)}>
-          Custom…
-        </button>
+        <IconButton icon="edit" label="Custom…" tooltip="Type a custom value" onClick={() => setCustomMode(true)} />
       </div>
 
       {open && (
         <div
+          data-enter-local=""
           style={{
             position: 'absolute',
             top: '100%',
@@ -228,7 +226,8 @@ export function SelectOrCustom({ value, options, placeholder, onChange, onFocus,
               placeholder="Filter…"
               onChange={e => setFilter(e.target.value)}
               onKeyDown={e => {
-                if (e.key === 'Escape') { setOpen(false); setFilter(''); }
+                // Escape closes the popup only, not the dialog (the IDE closes it on an Escape left alone).
+                if (e.key === 'Escape') { e.preventDefault(); setOpen(false); setFilter(''); }
               }}
               style={{ width: '100%' }}
             />

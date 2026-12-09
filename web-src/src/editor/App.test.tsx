@@ -38,13 +38,15 @@ describe("editor App", () => {
     const config = { id: "1", name: "P Custom Command", type: "custom-command", projectPath: "", workspaceFolder: "p", env: {}, programArgs: "", vmArgs: "",
       typeOptions: { command: "make", cwd: "", shell: "default", interactive: false, colorOutput: true } };
     deliver({ cmd: "init", mode: "create", kind: "custom-command", context: { dependencyOptions: [] }, pending: [], config, workspaceFolderPath: "/p" });
-    expect(screen.getByText("New run configuration")).toBeTruthy();
+    // The IDE's title bar names the dialog; the page shows the type under it.
+    expect(document.querySelector(".rcm-type")?.textContent).toBe("Custom Command");
     expect(screen.getByDisplayValue("P Custom Command")).toBeTruthy();
     fireEvent.click(screen.getByText("Save"));
     expect(sent().at(-1)).toMatchObject({ cmd: "save", config: { name: "P Custom Command" } });
-    fireEvent.click(screen.getByText("Cancel"));
-    expect(close).toHaveBeenCalledTimes(1);
+    // No Cancel of its own: the IDE's Close and Escape cancel.
+    expect(screen.queryByText("Cancel")).toBeNull();
+    expect(close).not.toHaveBeenCalled();
     deliver({ cmd: "saved" });
-    expect(close).toHaveBeenCalledTimes(2);
+    expect(close).toHaveBeenCalledTimes(1);
   });
 });

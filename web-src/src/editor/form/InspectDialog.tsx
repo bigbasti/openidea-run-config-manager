@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from 'react';
+import { IconButton } from '../ui/IconButton';
 
 interface Props {
   title: string;
@@ -13,7 +14,8 @@ export function InspectDialog({ title, value, onClose }: Props) {
   const tokens = useMemo(() => splitTokens(value), [value]);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    // preventDefault: this Escape closes the inspector only, not the IDE dialog around the page.
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
@@ -23,7 +25,7 @@ export function InspectDialog({ title, value, onClose }: Props) {
       <div className="inspect-dialog" onClick={e => e.stopPropagation()}>
         <div className="inspect-header">
           <h3 style={{ margin: 0 }}>Inspect: {title}</h3>
-          <button type="button" className="secondary icon-button" onClick={onClose} aria-label="Close">✕</button>
+          <IconButton icon="circle-slash" label="Close" onClick={onClose} />
         </div>
         {tokens.length === 0 ? (
           <p className="empty">(empty)</p>

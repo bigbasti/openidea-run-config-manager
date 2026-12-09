@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { ListRow, ListTable } from '../ui/ListTable';
+import { focusLastRow } from '../ui/focusLastRow';
 
 // Same row shape as HttpKvRow in src/shared/types.ts. Kept inline here
 // so the webview doesn't pull the extension's types module just for one
@@ -10,6 +12,7 @@ export interface KvListRow {
 }
 
 interface Props {
+  label: string;
   value: KvListRow[];
   onChange: (next: KvListRow[]) => void;
   onFocus?: () => void;
@@ -48,8 +51,10 @@ function sameList(a: KvListRow[], b: KvListRow[]): boolean {
   return true;
 }
 
-export function KvListEditor({ value, onChange, onFocus, onBlur, placeholder }: Props) {
+export function KvListEditor({ label, value, onChange, onFocus, onBlur, placeholder }: Props) {
   const [rows, setRows] = useState<InternalRow[]>(() => rowsFromList(value));
+  const [selected, setSelected] = useState<number | null>(null);
+  const tableRef = useRef<HTMLDivElement>(null);
   const lastSynced = useRef<KvListRow[]>(value);
 
   // Re-seed when the value prop changes from outside (init / config
@@ -78,55 +83,62 @@ export function KvListEditor({ value, onChange, onFocus, onBlur, placeholder }: 
     setRows(prev => prev.map(r => r.id === id ? { ...r, value: val } : r));
   const toggleEnabled = (id: number, enabled: boolean) =>
     setRows(prev => prev.map(r => r.id === id ? { ...r, enabled } : r));
-  const remove = (id: number) =>
+  const remove = (id: number) => {
     setRows(prev => prev.filter(r => r.id !== id));
-  const add = () =>
-    setRows(prev => [...prev, { id: freshId(), key: '', value: '', enabled: true }]);
+    setSelected(null);
+  };
+  const add = () => {
+    const id = freshId();
+    setRows(prev => [...prev, { id, key: '', value: '', enabled: true }]);
+    setSelected(id);
+    focusLastRow(tableRef);
+  };
 
   return (
-    <div>
-      {rows.map(row => (
-        <div
-          key={row.id}
-          className="kv-row"
-          // Override .kv-row's 3-col grid; we want [checkbox][key][value][trash].
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'auto 1fr 1fr auto',
-            gap: 6,
-            marginBottom: 4,
-            alignItems: 'center',
-          }}
-        >
-          <input
-            type="checkbox"
-            checked={row.enabled}
-            onChange={e => toggleEnabled(row.id, e.target.checked)}
-            title={row.enabled ? 'Disable this row (kept but not sent)' : 'Enable this row'}
-          />
-          <input
-            value={row.key}
-            onChange={e => updateKey(row.id, e.target.value)}
-            placeholder={placeholder ?? 'KEY'}
-            onFocus={onFocus}
-            onBlur={onBlur}
-            // Visually mute disabled rows. They're not ignored on the
-            // wire — that's what the checkbox above is for; this just
-            // makes the row state obvious at a glance.
-            style={row.enabled ? undefined : { opacity: 0.5 }}
-          />
-          <input
-            value={row.value}
-            onChange={e => updateValue(row.id, e.target.value)}
-            placeholder="value"
-            onFocus={onFocus}
-            onBlur={onBlur}
-            style={row.enabled ? undefined : { opacity: 0.5 }}
-          />
-          <button type="button" className="secondary" onClick={() => remove(row.id)}>−</button>
-        </div>
-      ))}
-      <button type="button" className="secondary" onClick={add}>+ Add row</button>
+    <div ref={tableRef}>
+      <ListTable
+        label={label}
+        addLabel="Add row"
+        removeLabel="Remove row"
+        onAdd={add}
+        onRemove={() => { if (selected !== null) remove(selected); }}
+        canRemove={selected !== null && rows.some(r => r.id === selected)}
+        columns={['', 'Name', 'Value']}
+        template="20px minmax(0, 2fr) minmax(0, 3fr)"
+        rowCount={rows.length}
+        empty="No rows"
+      >
+        {rows.map((row, i) => (
+          // Disabled rows are kept but not sent; muted so the state is obvious at a glance.
+          <ListRow key={row.id} selected={row.id === selected} onSelect={() => setSelected(row.id)} muted={!row.enabled}>
+            <input
+              type="checkbox"
+              checked={row.enabled}
+              onChange={e => toggleEnabled(row.id, e.target.checked)}
+              title={row.enabled ? 'Disable this row (kept but not sent)' : 'Enable this row'}
+              aria-label={`Row ${i + 1} enabled`}
+            />
+            <input
+              className="rcm-cell"
+              value={row.key}
+              onChange={e => updateKey(row.id, e.target.value)}
+              placeholder={placeholder ?? 'KEY'}
+              aria-label={`Row ${i + 1} name`}
+              onFocus={onFocus}
+              onBlur={onBlur}
+            />
+            <input
+              className="rcm-cell"
+              value={row.value}
+              onChange={e => updateValue(row.id, e.target.value)}
+              placeholder="value"
+              aria-label={`Row ${i + 1} value`}
+              onFocus={onFocus}
+              onBlur={onBlur}
+            />
+          </ListRow>
+        ))}
+      </ListTable>
     </div>
   );
 }

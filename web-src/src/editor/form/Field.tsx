@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { FormField } from '../../shared/formSchema';
 import { getPath, setPath } from '../state';
 import { KvEditor } from './KvEditor';
@@ -11,6 +11,10 @@ import { CsvChecklist } from './CsvChecklist';
 import { InspectDialog } from './InspectDialog';
 import { DependencyList } from './DependencyList';
 import { EnvFileList, type EnvFileStatus } from './EnvFileList';
+import { Glyph } from '../../tree/icons';
+import { IconButton } from '../ui/IconButton';
+import { SelectBox } from '../ui/SelectBox';
+import { isFieldVisible } from '../fieldLogic';
 
 interface Props {
   field: FormField;
@@ -39,17 +43,64 @@ interface Props {
   onAddEnvFile?: () => void;
 }
 
-export function Field({ field, values, onChange, onPickFolder, onFocusField, onFieldAction, busyActionId, pending, pathWarnings, onValidatePath, fieldErrors, envFileStatus, onAddEnvFile }: Props) {
-  // Honor dependsOn: hide the field if its dependency's current value doesn't match.
-  if (field.dependsOn) {
-    const dep = getPath(values, field.dependsOn.key);
-    const equals = field.dependsOn.equals;
-    const matches = Array.isArray(equals) ? equals.includes(dep as string) : dep === equals;
-    if (!matches) return null;
-  }
+/** The id of a field's control, for its `<label htmlFor>`. */
+export function fieldId(key: string): string {
+  return `rcm-f-${key.replace(/[^A-Za-z0-9_-]/g, '-')}`;
+}
+
+/** The label column of a field row: label, a subtle required mark and the detecting spinner. */
+export function FieldLabel({ field, pending, htmlFor }: { field: FormField; pending?: Set<string>; htmlFor?: string }) {
+  const isPending = pending?.has(field.key) ?? false;
+  return (
+    <div className="rcm-label">
+      <label htmlFor={htmlFor}>
+        {field.label}
+        {field.required && <span className="rcm-req" title="Required" aria-label="Required">*</span>}
+      </label>
+      {isPending && <span className="rcm-pending" title="Detecting…"><Glyph name="loader" className="rcm-spin" /></span>}
+    </div>
+  );
+}
+
+/** Does the field's control label itself (checkbox, banner-only hint), leaving the label column empty? */
+function labelsItself(field: FormField): boolean {
+  if (field.kind === 'boolean') return true;
+  if (field.kind === 'info') return !field.content.rows?.length && !field.content.lists?.length;
+  return false;
+}
+
+/** Can a `<label htmlFor>` point at the control? Composite editors name themselves instead. */
+function hasLabelableControl(field: FormField): boolean {
+  return ['text', 'textarea', 'number', 'select', 'folderPath'].includes(field.kind) && !(field.kind === 'textarea' && field.language);
+}
+
+/**
+ * One row of the form: the label column and the control column (control, inline actions, error,
+ * warning and the action row). Hidden fields (`dependsOn`, `hideWhenEmpty`) render nothing.
+ */
+export function Field(props: Props) {
+  const { field, values, pending } = props;
+  if (!isFieldVisible(field, values)) return null;
+  const own = labelsItself(field);
+  return (
+    <div className="rcm-field" data-key={field.key}>
+      {own ? <div className="rcm-label" /> : (
+        <FieldLabel field={field} pending={pending} htmlFor={hasLabelableControl(field) ? fieldId(field.key) : undefined} />
+      )}
+      <FieldControl {...props} />
+    </div>
+  );
+}
+
+/**
+ * The control column of a field. `bare`: the field shares a row with a partner (`inlineWith`), so
+ * its control names itself with `aria-label` instead of a label in the label column.
+ */
+export function FieldControl({ field, values, onChange, onPickFolder, onFocusField, onFieldAction, busyActionId, pathWarnings, onValidatePath, fieldErrors, envFileStatus, onAddEnvFile, bare }: Props & { bare?: boolean }) {
+  const [inspectOpen, setInspectOpen] = useState(false);
+  if (!isFieldVisible(field, values)) return null;
 
   const v = getPath(values, field.key);
-  if (field.hideWhenEmpty && (v === undefined || v === null || v === '')) return null;
   const set = (next: unknown) => onChange(setPath(values, field.key, next));
   const focus = () => onFocusField?.(field.key);
   // Blur intentionally does NOT clear the focused key. If blur reset the
@@ -61,53 +112,25 @@ export function Field({ field, values, onChange, onPickFolder, onFocusField, onF
 
   const action = field.action;
   const actionBusy = action ? busyActionId === action.id : false;
-  const isPending = pending?.has(field.key) ?? false;
-  const [inspectOpen, setInspectOpen] = useState(false);
-
   const inspectable = field.inspectable && typeof v === 'string';
-
-  const isRequired = Boolean(field.required);
   const errorMessage = fieldErrors?.get(field.key);
 
-  // Inline-label booleans hide the outer header — the checkbox row
-  // already shows the label next to itself, so a duplicate up here
-  // would be redundant clutter ("Close terminal as soon as process
-  // ends" appearing twice).
-  const suppressOuterLabel = field.kind === 'boolean' && field.inlineLabel === true;
+  const inspect = inspectable ? (
+    <IconButton
+      icon="eye"
+      label="Inspect tokens"
+      tooltip="Split view — see each token on its own line"
+      onClick={() => setInspectOpen(true)}
+    />
+  ) : null;
 
   return (
-    <div>
-      {!suppressOuterLabel && (
-        <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <span>
-            {field.label}
-            {isRequired && (
-              <span
-                title="Required"
-                aria-label="Required"
-                style={{
-                  color: 'var(--vscode-inputValidation-errorForeground, var(--vscode-errorForeground, #ff5555))',
-                  marginLeft: 3,
-                  fontWeight: 700,
-                }}
-              >*</span>
-            )}
-          </span>
-          {isPending && <span className="field-spinner" title="Detecting…">⟳</span>}
-        </label>
-      )}
-      <div
-        className="field-row"
-        style={errorMessage ? {
-          // A red outline around the whole field-row. Uses VS Code's
-          // native input-validation palette so it matches themes.
-          outline: '1px solid var(--vscode-inputValidation-errorBorder, #be1100)',
-          outlineOffset: 1,
-          borderRadius: 2,
-        } : undefined}
-      >
-        <div style={{ flex: 1, minWidth: 0 }}>
+    <div className="rcm-control">
+      <div className="rcm-control-row" data-invalid={errorMessage ? '' : undefined}>
+        <div className="rcm-control-main">
           {renderInput(field, v, set, {
+            id: fieldId(field.key),
+            ariaLabel: bare || !hasLabelableControl(field) ? field.label : undefined,
             onPickFolder,
             focus,
             blur,
@@ -115,47 +138,32 @@ export function Field({ field, values, onChange, onPickFolder, onFocusField, onF
             onValidatePath,
             envFileStatus,
             onAddEnvFile,
+            trailing: field.kind === 'text' ? inspect : null,
           })}
         </div>
-        {inspectable && (
-          <button
-            type="button"
-            className="secondary icon-button"
-            title="Split view — see each token on its own line"
-            aria-label="Inspect tokens"
-            onClick={() => setInspectOpen(true)}
-          >
-            👁
-          </button>
-        )}
+        {field.kind !== 'text' && inspect}
         {action?.inline && (
           <button
             type="button"
-            className="secondary icon-button"
+            className="secondary rcm-small"
             title={action.title ?? action.label}
             aria-label={action.title ?? action.label}
+            aria-busy={actionBusy || undefined}
             disabled={actionBusy}
             onClick={() => onFieldAction?.(action.id)}
           >
-            {actionBusy ? '⏳' : action.label}
+            {actionBusy ? (action.busyLabel ?? 'Working…') : action.label}
           </button>
         )}
       </div>
       {errorMessage && (
-        <div
-          style={{
-            marginTop: 4,
-            padding: '2px 6px',
-            color: 'var(--vscode-inputValidation-errorForeground, var(--vscode-errorForeground, #ff5555))',
-            background: 'var(--vscode-inputValidation-errorBackground, transparent)',
-            fontSize: '0.9em',
-          }}
-        >
-          ✖ {errorMessage}
+        <div className="rcm-message" data-tone="danger" role="alert">
+          <Glyph name="error" />
+          <span>{errorMessage}</span>
         </div>
       )}
       {/* Non-blocking advisory warning. Differs from errorMessage (red,
-          save-blocking) — this renders yellow and is informational only.
+          save-blocking) — this is informational only.
           Adapter-driven: e.g. "DevTools not on the classpath" under
           Rebuild on save. Suppressed when an error is already shown on
           the same field to avoid piling on.
@@ -163,67 +171,37 @@ export function Field({ field, values, onChange, onPickFolder, onFocusField, onF
           warning until the feature it's advising about is actually on
           (e.g. don't mention DevTools until the user ticks the box). */}
       {!errorMessage && field.warning && warningDependencyMatches(field, values) && (
-        <div
-          style={{
-            marginTop: 4,
-            padding: '4px 8px',
-            borderRadius: 2,
-            color: 'var(--vscode-inputValidation-warningForeground, inherit)',
-            background: 'var(--vscode-inputValidation-warningBackground, rgba(200,150,0,0.1))',
-            border: '1px solid var(--vscode-inputValidation-warningBorder, rgba(200,150,0,0.4))',
-            fontSize: '0.9em',
-          }}
-        >
-          ⚠ {field.warning}
+        <div className="rcm-message" data-tone="warning">
+          <Glyph name="warning" />
+          <span>{field.warning}</span>
         </div>
       )}
       {action && !action.inline && (
-        <div
-          // Two-column row: action button on the left, optional
-          // companion checkbox flush right. Without sideToggle the
-          // button sits alone — same as before.
-          style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 8 }}
-        >
+        <div className="rcm-action-row">
           <button
             type="button"
-            className="secondary"
+            className="secondary rcm-small"
             disabled={actionBusy}
+            aria-busy={actionBusy || undefined}
             onClick={() => onFieldAction?.(action.id)}
             title={action.title ?? (actionBusy ? 'See Output → Run Configurations for progress' : undefined)}
           >
-            {actionBusy ? `⏳ ${action.busyLabel ?? 'Working…'}` : action.label}
+            {actionBusy && <Glyph name="loader" className="rcm-spin" />}
+            {actionBusy ? (action.busyLabel ?? 'Working…') : action.label}
           </button>
           {action.sideToggle && (
-            <>
-              <label
-                // The label shrinks to fit checkbox + text packed tight,
-                // sitting directly after the action button. The
-                // <span> spacer below it claims the leftover row width
-                // so the parent flex row remains full-width while keeping
-                // these two clusters left-aligned.
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  cursor: 'pointer',
-                  fontSize: '0.95em',
-                  whiteSpace: 'nowrap',
-                }}
-                onFocus={() => onFocusField?.(action.sideToggle!.key)}
-                onBlur={() => onFocusField?.(null)}
-              >
-                <input
-                  type="checkbox"
-                  checked={Boolean(getPath(values, action.sideToggle.key))}
-                  onChange={e => onChange(setPath(values, action.sideToggle!.key, e.target.checked))}
-                />
-                <span>{action.sideToggle.label}</span>
-              </label>
-              {/* Eats the remaining width so button+checkbox stay
-                  left-aligned and the label text doesn't get squished
-                  against either edge. */}
-              <span style={{ flex: 1, minWidth: 0 }} />
-            </>
+            <label
+              className="rcm-check"
+              onFocus={() => onFocusField?.(action.sideToggle!.key)}
+              onBlur={() => onFocusField?.(null)}
+            >
+              <input
+                type="checkbox"
+                checked={Boolean(getPath(values, action.sideToggle.key))}
+                onChange={e => onChange(setPath(values, action.sideToggle!.key, e.target.checked))}
+              />
+              <span>{action.sideToggle.label}</span>
+            </label>
           )}
         </div>
       )}
@@ -265,6 +243,9 @@ function singleConditionMatches(
 }
 
 interface RenderHandlers {
+  id: string;
+  /** The accessible name when no `<label htmlFor>` names the control. */
+  ariaLabel?: string;
   onPickFolder?: () => void;
   focus: () => void;
   blur: () => void;
@@ -275,13 +256,17 @@ interface RenderHandlers {
   // signature stable.
   envFileStatus?: Map<string, EnvFileStatus>;
   onAddEnvFile?: () => void;
+  /** Icon buttons drawn inside a text field's frame (e.g. Inspect). */
+  trailing?: ReactNode;
 }
 
 function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderHandlers) {
   switch (field.kind) {
-    case 'text':
-      return (
+    case 'text': {
+      const input = (
         <input
+          id={h.id}
+          aria-label={h.ariaLabel}
           value={v ?? ''}
           placeholder={field.placeholder ?? ''}
           onChange={e => set(e.target.value)}
@@ -289,6 +274,8 @@ function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderH
           onBlur={h.blur}
         />
       );
+      return h.trailing ? <div className="rcm-input-group">{input}{h.trailing}</div> : input;
+    }
     case 'textarea':
       // When the schema asks for a language, render via the highlighted
       // overlay component so JSON / assert-script editors show colors.
@@ -299,6 +286,7 @@ function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderH
             placeholder={field.placeholder ?? ''}
             rows={field.rows ?? 3}
             language={field.language}
+            ariaLabel={h.ariaLabel ?? field.label}
             onChange={set}
             onFocus={h.focus}
             onBlur={h.blur}
@@ -307,6 +295,8 @@ function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderH
       }
       return (
         <textarea
+          id={h.id}
+          aria-label={h.ariaLabel}
           value={v ?? ''}
           placeholder={field.placeholder ?? ''}
           rows={field.rows ?? 3}
@@ -319,7 +309,10 @@ function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderH
     case 'number':
       return (
         <input
+          id={h.id}
+          aria-label={h.ariaLabel}
           type="number"
+          className="rcm-number"
           value={v ?? ''}
           onChange={e => set(e.target.value === '' ? undefined : Number(e.target.value))}
           min={field.min}
@@ -330,9 +323,11 @@ function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderH
       );
     case 'select':
       return (
-        <select value={v ?? ''} onChange={e => set(e.target.value)} onFocus={h.focus} onBlur={h.blur}>
-          {field.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-        </select>
+        <SelectBox>
+          <select id={h.id} aria-label={h.ariaLabel} value={v ?? ''} onChange={e => set(e.target.value)} onFocus={h.focus} onBlur={h.blur}>
+            {field.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </SelectBox>
       );
     case 'selectOrCustom':
       return (
@@ -340,6 +335,7 @@ function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderH
           value={(v as string) ?? ''}
           options={field.options}
           placeholder={field.placeholder}
+          ariaLabel={h.ariaLabel ?? field.label}
           onChange={set}
           onFocus={h.focus}
           onBlur={h.blur}
@@ -357,28 +353,24 @@ function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderH
         />
       );
     case 'boolean':
+      // The checkbox carries the field's label, as the IDE's checkboxes do (the label column
+      // stays empty).
       return (
-        <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
+        <label className="rcm-check">
           <input
             type="checkbox"
             checked={Boolean(v)}
             onChange={e => set(e.target.checked)}
             onFocus={h.focus}
             onBlur={h.blur}
-            style={{ width: 'auto' }}
           />
-          {/* When the field opts into inline-label mode, render its
-              actual label here (the outer header is suppressed). The
-              default "Enabled" only fits booleans whose meaning is
-              already given by the outer header. */}
-          <span style={{ fontSize: field.inlineLabel ? undefined : 12 }}>
-            {field.inlineLabel ? field.label : 'Enabled'}
-          </span>
+          <span>{field.label}</span>
         </label>
       );
     case 'kv':
       return (
         <KvEditor
+          label={field.label}
           value={(v as Record<string, string>) ?? {}}
           onChange={set}
           onFocus={h.focus}
@@ -388,6 +380,7 @@ function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderH
     case 'kvList':
       return (
         <KvListEditor
+          label={field.label}
           value={(v as KvListRow[]) ?? []}
           onChange={set}
           onFocus={h.focus}
@@ -398,6 +391,7 @@ function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderH
     case 'httpHeaders':
       return (
         <HttpHeadersEditor
+          label={field.label}
           value={(v as KvListRow[]) ?? []}
           onChange={set}
           onFocus={h.focus}
@@ -408,6 +402,8 @@ function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderH
       const validate = field.validateBuildPath;
       return (
         <FolderPathInput
+          id={h.id}
+          ariaLabel={h.ariaLabel}
           value={v ?? ''}
           onChange={set}
           onPick={() => h.onPickFolder?.()}
@@ -439,6 +435,7 @@ function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderH
       const list = (v as string[] | undefined) ?? [];
       return (
         <EnvFileList
+          label={field.label}
           files={list}
           status={h.envFileStatus ?? new Map()}
           onAdd={() => h.onAddEnvFile?.()}
@@ -451,66 +448,33 @@ function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderH
   }
 }
 
+const BANNER_ICON = { muted: 'info', running: 'play', stopped: 'circle-slash', warning: 'warning' } as const;
+
+// Detection results and the Docker container summary: a banner becomes a subtle inline hint
+// (icon + muted text); key/value rows and lists render flat, without a box.
 function InfoPanel({ content }: { content: import('../../shared/formSchema').InfoContent }) {
-  // VS Code palette vars: we pick colors that adapt to light/dark themes
-  // automatically. Banner backgrounds lean on inputValidation so they match
-  // the existing error-state styling when in warning mode.
-  const bannerStyle = (kind: 'muted' | 'running' | 'stopped' | 'warning'): CSSProperties => {
-    if (kind === 'warning') {
-      return {
-        background: 'var(--vscode-inputValidation-warningBackground, rgba(200,150,0,0.1))',
-        border: '1px solid var(--vscode-inputValidation-warningBorder, rgba(200,150,0,0.4))',
-        color: 'var(--vscode-inputValidation-warningForeground, inherit)',
-      };
-    }
-    if (kind === 'running') {
-      return {
-        background: 'var(--vscode-notificationCenterHeader-background, rgba(0,128,0,0.1))',
-        border: '1px solid var(--vscode-terminal-ansiGreen, rgba(0,128,0,0.4))',
-        color: 'var(--vscode-terminal-ansiGreen, inherit)',
-      };
-    }
-    if (kind === 'stopped') {
-      return {
-        background: 'var(--vscode-editorWidget-background, rgba(128,128,128,0.1))',
-        border: '1px solid var(--vscode-panel-border, rgba(128,128,128,0.4))',
-      };
-    }
-    return {
-      background: 'var(--vscode-editorWidget-background, rgba(128,128,128,0.05))',
-      border: '1px dashed var(--vscode-panel-border, rgba(128,128,128,0.3))',
-      opacity: 0.85,
-    };
-  };
   return (
-    <div
-      style={{
-        padding: '8px 10px',
-        borderRadius: 3,
-        fontSize: '0.92em',
-        ...(content.banner ? bannerStyle(content.banner.kind) : {
-          background: 'var(--vscode-editorWidget-background, transparent)',
-          border: '1px solid var(--vscode-panel-border, transparent)',
-        }),
-      }}
-    >
+    <div className="rcm-info">
       {content.banner && (
-        <div style={{ marginBottom: content.rows || content.lists ? 8 : 0 }}>{content.banner.text}</div>
+        <div className="rcm-hint" data-tone={content.banner.kind}>
+          <Glyph name={BANNER_ICON[content.banner.kind]} />
+          <span>{content.banner.text}</span>
+        </div>
       )}
       {content.rows && content.rows.length > 0 && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', columnGap: 10, rowGap: 2 }}>
+        <div className="rcm-info-rows">
           {content.rows.map((r, i) => [
-            <div key={`k${i}`} style={{ opacity: 0.7 }}>{r.label}</div>,
-            <div key={`v${i}`} style={{ wordBreak: 'break-all' }}>{r.value}</div>,
+            <div key={`k${i}`} className="rcm-info-key">{r.label}</div>,
+            <div key={`v${i}`} className="rcm-info-value">{r.value}</div>,
           ])}
         </div>
       )}
       {content.lists?.map((l, i) => (
-        <div key={`l${i}`} style={{ marginTop: 8 }}>
-          <div style={{ opacity: 0.7, marginBottom: 2 }}>{l.label}</div>
-          <ul style={{ margin: 0, paddingLeft: 18 }}>
+        <div key={`l${i}`} className="rcm-info-list">
+          <div className="rcm-info-key">{l.label}</div>
+          <ul>
             {l.items.map((item, j) => (
-              <li key={j} style={{ wordBreak: 'break-all' }}>{item}</li>
+              <li key={j}>{item}</li>
             ))}
           </ul>
         </div>

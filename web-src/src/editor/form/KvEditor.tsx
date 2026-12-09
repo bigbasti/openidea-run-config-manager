@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { ListRow, ListTable } from '../ui/ListTable';
+import { focusLastRow } from '../ui/focusLastRow';
 
 interface Props {
+  label: string;
   value: Record<string, string>;
   onChange: (next: Record<string, string>) => void;
   onFocus?: () => void;
@@ -59,8 +62,10 @@ function sameRecord(a: Record<string, string>, b: Record<string, string>): boole
   return true;
 }
 
-export function KvEditor({ value, onChange, onFocus, onBlur }: Props) {
+export function KvEditor({ label, value, onChange, onFocus, onBlur }: Props) {
   const [rows, setRows] = useState<Row[]>(() => rowsFromRecord(value));
+  const [selected, setSelected] = useState<number | null>(null);
+  const tableRef = useRef<HTMLDivElement>(null);
 
   // Track the last record we either emitted upward or seeded from. When the
   // `value` prop changes to something that isn't the echo of our own last
@@ -91,33 +96,54 @@ export function KvEditor({ value, onChange, onFocus, onBlur }: Props) {
     setRows(prev => prev.map(r => r.id === id ? { ...r, k } : r));
   const updateValue = (id: number, v: string) =>
     setRows(prev => prev.map(r => r.id === id ? { ...r, v } : r));
-  const remove = (id: number) =>
+  const remove = (id: number) => {
     setRows(prev => prev.filter(r => r.id !== id));
-  const add = () =>
-    setRows(prev => [...prev, { id: freshId(), k: '', v: '' }]);
+    setSelected(null);
+  };
+  const add = () => {
+    const id = freshId();
+    setRows(prev => [...prev, { id, k: '', v: '' }]);
+    setSelected(id);
+    focusLastRow(tableRef);
+  };
 
   return (
-    <div>
-      {rows.map(row => (
-        <div key={row.id} className="kv-row">
-          <input
-            value={row.k}
-            onChange={e => updateKey(row.id, e.target.value)}
-            placeholder="KEY"
-            onFocus={onFocus}
-            onBlur={onBlur}
-          />
-          <input
-            value={row.v}
-            onChange={e => updateValue(row.id, e.target.value)}
-            placeholder="value"
-            onFocus={onFocus}
-            onBlur={onBlur}
-          />
-          <button type="button" className="secondary" onClick={() => remove(row.id)}>−</button>
-        </div>
-      ))}
-      <button type="button" className="secondary" onClick={add}>+ Add variable</button>
+    <div ref={tableRef}>
+      <ListTable
+        label={label}
+        addLabel="Add variable"
+        removeLabel="Remove variable"
+        onAdd={add}
+        onRemove={() => { if (selected !== null) remove(selected); }}
+        canRemove={selected !== null && rows.some(r => r.id === selected)}
+        columns={['Name', 'Value']}
+        template="minmax(0, 2fr) minmax(0, 3fr)"
+        rowCount={rows.length}
+        empty="No variables"
+      >
+        {rows.map((row, i) => (
+          <ListRow key={row.id} selected={row.id === selected} onSelect={() => setSelected(row.id)}>
+            <input
+              className="rcm-cell"
+              value={row.k}
+              onChange={e => updateKey(row.id, e.target.value)}
+              placeholder="KEY"
+              aria-label={`Variable ${i + 1} name`}
+              onFocus={onFocus}
+              onBlur={onBlur}
+            />
+            <input
+              className="rcm-cell"
+              value={row.v}
+              onChange={e => updateValue(row.id, e.target.value)}
+              placeholder="value"
+              aria-label={`Variable ${i + 1} value`}
+              onFocus={onFocus}
+              onBlur={onBlur}
+            />
+          </ListRow>
+        ))}
+      </ListTable>
     </div>
   );
 }

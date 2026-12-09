@@ -2,8 +2,10 @@ import { useMemo, type ReactElement } from 'react';
 import type { FormSchema, FormField } from '../shared/formSchema';
 import type { RunConfig } from '../shared/types';
 import { buildCommandPreview } from '../shared/buildCommandPreview';
-import { Field } from './form/Field';
+import { Field, FieldControl, FieldLabel, fieldId } from './form/Field';
 import type { EnvFileStatus } from './form/EnvFileList';
+import { Collapsible } from './ui/Collapsible';
+import { advancedHasValues, isFieldVisible } from './fieldLogic';
 
 interface Props {
   schema: FormSchema;
@@ -22,85 +24,87 @@ interface Props {
   onAddEnvFile?: () => void;
 }
 
+/**
+ * The schema's sections as the IDE lays out a run configuration: the common fields on top, then
+ * the type's fields and Advanced as collapsible groups, every field a label-column row. The groups
+ * decide whether they start open when they mount (App remounts the form on every `init`).
+ */
 export function ConfigForm({ schema, values, onChange, onPickFolder, onFocusField, onFieldAction, busyActionId, pending, pathWarnings, onValidatePath, fieldErrors, workspaceFolderPath, envFileStatus, onAddEnvFile }: Props) {
   const preview = useMemo(() => {
     try { return buildCommandPreview(values as RunConfig, workspaceFolderPath); } catch { return ''; }
   }, [values, workspaceFolderPath]);
 
+  const vals = values as Record<string, unknown>;
   const change = (next: Record<string, unknown>) => onChange(next as Partial<RunConfig>);
   const shared = {
-    values: values as any, onChange: change, onFocusField, onFieldAction,
+    values: vals, onChange: change, onFocusField, onFieldAction,
     busyActionId, pending, pathWarnings, onValidatePath, fieldErrors,
     envFileStatus, onAddEnvFile,
   };
 
-  // Render a section's fields, grouping any `inlineWith` pairs into a
-  // single flex row. The "anchor" field (the one whose partner declared
-  // `next` or `previous`) takes flex:1; the partner sits at its natural
-  // width on the side it asked for. Doing the grouping at this layer
-  // keeps Field.tsx focused on a single field's lifecycle.
+  // Two fields on one row (`inlineWith`): the row is labelled by the expanding field; the small
+  // partner sits at its natural width beside it and names itself (aria-label). When either is
+  // hidden (`dependsOn`), the other is a normal row.
+  const pairRow = (small: FormField, big: FormField, smallFirst: boolean, extra?: Record<string, unknown>) => {
+    const smallCtl = <div key="s" className="rcm-pair-small"><FieldControl field={small} {...shared} {...(extra ?? {})} bare /></div>;
+    const bigCtl = <div key="b" className="rcm-pair-big"><FieldControl field={big} {...shared} {...(extra ?? {})} /></div>;
+    return (
+      <div key={small.key + '+' + big.key} className="rcm-field" data-key={big.key}>
+        <FieldLabel field={big} pending={pending} htmlFor={fieldId(big.key)} />
+        <div className="rcm-pair">{smallFirst ? [smallCtl, bigCtl] : [bigCtl, smallCtl]}</div>
+      </div>
+    );
+  };
+
   const renderFields = (fields: FormField[], extraProps?: Record<string, unknown>) => {
     const out: ReactElement[] = [];
+    const single = (f: FormField) => <Field key={f.key} field={f} {...shared} {...(extraProps ?? {})} />;
     for (let i = 0; i < fields.length; i++) {
       const cur = fields[i];
       const next = fields[i + 1];
       // Pair: cur has inlineWith:'next' (cur is the small one, partner expands).
       if (cur.inlineWith === 'next' && next) {
-        out.push(
-          <div
-            key={cur.key + '+' + next.key}
-            style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginBottom: 0 }}
-          >
-            <div style={{ flexShrink: 0 }}>
-              <Field field={cur} {...shared} {...(extraProps ?? {})} />
-            </div>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <Field field={next} {...shared} {...(extraProps ?? {})} />
-            </div>
-          </div>,
-        );
+        if (isFieldVisible(cur, vals) && isFieldVisible(next, vals)) out.push(pairRow(cur, next, true, extraProps));
+        else out.push(single(cur), single(next));
         i++; // consumed both
         continue;
       }
-      // Pair: cur has inlineWith:'previous' (out's last entry expands; we sit on the right).
-      if (cur.inlineWith === 'previous' && i > 0) {
-        const prev = fields[i - 1];
-        // Replace the last out entry with a flex pairing.
+      // Pair: cur has inlineWith:'previous' (the previous field expands; we sit on the right).
+      if (cur.inlineWith === 'previous' && i > 0 && isFieldVisible(fields[i - 1], vals) && isFieldVisible(cur, vals)) {
         out.pop();
-        out.push(
-          <div
-            key={prev.key + '+' + cur.key}
-            style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginBottom: 0 }}
-          >
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <Field field={prev} {...shared} {...(extraProps ?? {})} />
-            </div>
-            <div style={{ flexShrink: 0 }}>
-              <Field field={cur} {...shared} {...(extraProps ?? {})} />
-            </div>
-          </div>,
-        );
+        out.push(pairRow(cur, fields[i - 1], false, extraProps));
         continue;
       }
-      out.push(<Field key={cur.key} field={cur} {...shared} {...(extraProps ?? {})} />);
+      out.push(single(cur));
     }
     return out;
   };
 
+  // A field error opens the group that holds the field.
+  const typeError = schema.typeSpecific.some(f => fieldErrors?.has(f.key));
+  const advancedError = schema.advanced.some(f => fieldErrors?.has(f.key));
+
   return (
-    <div className="form">
-      <section>
+    <div className="rcm-form">
+      <div className="rcm-fields">
         {renderFields(schema.common, { onPickFolder })}
-      </section>
-      <section>
-        <h3>Run configuration</h3>
-        {renderFields(schema.typeSpecific)}
-      </section>
-      <section>
-        <h3>Advanced</h3>
-        {renderFields(schema.advanced)}
-      </section>
-      <div className="preview">{preview}</div>
+      </div>
+      {schema.typeSpecific.length > 0 && (
+        <Collapsible title="Run configuration" defaultOpen forceOpen={typeError}>
+          <div className="rcm-fields">{renderFields(schema.typeSpecific)}</div>
+        </Collapsible>
+      )}
+      {schema.advanced.length > 0 && (
+        <Collapsible title="Advanced" defaultOpen={advancedHasValues(schema.advanced, vals)} forceOpen={advancedError}>
+          <div className="rcm-fields">{renderFields(schema.advanced)}</div>
+        </Collapsible>
+      )}
+      {preview && (
+        <div className="rcm-field rcm-preview-row">
+          <div className="rcm-label"><span>Command line</span></div>
+          <div className="rcm-preview" aria-label="Command line preview">{preview}</div>
+        </div>
+      )}
     </div>
   );
 }

@@ -44,8 +44,8 @@ header = "none"
 id = "editor"
 title = "Run Configuration"
 web = "web/editor.html"
-width = 1100
-height = 820
+width = 960
+height = 720
 
 [[contributes.runConfigurations]]
 files = [".vscode/run.json"]

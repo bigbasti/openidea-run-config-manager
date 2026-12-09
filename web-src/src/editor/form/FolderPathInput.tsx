@@ -1,9 +1,14 @@
+import { Glyph } from '../../tree/icons';
+import { IconButton } from '../ui/IconButton';
+
 interface Warning {
   reason: string;
   suggestion?: string;
 }
 
 interface Props {
+  id?: string;
+  ariaLabel?: string;
   value: string;
   onChange: (next: string) => void;
   onPick: () => void;
@@ -17,42 +22,31 @@ interface Props {
   onApplySuggestion?: (path: string) => void;
 }
 
-export function FolderPathInput({ value, onChange, onPick, onFocus, onBlur, warning, onApplySuggestion }: Props) {
+// A path field with the folder button inside its frame, like the IDE's TextFieldWithBrowseButton.
+export function FolderPathInput({ id, ariaLabel, value, onChange, onPick, onFocus, onBlur, warning, onApplySuggestion }: Props) {
   return (
     <>
-      <div className="row-folder">
+      <div className="rcm-input-group">
         <input
+          id={id}
+          aria-label={ariaLabel}
           value={value}
           onChange={e => onChange(e.target.value)}
           placeholder="(workspace folder)"
           onFocus={onFocus}
           onBlur={onBlur}
         />
-        <button type="button" className="secondary" onClick={onPick}>Browse…</button>
+        <IconButton icon="folder" label="Browse…" tooltip="Browse for a folder" onClick={onPick} />
       </div>
       {warning && (
-        <div
-          style={{
-            marginTop: 4,
-            padding: '4px 8px',
-            color: 'var(--vscode-editorWarning-foreground, var(--vscode-inputValidation-warningForeground, #dd8800))',
-            background: 'var(--vscode-inputValidation-warningBackground, transparent)',
-            border: '1px solid var(--vscode-inputValidation-warningBorder, transparent)',
-            borderRadius: 2,
-            fontSize: '0.9em',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            flexWrap: 'wrap',
-          }}
-        >
-          <span>⚠ {warning.reason}</span>
+        <div className="rcm-message" data-tone="warning">
+          <Glyph name="warning" />
+          <span>{warning.reason}</span>
           {warning.suggestion !== undefined && onApplySuggestion && (
             <button
               type="button"
-              className="secondary"
+              className="rcm-link"
               onClick={() => onApplySuggestion(warning.suggestion!)}
-              style={{ fontSize: 'inherit' }}
             >
               Use {warning.suggestion || '(workspace root)'}
             </button>

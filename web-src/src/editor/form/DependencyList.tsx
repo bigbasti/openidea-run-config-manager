@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { IconButton } from '../ui/IconButton';
 
 interface Entry {
   ref: string;
@@ -98,7 +99,7 @@ export function DependencyList({ value, options, onChange, onFocus, onBlur }: Pr
   return (
     <div>
       {value.length === 0 && (
-        <div style={{ fontStyle: 'italic', opacity: 0.7, marginBottom: 6 }}>
+        <div className="rcm-muted" style={{ marginBottom: 4 }}>
           No dependencies.
         </div>
       )}
@@ -138,49 +139,34 @@ export function DependencyList({ value, options, onChange, onFocus, onBlur }: Pr
             />
             <span style={{ fontSize: '0.85em', opacity: 0.7 }}>s</span>
           </div>
-          <button
-            type="button"
-            className="secondary icon-button"
-            disabled={i === 0}
-            onClick={() => moveEntry(i, -1)}
-            title="Move up"
-          >↑</button>
-          <button
-            type="button"
-            className="secondary icon-button"
-            disabled={i === value.length - 1}
-            onClick={() => moveEntry(i, 1)}
-            title="Move down"
-          >↓</button>
-          <button
-            type="button"
-            className="secondary icon-button"
-            onClick={() => removeEntry(i)}
-            title="Remove"
-          >−</button>
+          <IconButton icon="arrow-up" label="Move up" disabled={i === 0} onClick={() => moveEntry(i, -1)} />
+          <IconButton icon="arrow-down" label="Move down" disabled={i === value.length - 1} onClick={() => moveEntry(i, 1)} />
+          <IconButton icon="minus" label="Remove" onClick={() => removeEntry(i)} />
         </div>
       ))}
 
-      <div ref={pickerRef} style={{ marginTop: 8, position: 'relative' }}>
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+      <div ref={pickerRef} data-enter-local={pickerOpen ? '' : undefined} style={{ marginTop: value.length ? 6 : 0, position: 'relative' }}>
+        <div className="rcm-input-group">
           <input
             value={candidateFilter}
             placeholder="Search for config / launch / task… (or click the arrow)"
             onChange={e => { setCandidateFilter(e.target.value); if (!pickerOpen) setPickerOpen(true); }}
             onFocus={() => { setPickerOpen(true); onFocus?.(); }}
             onBlur={onBlur}
-            style={{ flex: 1, minWidth: 0 }}
+            onKeyDown={e => {
+              // Escape closes the picker only, not the dialog.
+              if (e.key === 'Escape' && pickerOpen) { e.preventDefault(); setPickerOpen(false); }
+            }}
+            aria-label="Add a dependency"
           />
-          <button
-            type="button"
-            className="secondary icon-button"
+          <IconButton
+            icon="chevron"
+            className="rcm-chevron-down"
+            label="Toggle dependency picker"
+            tooltip={pickerOpen ? 'Close picker' : 'Browse available dependencies'}
+            expanded={pickerOpen}
             onClick={() => setPickerOpen(o => !o)}
-            title={pickerOpen ? 'Close picker' : 'Browse available dependencies'}
-            aria-label="Toggle dependency picker"
-            aria-expanded={pickerOpen}
-          >
-            {pickerOpen ? '▲' : '▼'}
-          </button>
+          />
         </div>
 
         {pickerOpen && grouped.size === 0 && (

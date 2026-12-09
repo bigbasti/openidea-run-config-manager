@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { RunConfig } from '../shared/types';
 import type { FormField, FormSchema } from '../shared/formSchema';
 import { getPath } from './state';
@@ -7,6 +7,10 @@ import { ConfigForm } from './ConfigForm';
 import { HelpPanel } from './HelpPanel';
 import { getVsCodeApi } from '../bridge/openidea';
 import type { EnvFileStatus } from './form/EnvFileList';
+import { enterSubmits } from './fieldLogic';
+import { IconButton } from './ui/IconButton';
+import { TypeBadge } from './ui/TypeBadge';
+import { Glyph } from '../tree/icons';
 
 const vscode = getVsCodeApi();
 function post(msg: Outbound) { vscode.postMessage(msg); }
@@ -58,7 +62,8 @@ interface TestResult {
 export function App() {
   const [schema, setSchema] = useState<FormSchema | null>(null);
   const [values, setValues] = useState<Partial<RunConfig>>({});
-  const [mode, setMode] = useState<'create' | 'edit'>('create');
+  // Bumped on every `init`: the form remounts, so its groups decide again whether they start open.
+  const [initCount, setInitCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [busyActionId, setBusyActionId] = useState<string | null>(null);
@@ -117,7 +122,7 @@ export function App() {
     const onMessage = (e: MessageEvent<Inbound>) => {
       const msg = e.data;
       if (msg.cmd === 'init') {
-        setMode(msg.mode);
+        setInitCount(n => n + 1);
         setSchema(msg.schema);
         setValues(msg.config);
         setPending(new Set(msg.pending ?? []));
@@ -404,7 +409,7 @@ export function App() {
     post({ cmd: 'testVariables', config: values as RunConfig });
   };
 
-  if (!schema) return <div>Loading…</div>;
+  if (!schema) return <div className="rcm-loading">Loading…</div>;
 
   const save = () => {
     if (!values.name || !values.name.trim()) {
@@ -441,145 +446,145 @@ export function App() {
     post({ cmd: 'save', config: values as RunConfig });
   };
 
+  const saving = busyActionId === 'recomputeClasspath' && pendingSaveRef.current;
+  const isHttp = values.type === 'http-request';
+  const oauth = (values.typeOptions as { authKind?: string } | undefined)?.authKind === 'oauth-client-credentials';
+
+  // Enter in a single-line field saves, as in the IDE's dialogs. Escape is the IDE's: it closes
+  // the dialog (its Close button is the only cancel).
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!enterSubmits(e) || saving) return;
+    e.preventDefault();
+    save();
+  };
+
   return (
-    <>
-      <h2>{mode === 'create' ? 'New run configuration' : 'Edit run configuration'}</h2>
-      {error && <div style={{ color: 'var(--vscode-errorForeground)', marginBottom: 8 }}>{error}</div>}
-      <div className="container">
-        <ConfigForm
-          schema={schema}
-          values={values}
-          workspaceFolderPath={workspaceFolderPath}
-          onChange={next => {
-            setValues(next);
-            // Clear server-side field errors whenever the form is edited.
-            // The next save triggers fresh validation; stale red borders
-            // from a previously-rejected save shouldn't linger.
-            if (fieldErrors.size > 0) {
-              setFieldErrors(new Map());
-              setError(null);
-            }
-          }}
-          onPickFolder={() => post({ cmd: 'pickFolder', current: values.projectPath })}
-          onFocusField={setFocusedKey}
-          onFieldAction={onFieldAction}
-          busyActionId={busyActionId}
-          pending={pending}
-          pathWarnings={pathWarnings}
-          onValidatePath={onValidatePath}
-          fieldErrors={fieldErrors}
-          envFileStatus={envFileStatus}
-          onAddEnvFile={() => post({ cmd: 'pickEnvFile' })}
-        />
-        <div className="side-column">
-          <HelpPanel schema={schema} focusedKey={focusedKey} />
-          {testResult && <TestResultPanel result={testResult} />}
-          <div className="side-actions">
-            <button
-              className="secondary icon-button"
-              title="Test variables — resolve every field and report any unresolved ${VAR} references"
-              disabled={testing}
-              onClick={runTestVariables}
-              aria-label="Test variables"
-            >
-              {testing ? '⟳' : 'ⓘ ✓'}
-            </button>
-            <button className="secondary" onClick={() => post({ cmd: 'cancel' })}>Cancel</button>
-            <button
-              onClick={save}
-              disabled={busyActionId === 'recomputeClasspath' && pendingSaveRef.current}
-            >
-              {busyActionId === 'recomputeClasspath' && pendingSaveRef.current ? 'Saving…' : 'Save'}
-            </button>
-          </div>
-          {/* HTTP Request configs get a "Copy as curl" button. The plugin has no clipboard
-              capability, so the command comes back from the plugin and shows in a read-only box
-              to select and copy by hand. */}
-          {values.type === 'http-request' && (
-            <div style={{ marginTop: 6 }}>
-              <div className="side-actions" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                {/* Copy as curl button */}
-                <div style={{ position: 'relative' }}>
-                  {(values.typeOptions as { authKind?: string } | undefined)?.authKind === 'oauth-client-credentials' ? (
-                    <>
+    <div className="rcm-dialog" onKeyDown={onKeyDown}>
+      <div className="rcm-body">
+        <main className="rcm-main">
+          <div className="rcm-type-row">
+            <TypeBadge kind={values.type} />
+            <div className="rcm-type-tools" role="toolbar" aria-label="Configuration actions">
+              <IconButton
+                icon="braces"
+                label="Test variables"
+                tooltip="Test variables — resolve every field and report any unresolved ${VAR} references"
+                busy={testing}
+                disabled={testing}
+                onClick={runTestVariables}
+              />
+              {/* HTTP Request configs get a "Copy as curl" button. The plugin has no clipboard
+                  capability, so the command comes back from the plugin and shows in a read-only box
+                  to select and copy by hand. */}
+              {isHttp && (
+                <div className="rcm-menu-anchor">
+                  <IconButton
+                    icon="copy"
+                    label="Copy as curl"
+                    expanded={oauth ? curlDropdownOpen : undefined}
+                    onClick={(e) => {
+                      if (!oauth) {
+                        post({ cmd: 'copyCurl', config: values as RunConfig, target: 'request' });
+                        return;
+                      }
+                      e.stopPropagation();
+                      setCurlDropdownOpen(open => !open);
+                    }}
+                  />
+                  {oauth && curlDropdownOpen && (
+                    <div className="rcm-menu" role="menu" data-enter-local="" onMouseDown={(e) => e.stopPropagation()}>
                       <button
-                        title="Copy as curl"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setCurlDropdownOpen(open => !open);
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setCurlDropdownOpen(false);
+                          post({ cmd: 'copyCurl', config: values as RunConfig, target: 'request' });
                         }}
                       >
-                        ⧉
+                        Convert Request to curl command
                       </button>
-                      {curlDropdownOpen && (
-                        <div
-                          style={{
-                            position: 'absolute',
-                            top: '100%',
-                            left: 0,
-                            zIndex: 100,
-                            background: 'var(--vscode-menu-background)',
-                            border: '1px solid var(--vscode-menu-border)',
-                            minWidth: 260,
-                          }}
-                          onMouseDown={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            style={{ display: 'block', width: '100%', textAlign: 'left', padding: '4px 8px' }}
-                            onClick={() => {
-                              setCurlDropdownOpen(false);
-                              post({ cmd: 'copyCurl', config: values as RunConfig, target: 'request' });
-                            }}
-                          >
-                            Convert Request to curl command
-                          </button>
-                          <button
-                            style={{ display: 'block', width: '100%', textAlign: 'left', padding: '4px 8px' }}
-                            onClick={() => {
-                              setCurlDropdownOpen(false);
-                              post({ cmd: 'copyCurl', config: values as RunConfig, target: 'token' });
-                            }}
-                          >
-                            Convert Token Request to curl command
-                          </button>
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <button
-                      title="Copy as curl"
-                      onClick={() => {
-                        post({ cmd: 'copyCurl', config: values as RunConfig, target: 'request' });
-                      }}
-                    >
-                      ⧉
-                    </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setCurlDropdownOpen(false);
+                          post({ cmd: 'copyCurl', config: values as RunConfig, target: 'token' });
+                        }}
+                      >
+                        Convert Token Request to curl command
+                      </button>
+                    </div>
                   )}
-                </div>
-              </div>
-
-              {/* Curl output textarea */}
-              {curlOutput !== null && (
-                <div style={{ marginTop: 6 }}>
-                  <textarea
-                    readOnly
-                    aria-label="curl command"
-                    onFocus={(e) => e.currentTarget.select()}
-                    value={curlOutput}
-                    rows={6}
-                    style={{ width: '100%', fontFamily: 'monospace', fontSize: 12, resize: 'vertical' }}
-                  />
-                  <div>
-                    <span style={{ opacity: 0.7, marginRight: 8 }}>Select the text and copy it (Ctrl/Cmd+C).</span>
-                    <button onClick={() => setCurlOutput(null)}>Close</button>
-                  </div>
                 </div>
               )}
             </div>
+          </div>
+
+          {/* Curl output box: select the text and copy it; it keeps its own Close. */}
+          {isHttp && curlOutput !== null && (
+            <div className="rcm-curl">
+              <textarea
+                readOnly
+                aria-label="curl command"
+                onFocus={(e) => e.currentTarget.select()}
+                value={curlOutput}
+                rows={6}
+              />
+              <div className="rcm-curl-footer">
+                <span className="rcm-muted">Select the text and copy it (Ctrl/Cmd+C).</span>
+                <button type="button" className="secondary rcm-small" onClick={() => setCurlOutput(null)}>Close</button>
+              </div>
+            </div>
           )}
+
+          <ConfigForm
+            key={initCount}
+            schema={schema}
+            values={values}
+            workspaceFolderPath={workspaceFolderPath}
+            onChange={next => {
+              setValues(next);
+              // Clear server-side field errors whenever the form is edited.
+              // The next save triggers fresh validation; stale red borders
+              // from a previously-rejected save shouldn't linger.
+              if (fieldErrors.size > 0) {
+                setFieldErrors(new Map());
+                setError(null);
+              }
+            }}
+            onPickFolder={() => post({ cmd: 'pickFolder', current: values.projectPath })}
+            onFocusField={setFocusedKey}
+            onFieldAction={onFieldAction}
+            busyActionId={busyActionId}
+            pending={pending}
+            pathWarnings={pathWarnings}
+            onValidatePath={onValidatePath}
+            fieldErrors={fieldErrors}
+            envFileStatus={envFileStatus}
+            onAddEnvFile={() => post({ cmd: 'pickEnvFile' })}
+          />
+        </main>
+        <div className="rcm-side">
+          <HelpPanel schema={schema} focusedKey={focusedKey} />
+          {testResult && <TestResultPanel result={testResult} />}
         </div>
       </div>
-    </>
+      {/* The page's only footer: the validation status and Save. The IDE's dialog frame adds
+          Close (and Escape) below it, the only way to cancel. */}
+      <footer className="rcm-footer">
+        <div className="rcm-status" role="status" aria-live="polite">
+          {error && (
+            <>
+              <Glyph name="error" />
+              <span>{error}</span>
+            </>
+          )}
+        </div>
+        <button type="button" className="primary" onClick={save} disabled={saving}>
+          {saving ? 'Saving…' : 'Save'}
+        </button>
+      </footer>
+    </div>
   );
 }
 
@@ -600,27 +605,27 @@ function guardedSaveCheck(values: any, setError: (s: string | null) => void): bo
 
 function TestResultPanel({ result }: { result: TestResult }) {
   return (
-    <aside className="help-panel" aria-live="polite">
+    <aside className="help-panel" aria-live="polite" aria-label="Variable resolution">
       <h4>Variable resolution</h4>
       {result.unresolved.length === 0 ? (
-        <p style={{ color: 'var(--vscode-terminal-ansiGreen, currentColor)' }}>
-          ✓ All variables resolved.
+        <p className="rcm-tone" data-tone="success">
+          All variables resolved.
         </p>
       ) : (
         <>
-          <p style={{ color: 'var(--vscode-errorForeground)', marginBottom: 6 }}>
-            ⚠ {result.unresolved.length} unresolved — these will expand to empty strings at launch:
+          <p className="rcm-tone" data-tone="danger">
+            {result.unresolved.length} unresolved — these will expand to empty strings at launch:
           </p>
-          <ul className="examples" style={{ marginBottom: 10 }}>
-            {result.unresolved.map(v => <li key={v}>{`\${${v}}`}</li>)}
+          <ul className="examples">
+            {result.unresolved.map(v => <li key={v}><code>{`\${${v}}`}</code></li>)}
           </ul>
         </>
       )}
-      <p className="empty" style={{ marginBottom: 4 }}>Builtins used in this test:</p>
+      <h5>Builtins used in this test</h5>
       <ul className="examples">
-        <li>{`\${workspaceFolder} = ${result.builtins.workspaceFolder || '(empty)'}`}</li>
-        <li>{`\${cwd} = ${result.builtins.cwd || '(empty)'}`}</li>
-        <li>{`\${userHome} = ${result.builtins.userHome || '(empty)'}`}</li>
+        <li><code>{`\${workspaceFolder} = ${result.builtins.workspaceFolder || '(empty)'}`}</code></li>
+        <li><code>{`\${cwd} = ${result.builtins.cwd || '(empty)'}`}</code></li>
+        <li><code>{`\${userHome} = ${result.builtins.userHome || '(empty)'}`}</code></li>
       </ul>
     </aside>
   );

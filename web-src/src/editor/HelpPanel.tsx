@@ -6,10 +6,11 @@ interface Props {
   focusedKey: string | null;
 }
 
+/** The side panel with the help and examples of the focused field. */
 export function HelpPanel({ schema, focusedKey }: Props) {
   if (!focusedKey) {
     return (
-      <aside className="help-panel">
+      <aside className="help-panel" aria-label="Help">
         <p className="empty">Click a field to see help and examples here.</p>
       </aside>
     );
@@ -28,7 +29,7 @@ export function HelpPanel({ schema, focusedKey }: Props) {
       const st = (f as { action?: { sideToggle?: { key: string; label: string; help?: string } } }).action?.sideToggle;
       if (st && st.key === focusedKey) {
         return (
-          <aside className="help-panel">
+          <aside className="help-panel" aria-label="Help">
             <h4>{st.label}</h4>
             {st.help ? renderHelp(st.help) : <p className="empty">No description.</p>}
           </aside>
@@ -36,21 +37,21 @@ export function HelpPanel({ schema, focusedKey }: Props) {
       }
     }
     return (
-      <aside className="help-panel">
+      <aside className="help-panel" aria-label="Help">
         <p className="empty">(unknown field)</p>
       </aside>
     );
   }
 
   return (
-    <aside className="help-panel">
+    <aside className="help-panel" aria-label="Help">
       <h4>{field.label}</h4>
       {field.help ? renderHelp(field.help) : <p className="empty">No description.</p>}
       {field.examples && field.examples.length > 0 && (
         <>
-          <p style={{ marginBottom: 4, color: 'var(--vscode-descriptionForeground)' }}>Examples:</p>
+          <h5>Examples</h5>
           <ul className="examples">
-            {field.examples.map((e, i) => <li key={i}>{e}</li>)}
+            {field.examples.map((e, i) => <li key={i}><code>{e}</code></li>)}
           </ul>
         </>
       )}

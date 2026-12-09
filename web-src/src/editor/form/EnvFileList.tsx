@@ -1,5 +1,8 @@
 import { useState } from 'react';
 import { EnvFilePreviewDialog } from './EnvFilePreviewDialog';
+import { IconButton } from '../ui/IconButton';
+import { ListRow, ListTable } from '../ui/ListTable';
+import { Glyph } from '../../tree/icons';
 
 // Per-file load status as reported by the extension. Fed in via props
 // (App.tsx subscribes to the `envFilesLoaded` inbound and forwards the
@@ -15,6 +18,7 @@ export interface EnvFileStatus {
 }
 
 interface Props {
+  label: string;
   files: string[];
   // Status keyed by path so multiple identical-path entries (rare but
   // possible) all render their state. Length-mismatched arrays would be
@@ -31,107 +35,75 @@ interface Props {
   onBlur?: () => void;
 }
 
-// Render block that lives directly above the env-vars KV editor. Each
-// added file shows up as a pill: [.env] [path] [N vars] [👁] [🗑].
-// Missing files render orange with a hint instead of a count, so the user
-// can see at a glance which files would silently be skipped at run time.
-export function EnvFileList({ files, status, onAdd, onRemove, onFocus, onBlur }: Props) {
+// The .env files table, directly above the env-vars table: one row per file with its path and
+// load status, and a toolbar to add a file (the IDE's file picker), remove the selected one or
+// preview its variables. Missing files show a warning instead of a count, so the user sees at a
+// glance which files would silently be skipped at run time.
+export function EnvFileList({ label, files, status, onAdd, onRemove, onFocus, onBlur }: Props) {
   const [previewIdx, setPreviewIdx] = useState<number | null>(null);
+  const [selected, setSelected] = useState<number | null>(null);
+  const sel = selected !== null && selected < files.length ? selected : null;
+  const selStatus = sel !== null ? status.get(files[sel]) : undefined;
 
   return (
     // onFocus/onBlur on the wrapper catch focus from any child button —
-    // they bubble in React. That covers Add, trash, eye, and any other
-    // future affordance without per-element wiring.
+    // they bubble in React. That covers the toolbar and rows without
+    // per-element wiring.
     <div
-      style={{ marginBottom: 8 }}
       onFocus={onFocus}
       onBlur={onBlur}
-      // Clicking on the row strip (e.g. the path text) doesn't move
-      // browser focus; nudge the help panel so users see docs even when
-      // they only click rather than tab.
+      // Clicking on a row (which doesn't move browser focus) still
+      // nudges the help panel so users see docs when they only click.
       onClick={onFocus}
     >
-      {files.map((p, idx) => {
-        const s = status.get(p);
-        const missing = s?.error === 'missing';
-        const errored = s?.error && s.error !== 'missing';
-        // The row uses the same `.kv-row` class as the env table just
-        // below so the heights align — the path takes a single line and
-        // ellipses when long. Status pills, eye, trash stay flush right.
-        return (
-          <div
-            key={`${idx}-${p}`}
-            className="kv-row"
-            style={{
-              // Override .kv-row's 3-col grid (1fr 1fr auto) — that grid
-              // is sized for the env table below; for an env-files row we
-              // want a single flex strip so everything stays inline and
-              // the buttons hug the right edge.
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              ...(missing ? {
-                background: 'var(--vscode-inputValidation-warningBackground, rgba(255,165,0,0.12))',
-                borderLeft: '3px solid var(--vscode-inputValidation-warningBorder, orange)',
-                paddingLeft: 6,
-                borderRadius: 2,
-              } : {}),
-              ...(errored ? {
-                background: 'var(--vscode-inputValidation-errorBackground, rgba(255,80,80,0.12))',
-                borderLeft: '3px solid var(--vscode-inputValidation-errorBorder, #be1100)',
-                paddingLeft: 6,
-                borderRadius: 2,
-              } : {}),
-            }}
-          >
-            <span
-              title={p}
-              style={{
-                flex: 1,
-                minWidth: 0,
-                fontFamily: 'var(--vscode-editor-font-family, monospace)',
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-              }}
-            >
-              {p}
-            </span>
-            <span style={{ flexShrink: 0, fontSize: '0.85em', opacity: 0.85 }}>
-              {missing ? '⚠ file not found'
-                : errored ? `⚠ ${s?.error ?? 'error'}`
-                : s ? `${s.count} variable${s.count === 1 ? '' : 's'}`
-                : 'loading…'}
-            </span>
-            <button
-              type="button"
-              className="secondary icon-button"
-              title="Remove this .env file"
-              aria-label="Remove .env file"
-              onClick={() => onRemove(idx)}
-            >
-              🗑
-            </button>
-            <button
-              type="button"
-              className="secondary icon-button"
-              title={s?.loaded
+      <ListTable
+        label={label}
+        addLabel="Add .env file"
+        removeLabel="Remove .env file"
+        onAdd={onAdd}
+        onRemove={() => { if (sel !== null) { onRemove(sel); setSelected(null); } }}
+        canRemove={sel !== null}
+        tools={
+          <IconButton
+            icon="eye"
+            label="Show variables"
+            tooltip={sel === null
+              ? 'Select a file to show its variables'
+              : selStatus?.loaded
                 ? 'Show variables loaded from this file (values masked by default for secret-looking keys)'
                 : 'No variables to show — file is missing or unreadable'}
-              aria-label="Show variables"
-              disabled={!s?.loaded}
-              onClick={() => setPreviewIdx(idx)}
+            disabled={!selStatus?.loaded}
+            onClick={() => setPreviewIdx(sel)}
+          />
+        }
+        columns={[]}
+        template="minmax(0, 1fr) auto"
+        rowCount={files.length}
+        empty="No .env files"
+      >
+        {files.map((p, idx) => {
+          const s = status.get(p);
+          const missing = s?.error === 'missing';
+          const errored = s?.error && s.error !== 'missing';
+          return (
+            <ListRow
+              key={`${idx}-${p}`}
+              selected={idx === sel}
+              onSelect={() => setSelected(idx)}
+              tone={missing ? 'warning' : errored ? 'danger' : undefined}
             >
-              👁
-            </button>
-          </div>
-        );
-      })}
-      <div style={{ display: 'flex', gap: 8, marginTop: files.length ? 4 : 0 }}>
-        <button type="button" className="secondary" onClick={onAdd}>
-          + Add .env file
-        </button>
-      </div>
+              <span className="rcm-cell-text rcm-mono" title={p} tabIndex={0}>{p}</span>
+              <span className="rcm-cell-status">
+                {(missing || errored) && <Glyph name="warning" />}
+                {missing ? 'file not found'
+                  : errored ? (s?.error ?? 'error')
+                  : s ? `${s.count} variable${s.count === 1 ? '' : 's'}`
+                  : 'loading…'}
+              </span>
+            </ListRow>
+          );
+        })}
+      </ListTable>
       {previewIdx !== null && files[previewIdx] && (() => {
         const s = status.get(files[previewIdx]);
         return s?.loaded ? (

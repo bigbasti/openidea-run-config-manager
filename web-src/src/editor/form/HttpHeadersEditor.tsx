@@ -2,8 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { type KvListRow } from './KvListEditor';
 import { COMMON_HEADERS, valueSuggestionsForKey } from './httpHeaderSuggestions';
 import { SuggestionDropdown } from './SuggestionDropdown';
+import { IconButton } from '../ui/IconButton';
+import { ListRow, ListTable } from '../ui/ListTable';
+import { focusLastRow } from '../ui/focusLastRow';
 
 interface Props {
+  label: string;
   value: KvListRow[];
   onChange: (next: KvListRow[]) => void;
   onFocus?: () => void;
@@ -49,7 +53,9 @@ function sameList(a: KvListRow[], b: KvListRow[]): boolean {
 // Which dropdown is currently open. Only one at a time.
 type OpenDropdown = { rowId: number; which: 'key' | 'value' } | null;
 
-export function HttpHeadersEditor({ value, onChange, onFocus, onBlur }: Props) {
+export function HttpHeadersEditor({ label, value, onChange, onFocus, onBlur }: Props) {
+  const [selected, setSelected] = useState<number | null>(null);
+  const tableRef = useRef<HTMLDivElement>(null);
   const [rows, setRows] = useState<InternalRow[]>(() => rowsFromList(value));
   const lastSynced = useRef<KvListRow[]>(value);
   const [openDropdown, setOpenDropdown] = useState<OpenDropdown>(null);
@@ -78,10 +84,16 @@ export function HttpHeadersEditor({ value, onChange, onFocus, onBlur }: Props) {
     setRows(prev => prev.map(r => r.id === id ? { ...r, value: val } : r));
   const toggleEnabled = (id: number, enabled: boolean) =>
     setRows(prev => prev.map(r => r.id === id ? { ...r, enabled } : r));
-  const remove = (id: number) =>
+  const remove = (id: number) => {
     setRows(prev => prev.filter(r => r.id !== id));
-  const add = () =>
-    setRows(prev => [...prev, { id: freshId(), key: '', value: '', enabled: true }]);
+    setSelected(null);
+  };
+  const add = () => {
+    const id = freshId();
+    setRows(prev => [...prev, { id, key: '', value: '', enabled: true }]);
+    setSelected(id);
+    focusLastRow(tableRef);
+  };
 
   const toggleDropdown = (rowId: number, which: 'key' | 'value') => {
     setOpenDropdown(prev =>
@@ -94,125 +106,77 @@ export function HttpHeadersEditor({ value, onChange, onFocus, onBlur }: Props) {
   const closeDropdown = () => setOpenDropdown(null);
 
   return (
-    <div>
-      {rows.map(row => {
-        const valueSuggestions = valueSuggestionsForKey(row.key);
-        const hasValueSuggestions = valueSuggestions.length > 0;
-        const keyDropdownOpen = openDropdown?.rowId === row.id && openDropdown.which === 'key';
-        const valueDropdownOpen = openDropdown?.rowId === row.id && openDropdown.which === 'value';
-
-        return (
-          <div
-            key={row.id}
-            style={{
-              display: 'grid',
-              // [checkbox] [key input] [⚡ key] [value input] [⚡ value] [− trash]
-              gridTemplateColumns: 'auto 1fr auto 1fr auto auto',
-              gap: 6,
-              marginBottom: 4,
-              alignItems: 'center',
-            }}
-          >
-            {/* Enable/disable toggle */}
-            <input
-              type="checkbox"
-              checked={row.enabled}
-              onChange={e => toggleEnabled(row.id, e.target.checked)}
-              title={row.enabled ? 'Disable this row (kept but not sent)' : 'Enable this row'}
-            />
-
-            {/* Key input */}
-            <input
-              value={row.key}
-              onChange={e => updateKey(row.id, e.target.value)}
-              placeholder="Header name"
-              onFocus={onFocus}
-              onBlur={onBlur}
-              style={row.enabled ? undefined : { opacity: 0.5 }}
-            />
-
-            {/* Key lightning button — always shown */}
-            <div style={{ position: 'relative' }}>
-              <button
-                type="button"
-                className="secondary"
-                title="Pick a common header name"
-                onClick={() => toggleDropdown(row.id, 'key')}
-                style={{ padding: '0 6px' }}
-              >
-                ⚡
-              </button>
-              {keyDropdownOpen && (
-                <SuggestionDropdown
-                  items={COMMON_HEADERS}
-                  onSelect={item => updateKey(row.id, item)}
-                  onClose={closeDropdown}
+    <div ref={tableRef}>
+      <ListTable
+        label={label}
+        addLabel="Add header"
+        removeLabel="Remove header"
+        onAdd={add}
+        onRemove={() => { if (selected !== null) remove(selected); }}
+        canRemove={selected !== null && rows.some(r => r.id === selected)}
+        columns={['', 'Name', 'Value']}
+        template="20px minmax(0, 2fr) minmax(0, 3fr)"
+        rowCount={rows.length}
+        empty="No headers"
+      >
+        {rows.map((row, i) => {
+          const valueSuggestions = valueSuggestionsForKey(row.key);
+          const keyDropdownOpen = openDropdown?.rowId === row.id && openDropdown.which === 'key';
+          const valueDropdownOpen = openDropdown?.rowId === row.id && openDropdown.which === 'value';
+          return (
+            <ListRow key={row.id} selected={row.id === selected} onSelect={() => setSelected(row.id)} muted={!row.enabled}>
+              <input
+                type="checkbox"
+                checked={row.enabled}
+                onChange={e => toggleEnabled(row.id, e.target.checked)}
+                title={row.enabled ? 'Disable this row (kept but not sent)' : 'Enable this row'}
+                aria-label={`Header ${i + 1} enabled`}
+              />
+              <div className="rcm-cell-group" data-enter-local={keyDropdownOpen ? '' : undefined}>
+                <input
+                  className="rcm-cell"
+                  value={row.key}
+                  onChange={e => updateKey(row.id, e.target.value)}
+                  placeholder="Header name"
+                  aria-label={`Header ${i + 1} name`}
+                  onFocus={onFocus}
+                  onBlur={onBlur}
                 />
-              )}
-            </div>
-
-            {/* Value input */}
-            <input
-              value={row.value}
-              onChange={e => updateValue(row.id, e.target.value)}
-              placeholder="value"
-              onFocus={onFocus}
-              onBlur={onBlur}
-              style={row.enabled ? undefined : { opacity: 0.5 }}
-            />
-
-            {/* Value lightning button — only when there are suggestions for this key */}
-            <div style={{ position: 'relative' }}>
-              {hasValueSuggestions ? (
-                <>
-                  <button
-                    type="button"
-                    className="secondary"
-                    title={`Pick a common value for ${row.key}`}
-                    onClick={() => toggleDropdown(row.id, 'value')}
-                    style={{ padding: '0 6px' }}
-                  >
-                    ⚡
-                  </button>
-                  {valueDropdownOpen && (
-                    <SuggestionDropdown
-                      items={valueSuggestions}
-                      onSelect={item => updateValue(row.id, item)}
-                      onClose={closeDropdown}
-                    />
-                  )}
-                </>
-              ) : (
-                // Hidden button — same DOM shape as the visible ⚡ button so the
-                // grid column width matches exactly across all rows, regardless of
-                // what .secondary adds.
-                <button
-                  type="button"
-                  className="secondary"
-                  style={{ padding: '0 6px', visibility: 'hidden' }}
-                  aria-hidden="true"
-                  tabIndex={-1}
-                  disabled
-                >
-                  ⚡
-                </button>
-              )}
-            </div>
-
-            {/* Remove row */}
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => remove(row.id)}
-            >
-              −
-            </button>
-          </div>
-        );
-      })}
-      <button type="button" className="secondary" onClick={add}>
-        + Add row
-      </button>
+                <IconButton icon="sparkle" label="Pick a common header name" expanded={keyDropdownOpen} onClick={() => toggleDropdown(row.id, 'key')} />
+                {keyDropdownOpen && (
+                  <SuggestionDropdown
+                    items={COMMON_HEADERS}
+                    onSelect={item => updateKey(row.id, item)}
+                    onClose={closeDropdown}
+                  />
+                )}
+              </div>
+              <div className="rcm-cell-group" data-enter-local={valueDropdownOpen ? '' : undefined}>
+                <input
+                  className="rcm-cell"
+                  value={row.value}
+                  onChange={e => updateValue(row.id, e.target.value)}
+                  placeholder="value"
+                  aria-label={`Header ${i + 1} value`}
+                  onFocus={onFocus}
+                  onBlur={onBlur}
+                />
+                {/* Only when there are suggestions for this header's name. */}
+                {valueSuggestions.length > 0 && (
+                  <IconButton icon="sparkle" label={`Pick a common value for ${row.key}`} expanded={valueDropdownOpen} onClick={() => toggleDropdown(row.id, 'value')} />
+                )}
+                {valueDropdownOpen && (
+                  <SuggestionDropdown
+                    items={valueSuggestions}
+                    onSelect={item => updateValue(row.id, item)}
+                    onClose={closeDropdown}
+                  />
+                )}
+              </div>
+            </ListRow>
+          );
+        })}
+      </ListTable>
     </div>
   );
 }
