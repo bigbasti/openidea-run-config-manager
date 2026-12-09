@@ -83,7 +83,7 @@ pub fn env_for(cfg: &RunConfig, project: &Project, spec_env: Vec<(String, Word)>
 }
 
 fn write_with(project: &Project, cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx, watch: bool) -> Result<String, String> {
-    let adapter = adapters::adapter(cfg.kind()).ok_or_else(|| format!("no adapter for type {}", cfg.kind()))?;
+    let adapter = adapters::adapter(cfg.kind()).ok_or_else(|| adapters::unsupported_message(cfg.kind()))?;
     let spec = if watch {
         adapter.watch_launch(cfg, ctx).ok_or_else(|| "no watch launch".to_string())?
     } else {

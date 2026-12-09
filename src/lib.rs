@@ -43,9 +43,16 @@ impl Plugin for Main {
                 other => runs::on_event(other),
             }
         }
-        // Every open window gets the tree of each project whose rows changed; a page keeps only its own root's.
+        // `post_view_message` goes to the invocation's window when it has one, else to every window
+        // (each page keeps only its own root's tree). With a window, only its project's tree is
+        // pushed: another project's tree would land in the wrong window and be dropped there, so
+        // that project's window catches up on its own next event, action or `ready`.
+        let scope = ctx.project().and_then(|p| p.root().ok());
         for (p, sig) in projects.iter().zip(before) {
             let root = p.root().unwrap_or_default();
+            if scope.as_ref().is_some_and(|s| *s != root) {
+                continue;
+            }
             if changed_files.contains(&root) || run_signature(p) != sig {
                 view::push_tree(p);
             }

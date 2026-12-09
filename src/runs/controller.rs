@@ -45,6 +45,9 @@ pub fn start(project: &Project, config_id: &str) -> Result<String, String> {
         .map(|(_, i)| i)
         .ok_or_else(|| format!("unknown configuration {config_id}"))?;
     let cfg = configs.iter().find(|c| c.id() == config_id).ok_or_else(|| format!("unknown configuration {config_id}"))?;
+    if adapters::adapter(cfg.kind()).is_none() {
+        return Err(adapters::unsupported_message(cfg.kind()));
+    }
 
     let mut rec = RunRecord::new(config_id, &ide_id, RunPhase::Preparing);
     rec.kind = cfg.kind().to_string();

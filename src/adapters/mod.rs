@@ -72,3 +72,16 @@ pub fn adapter(kind: &str) -> Option<&'static dyn Adapter> {
     }
     registry().iter().copied().find(|a| a.kind() == kind)
 }
+
+const UNSUPPORTED_PREFIX: &str = "Running ";
+const UNSUPPORTED_SUFFIX: &str = " configurations isn't supported in this build yet.";
+
+/// What the user is told when a configuration's type has no adapter yet.
+pub fn unsupported_message(kind: &str) -> String {
+    format!("{UNSUPPORTED_PREFIX}{}{UNSUPPORTED_SUFFIX}", crate::model::type_label(kind))
+}
+
+/// Is `error` (possibly prefixed, e.g. `"<name>: "`) the [`unsupported_message`] of some type?
+pub fn is_unsupported(error: &str) -> bool {
+    error.ends_with(UNSUPPORTED_SUFFIX) && error.contains(UNSUPPORTED_PREFIX)
+}

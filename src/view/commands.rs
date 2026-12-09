@@ -21,6 +21,25 @@ fn notify(level: NotificationLevel, body: &str) {
     host::notify(level, TITLE, body);
 }
 
+/// Reports an action's failure: an unsupported type is information, anything else an error.
+/// Several failures (one per line) are split the same way.
+fn report(errors: &str) {
+    let (info, other): (Vec<&str>, Vec<&str>) = errors.lines().filter(|l| !l.is_empty()).partition(|l| crate::adapters::is_unsupported(l));
+    let mut info: Vec<&str> = info.into_iter().map(|l| l.rsplit_once(": ").map_or(l, |(_, m)| m)).collect();
+    info.dedup();
+    if !info.is_empty() {
+        notify(NotificationLevel::Info, &info.join("\n"));
+    }
+    if !other.is_empty() {
+        notify(NotificationLevel::Error, &other.join("\n"));
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn report_for_test(errors: &str) {
+    report(errors);
+}
+
 fn not_yet(what: &str) {
     notify(NotificationLevel::Info, &format!("{what} is not available in this version yet."));
 }
@@ -106,7 +125,7 @@ pub fn on_tree_message(msg: &Value, ctx: &Invocation) -> Result<(), Error> {
         }
     };
     if let Err(e) = outcome {
-        notify(NotificationLevel::Error, &e);
+        report(&e);
     }
     push_tree(&project);
     Ok(())
@@ -122,7 +141,7 @@ pub fn run_command(command: &str, ctx: &Invocation) -> Result<Option<String>, Er
     match command {
         "add" | "refresh" | "open-run-json" | "stop-all" | "auto-create" => {
             if let Err(e) = toolbar(&project, command) {
-                notify(NotificationLevel::Error, &e);
+                report(&e);
             }
             push_tree(&project);
             Ok(None)
@@ -351,12 +370,12 @@ fn run_group_parallel(project: &Project, path: &str) -> Result<(), String> {
 
 fn stop_group(project: &Project, path: &str) -> Result<(), String> {
     let active = active_ids(project);
-    for cfg in members(project, path).iter().filter(|c| active.iter().any(|a| a == c.id())) {
-        if let Err(e) = runs::stop(project, cfg.id()) {
-            host::log(LogLevel::Warn, &format!("group stop: {} failed: {e}", cfg.name()));
-        }
-    }
-    Ok(())
+    let targets: Vec<(String, String)> = members(project, path)
+        .iter()
+        .filter(|c| active.iter().any(|a| a == c.id()))
+        .map(|c| (c.id().to_string(), c.name().to_string()))
+        .collect();
+    stop_each(&targets, |id| runs::stop(project, id))
 }
 
 fn rename_group(project: &Project, path: &str) -> Result<(), String> {
@@ -439,11 +458,20 @@ fn stop_all(project: &Project) -> Result<(), String> {
     if !host::confirm("Stop All", &body).map_err(prompt_err)? {
         return Ok(());
     }
-    for id in running {
-        if let Err(e) = runs::stop(project, &id) {
-            host::log(LogLevel::Warn, &format!("stop all: {id} failed: {e}"));
-        }
-    }
-    Ok(())
+    let configs = current_file(project).map(|f| f.configs().0).unwrap_or_default();
+    let targets: Vec<(String, String)> = running
+        .into_iter()
+        .map(|id| {
+            let name = configs.iter().find(|c| c.id() == id).map_or(id.clone(), |c| c.name().to_string());
+            (id, name)
+        })
+        .collect();
+    stop_each(&targets, |id| runs::stop(project, id))
+}
+
+/// Stops every `(id, name)`; the failures, one line each, become the action's error.
+pub(crate) fn stop_each(targets: &[(String, String)], stop: impl Fn(&str) -> Result<(), String>) -> Result<(), String> {
+    let errors: Vec<String> = targets.iter().filter_map(|(id, name)| stop(id).err().map(|e| format!("Stop {name}: {e}"))).collect();
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) }
 }
 

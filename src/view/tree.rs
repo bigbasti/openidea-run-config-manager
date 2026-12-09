@@ -9,7 +9,7 @@ use serde_json::{json, Map, Value};
 
 use super::VIEW;
 use crate::caps;
-use crate::model::{RunConfig, RunFile};
+use crate::model::{type_label, RunConfig, RunFile};
 use crate::runs::{RunPhase, RunRecord, RunState};
 use crate::store::{ConfigStore, Loaded};
 use crate::util::hash::fnv1a64_hex;
@@ -72,24 +72,6 @@ fn brand_of_type(kind: &str) -> &'static str {
     }
 }
 
-/// `labelForType` of the tree provider.
-fn type_label(kind: &str) -> &str {
-    match kind {
-        "npm" => "npm / Node.js",
-        "spring-boot" => "Spring Boot",
-        "tomcat" => "Tomcat",
-        "quarkus" => "Quarkus",
-        "java" => "Java Application",
-        "python" => "Python",
-        "maven-goal" => "Maven Goal",
-        "gradle-task" => "Gradle Task",
-        "custom-command" => "Custom Command",
-        "docker" => "Docker",
-        "http-request" => "HTTP Requests",
-        "go" => "Go",
-        other => other,
-    }
-}
 
 fn matches(re: &str, line: &str) -> bool {
     Regex::new(re).is_ok_and(|r| r.is_match(line))

@@ -25,3 +25,22 @@ pub const KNOWN_TYPES: [&str; 12] = [
     "http-request",
     "go",
 ];
+
+/// Display name of a configuration type (`labelForType` of the VS Code tree provider).
+pub fn type_label(kind: &str) -> &str {
+    match kind {
+        "npm" => "npm / Node.js",
+        "spring-boot" => "Spring Boot",
+        "tomcat" => "Tomcat",
+        "quarkus" => "Quarkus",
+        "java" => "Java Application",
+        "python" => "Python",
+        "maven-goal" => "Maven Goal",
+        "gradle-task" => "Gradle Task",
+        "custom-command" => "Custom Command",
+        "docker" => "Docker",
+        "http-request" => "HTTP Requests",
+        "go" => "Go",
+        other => other,
+    }
+}

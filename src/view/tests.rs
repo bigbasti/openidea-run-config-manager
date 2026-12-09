@@ -440,3 +440,77 @@ fn activate_subscribes_run_json() {
     Main.activate(&host.context("bigbasti.run-config-manager")).unwrap();
     assert_eq!(host.path_subscriptions().get("files-changed"), Some(&vec![".vscode/run.json".to_string()]));
 }
+
+const NPM_UNSUPPORTED: &str = "Running npm / Node.js configurations isn't supported in this build yet.";
+
+fn infos(host: &MockHost) -> Vec<String> {
+    host.notifications().into_iter().filter(|n| n.level == openidea_plugin::NotificationLevel::Info).map(|n| n.body).collect()
+}
+
+fn errors(host: &MockHost) -> Vec<String> {
+    host.notifications().into_iter().filter(|n| n.level == openidea_plugin::NotificationLevel::Error).map(|n| n.body).collect()
+}
+
+#[test]
+fn unsupported_type_is_an_info_notice() {
+    let (host, project) = setup(vec![of_type("n", "npm"), of_type("s", "spring-boot")]);
+    host.set_execution_configurations(crate::launch::scripts::execution_list(&project));
+    action(&host, "run", "cfg:n");
+    action(&host, "restart", "cfg:s");
+    assert_eq!(infos(&host), [NPM_UNSUPPORTED, "Running Spring Boot configurations isn't supported in this build yet."]);
+    assert!(errors(&host).is_empty());
+    assert!(RunState::load(ROOT).records.is_empty(), "no record left behind");
+    assert!(host.configuration_runs().is_empty());
+}
+
+#[test]
+fn group_run_reports_unsupported_types_as_info() {
+    let mut n1 = of_type("n1", "npm");
+    n1["group"] = json!("G");
+    let mut n2 = of_type("n2", "npm");
+    n2["group"] = json!("G");
+    let (host, project) = setup(vec![n1, n2, cc("c", Some("G"))]);
+    host.set_execution_configurations(crate::launch::scripts::execution_list(&project));
+    action(&host, "run-group-parallel", "grp:G");
+    assert_eq!(host.configuration_runs().len(), 1, "the supported member starts");
+    assert_eq!(infos(&host), [NPM_UNSUPPORTED], "one notice per type");
+    assert!(errors(&host).is_empty());
+}
+
+#[test]
+fn stop_failures_are_collected() {
+    let targets = vec![("a".to_string(), "Cfg a".to_string()), ("b".to_string(), "Cfg b".to_string()), ("c".to_string(), "Cfg c".to_string())];
+    let stopped = std::cell::RefCell::new(Vec::new());
+    let out = super::commands::stop_each(&targets, |id| {
+        stopped.borrow_mut().push(id.to_string());
+        if id == "b" { Ok(()) } else { Err(format!("boom {id}")) }
+    });
+    assert_eq!(stopped.into_inner(), ["a", "b", "c"], "a failure does not stop the others");
+    assert_eq!(out.unwrap_err(), "Stop Cfg a: boom a\nStop Cfg c: boom c");
+    assert_eq!(super::commands::stop_each(&targets[1..2], |_| Ok(())), Ok(()));
+}
+
+#[test]
+fn stop_errors_reach_the_user() {
+    // A stop that fails is shown as an error notification (the reporting path of stop-all/stop-group).
+    let (host, _project) = setup(vec![cc("a", Some("G"))]);
+    super::commands::report_for_test("Stop Cfg a: boom\nRunning Go configurations isn't supported in this build yet.");
+    assert_eq!(errors(&host), ["Stop Cfg a: boom"]);
+    assert_eq!(infos(&host), ["Running Go configurations isn't supported in this build yet."]);
+}
+
+#[test]
+fn event_pushes_go_to_the_invoking_window_project_only() {
+    let (host, _project) = setup(vec![cc("a", None)]);
+    host.add_project("/q");
+    let changed = |root: &str| Event::FilesChanged(FilesChanged { project: Some(root.into()), modified: vec![".vscode/run.json".into()], ..FilesChanged::default() });
+    // Invoked from /p's window: /q's tree would only reach /p's page (which drops it).
+    Main.handle_events(&[changed("/q")], &host.invocation());
+    assert!(host.view_messages().is_empty());
+    Main.handle_events(&[changed(ROOT)], &host.invocation());
+    assert_eq!(last_tree(&host)["root"], ROOT);
+    // Without a window the post reaches every window: each changed project is pushed.
+    host.set_project_root(None);
+    Main.handle_events(&[changed("/q")], &host.invocation());
+    assert_eq!(last_tree(&host)["root"], "/q");
+}
