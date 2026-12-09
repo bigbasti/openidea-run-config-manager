@@ -10,8 +10,18 @@ Requirements: Rust with the `wasm32-wasip2` target and the `openidea-plugin` CLI
 
 - Test: `cargo test`
 - Build: `./build.sh` (builds `web-src/` with pnpm if present, then `openidea-plugin build`; ends with `ok`)
-- Link into the IDE: `openidea-plugin link` (once), then allow the plugin in Settings > Plugins.
-- Reload after a rebuild: run `./build.sh`, then reload the plugin from Settings > Plugins.
+- Link into the IDE through a stage directory. OpenIDEA reloads a linked plugin whenever anything in
+  the linked folder changes, and a reload drops the plugin's run operations (runs it started can then
+  no longer be stopped from the tree). Link a staged copy of the package instead of the worktree:
+  - Once: `openidea-plugin unlink <worktree>`, then `scripts/stage.sh`, then
+    `openidea-plugin link ~/.rcm-openidea-dev/bigbasti.run-config-manager`, and allow the plugin in
+    Settings > Plugins.
+  - When the IDE should pick up a new build: run `scripts/stage.sh` (it runs `./build.sh`, copies only
+    the package files — `plugin.toml`, `dist/plugin.wasm`, `web/`, `icons/`, `icon.svg`, `LICENSE`,
+    `README.md` — to `<stage>.tmp`, then swaps them into the stage directory in one step), then
+    reload the plugin from disk (Settings > Plugins).
+  - `RCM_STAGE_DIR` overrides the stage directory (default
+    `$HOME/.rcm-openidea-dev/bigbasti.run-config-manager`).
 
 `web/` and `dist/` are build output and git-ignored. `openidea-plugin check` needs `web/tree.html` and
 `web/editor.html` to exist because the manifest references them.
