@@ -184,7 +184,7 @@ fn action(project: &Project, action: &str, key: &str) -> Result<(), String> {
         return Ok(());
     }
     match (action, t) {
-        ("run", Target::Config(id)) => runs::start(project, &id).map(|_| ()),
+        ("run", Target::Config(id)) => runs::start_with_deps(project, &id).map(|_| ()),
         ("stop", Target::Config(id)) => runs::stop(project, &id),
         ("restart", Target::Config(id)) => runs::restart(project, &id),
         ("edit" | "fix", Target::Config(_) | Target::Invalid(_)) => {
@@ -202,12 +202,9 @@ fn action(project: &Project, action: &str, key: &str) -> Result<(), String> {
             Ok(())
         }),
         ("add-item", Target::Group(path)) => add_item(project, &path),
-        ("run-group-sequential", Target::Group(_)) => {
-            not_yet("Running a group sequentially");
-            Ok(())
-        }
-        ("run-group-parallel", Target::Group(path)) => run_group_parallel(project, &path),
-        ("stop-group", Target::Group(path)) => stop_group(project, &path),
+        ("run-group-sequential", Target::Group(path)) => runs::run_group(project, &path, true),
+        ("run-group-parallel", Target::Group(path)) => runs::run_group(project, &path, false),
+        ("stop-group", Target::Group(path)) => runs::stop_group(project, &path),
         ("rename-group", Target::Group(path)) => rename_group(project, &path),
         ("delete-group", Target::Group(path)) => delete_group(project, &path),
         (a, _) => {
@@ -381,26 +378,6 @@ fn members(project: &Project, path: &str) -> Vec<RunConfig> {
 fn active_ids(project: &Project) -> Vec<String> {
     let Ok(root) = project.root() else { return Vec::new() };
     RunState::load(&root).records.iter().filter(|r| is_active(r)).map(|r| r.config_id.clone()).collect()
-}
-
-fn run_group_parallel(project: &Project, path: &str) -> Result<(), String> {
-    let active = active_ids(project);
-    let errors: Vec<String> = members(project, path)
-        .iter()
-        .filter(|c| !active.iter().any(|a| a == c.id()))
-        .filter_map(|c| runs::start(project, c.id()).err().map(|e| format!("{}: {e}", c.name())))
-        .collect();
-    if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) }
-}
-
-fn stop_group(project: &Project, path: &str) -> Result<(), String> {
-    let active = active_ids(project);
-    let targets: Vec<(String, String)> = members(project, path)
-        .iter()
-        .filter(|c| active.iter().any(|a| a == c.id()))
-        .map(|c| (c.id().to_string(), c.name().to_string()))
-        .collect();
-    stop_each(&targets, |id| runs::stop(project, id))
 }
 
 fn rename_group(project: &Project, path: &str) -> Result<(), String> {

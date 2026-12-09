@@ -1,0 +1,782 @@
+//! Dependency chains and group runs (port of `src/services/DependencyOrchestrator.ts` and the
+//! group runs of `GroupService.ts`).
+//!
+//! A chain is an ordered list of steps. Each step is started, awaited until its run counts as
+//! started, then (when the dependency edge has a delay) held for `delay` seconds on a timer, and
+//! the next step is started. The chain lives in storage (`orch/<fnv(root)>`) so it survives idle
+//! reclaim of the plugin; every run event and timer re-examines it. Steps and final configurations
+//! not yet started show as `Queued` records; an abort turns them into `Skipped`.
+//!
+//! Readiness, as in the TS orchestrator (`exec.isStarted(id) || exec.isRunning(id)`): a dependency
+//! is ready as soon as its process has started (the host's run-started event) or is `Running` or
+//! `Rebuilding`. It does NOT wait for ready patterns, so dependencies that never signal readiness
+//! (java, custom commands) do not hang the chain. It gives up after [`RUNNING_TIMEOUT_MS`].
+
+use openidea_plugin::{host, NotificationLevel, Project};
+use serde::{Deserialize, Serialize};
+
+use super::controller;
+use super::state::{RunPhase, RunRecord, RunState};
+use crate::launch::ids;
+use crate::model::RunConfig;
+use crate::store::{ConfigStore, Loaded};
+use crate::util::hash::fnv1a64_hex;
+use crate::view::tree::child_folders;
+
+/// How long a dependency may take to start before the chain is abandoned (the TS `RUNNING_TIMEOUT_MS`).
+pub const RUNNING_TIMEOUT_MS: u32 = 120_000;
+/// Shown for `launch:` / `task:` dependency refs.
+pub const UNSUPPORTED_REF: &str = "VS Code launch/task dependencies are not supported in OpenIDEA";
+
+const TITLE: &str = "Run Configurations";
+
+/// Outcome of planning the dependencies of a configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlanResult {
+    /// Dependency config ids in start order (depth first, root not included).
+    Ok(Vec<String>),
+    /// The offending path of `rcm:` refs, root first, the repeated ref last.
+    Cycle(Vec<String>),
+    /// A dependency that cannot be started, with the reason.
+    Missing(String),
+}
+
+/// Dependencies of `root_id` in start order, each with the delay (seconds) of its first edge.
+pub fn plan_steps(root_id: &str, configs: &[RunConfig]) -> Result<Vec<(String, u32)>, PlanResult> {
+    struct Walk<'a> {
+        configs: &'a [RunConfig],
+        steps: Vec<(String, u32)>,
+        visiting: Vec<String>,
+        done: Vec<String>,
+    }
+    fn walk(w: &mut Walk, cfg: &RunConfig, trail: &mut Vec<String>) -> Result<(), PlanResult> {
+        for dep in cfg.depends_on() {
+            let r = dep.reference;
+            if w.done.contains(&r) {
+                continue;
+            }
+            if w.visiting.contains(&r) {
+                let mut path = trail.clone();
+                path.push(r);
+                return Err(PlanResult::Cycle(path));
+            }
+            if r.starts_with("launch:") || r.starts_with("task:") {
+                return Err(PlanResult::Missing(UNSUPPORTED_REF.to_string()));
+            }
+            let target = r.strip_prefix("rcm:").and_then(|id| w.configs.iter().find(|c| c.id() == id));
+            let Some(target) = target else {
+                return Err(PlanResult::Missing(format!("Dependency \"{r}\" not found — may have been renamed or removed.")));
+            };
+            w.visiting.push(r.clone());
+            trail.push(r.clone());
+            walk(w, target, trail)?;
+            trail.pop();
+            w.steps.push((target.id().to_string(), dep.delay_seconds));
+            w.visiting.retain(|v| *v != r);
+            w.done.push(r);
+        }
+        Ok(())
+    }
+    let Some(root) = configs.iter().find(|c| c.id() == root_id) else {
+        return Err(PlanResult::Missing(format!("unknown configuration {root_id}")));
+    };
+    let root_ref = format!("rcm:{root_id}");
+    let mut w = Walk { configs, steps: Vec::new(), visiting: vec![root_ref.clone()], done: Vec::new() };
+    walk(&mut w, root, &mut vec![root_ref])?;
+    Ok(w.steps)
+}
+
+/// Port of `DependencyOrchestrator.buildPlan` for `rcm:` refs.
+pub fn plan(root_id: &str, configs: &[RunConfig]) -> PlanResult {
+    match plan_steps(root_id, configs) {
+        Ok(steps) => PlanResult::Ok(steps.into_iter().map(|(id, _)| id).collect()),
+        Err(e) => e,
+    }
+}
+
+// ---- persisted chain ----
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Step {
+    id: String,
+    delay: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Stage {
+    /// `steps[cur]` is to be started.
+    Start,
+    /// `steps[cur]` was started; waiting for it to count as started.
+    Waiting,
+    /// `steps[cur]` is up; waiting out its delay timer.
+    Delaying,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Orch {
+    steps: Vec<Step>,
+    cur: usize,
+    stage: Stage,
+    /// Started together once every step is up.
+    finals: Vec<String>,
+    /// Name of the root configuration (or of the group when `group`).
+    subject: String,
+    group: bool,
+}
+
+fn key(root: &str) -> String {
+    format!("orch/{}", fnv1a64_hex(root))
+}
+
+fn load(root: &str) -> Option<Orch> {
+    serde_json::from_str(&host::storage::get(&key(root)).ok().flatten()?).ok()
+}
+
+fn save(root: &str, o: &Orch) {
+    if let Ok(t) = serde_json::to_string(o) {
+        let _ = host::storage::set(&key(root), &t);
+    }
+}
+
+fn clear(root: &str) {
+    let _ = host::storage::delete(&key(root));
+}
+
+fn step_timer(root: &str, step: usize) -> String {
+    format!("orch:{}:{step}", fnv1a64_hex(root))
+}
+
+fn timeout_timer(root: &str, step: usize) -> String {
+    format!("orch:{}:t{step}", fnv1a64_hex(root))
+}
+
+fn configs_of(project: &Project) -> Result<Vec<RunConfig>, String> {
+    match ConfigStore::load(project) {
+        Loaded::Ok(f) | Loaded::Broken { last_good: Some(f), .. } => Ok(f.configs().0),
+        Loaded::Missing => Err("no run.json".into()),
+        Loaded::Broken { error, .. } => Err(error),
+    }
+}
+
+fn name_of(configs: &[RunConfig], id: &str) -> String {
+    configs.iter().find(|c| c.id() == id).map_or(id.to_string(), |c| c.name().to_string())
+}
+
+fn notify_error(body: &str) {
+    host::notify(NotificationLevel::Error, TITLE, body);
+}
+
+fn plan_error(name: &str, e: PlanResult) -> String {
+    match e {
+        PlanResult::Cycle(path) => format!("Dependency cycle detected for \"{name}\": {}. No configs were started.", path.join(" → ")),
+        PlanResult::Missing(m) => m,
+        PlanResult::Ok(_) => String::new(),
+    }
+}
+
+// ---- starting chains ----
+
+/// Starts `config_id` after its dependencies: each one not already running is started and awaited
+/// (plus its delay) in plan order. Without dependencies this is a plain start. `Ok("")`: the chain
+/// is under way.
+pub fn start_with_deps(project: &Project, config_id: &str) -> Result<String, String> {
+    let root = project.root().map_err(|e| e.to_string())?;
+    let configs = configs_of(project)?;
+    let steps = match plan_steps(config_id, &configs) {
+        Ok(s) => s,
+        Err(e) => return Err(plan_error(&name_of(&configs, config_id), e)),
+    };
+    if steps.is_empty() {
+        return controller::start(project, config_id);
+    }
+    let st = RunState::load(&root);
+    if st.get(config_id).is_some_and(RunRecord::is_active) {
+        return Err("already running".into());
+    }
+    // A dependency that is up already is not restarted and its delay does not apply.
+    let steps: Vec<Step> = steps
+        .into_iter()
+        .filter(|(id, _)| !st.get(id).is_some_and(RunRecord::is_active))
+        .map(|(id, delay)| Step { id, delay })
+        .collect();
+    if steps.is_empty() {
+        return controller::start(project, config_id);
+    }
+    let subject = name_of(&configs, config_id);
+    begin(project, &root, &configs, steps, vec![config_id.to_string()], subject, false)?;
+    Ok(String::new())
+}
+
+fn begin(project: &Project, root: &str, configs: &[RunConfig], steps: Vec<Step>, finals: Vec<String>, subject: String, group: bool) -> Result<(), String> {
+    if load(root).is_some() {
+        return Err("A dependency chain is already starting. Stop it or wait for it to finish.".into());
+    }
+    let mut st = RunState::load(root);
+    let ide = ids::ide_ids(configs);
+    for id in steps.iter().map(|s| &s.id).chain(&finals) {
+        if st.get(id).is_some_and(RunRecord::is_active) {
+            continue;
+        }
+        let ide_id = ide.iter().find(|(c, _)| c == id).map(|(_, i)| i.clone()).unwrap_or_default();
+        let mut rec = RunRecord::new(id, &ide_id, RunPhase::Queued);
+        if let Some(c) = configs.iter().find(|c| c.id() == id) {
+            rec.kind = c.kind().to_string();
+        }
+        st.upsert(rec);
+    }
+    st.save();
+    let mut o = Orch { steps, cur: 0, stage: Stage::Start, finals, subject, group };
+    drive(project, root, &mut o);
+    Ok(())
+}
+
+/// Ids of the configurations of folder `path` and its sub-folders in the order the tree shows them
+/// (sub-folders first, then the folder's own members).
+fn ordered_members(configs: &[RunConfig], groups: &[String], path: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for sub in child_folders(groups, path) {
+        out.extend(ordered_members(configs, groups, &sub));
+    }
+    out.extend(configs.iter().filter(|c| c.group().map(str::trim) == Some(path)).map(|c| c.id().to_string()));
+    out
+}
+
+fn members_of(project: &Project, path: &str) -> Result<(Vec<RunConfig>, Vec<String>), String> {
+    match ConfigStore::load(project) {
+        Loaded::Ok(f) | Loaded::Broken { last_good: Some(f), .. } => {
+            let configs = f.configs().0;
+            let ids = ordered_members(&configs, &f.groups(), path);
+            Ok((configs, ids))
+        }
+        Loaded::Missing => Err("no run.json".into()),
+        Loaded::Broken { error, .. } => Err(error),
+    }
+}
+
+/// Runs a folder (and its sub-folders). Sequential: one chain in tree order (members' dependencies
+/// first), each step awaited, no delays; the first failure skips the rest. Parallel: the members'
+/// dependencies come up first (when there are any not running), then all members start together.
+pub fn run_group(project: &Project, path: &str, sequential: bool) -> Result<(), String> {
+    let root = project.root().map_err(|e| e.to_string())?;
+    let (configs, members) = members_of(project, path)?;
+    let st = RunState::load(&root);
+    let active = |id: &str| st.get(id).is_some_and(RunRecord::is_active);
+    let mut errors = Vec::new();
+    let mut chain: Vec<Step> = Vec::new();
+    let mut finals: Vec<String> = Vec::new();
+    for id in members.iter().filter(|id| !active(id)) {
+        match plan_steps(id, &configs) {
+            Ok(deps) => {
+                for (dep, delay) in deps {
+                    if !active(&dep) && !chain.iter().any(|s| s.id == dep) {
+                        // Sequential chains are without delays; parallel ones keep the edge delay.
+                        chain.push(Step { id: dep, delay: if sequential { 0 } else { delay } });
+                    }
+                }
+            }
+            Err(e) => {
+                errors.push(format!("{}: {}", name_of(&configs, id), plan_error(&name_of(&configs, id), e)));
+                continue;
+            }
+        }
+        if sequential {
+            if !chain.iter().any(|s| s.id == *id) {
+                chain.push(Step { id: id.clone(), delay: 0 });
+            }
+        } else {
+            finals.push(id.clone());
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors.join("\n"));
+    }
+    if chain.is_empty() && finals.is_empty() {
+        return Ok(());
+    }
+    if chain.is_empty() {
+        // Nothing to wait for: start every member at once.
+        let errors: Vec<String> = finals
+            .iter()
+            .filter_map(|id| controller::start(project, id).err().map(|e| format!("{}: {e}", name_of(&configs, id))))
+            .collect();
+        return if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) };
+    }
+    begin(project, &root, &configs, chain, finals, path.to_string(), true)
+}
+
+/// Stops a folder's running members and cancels a chain that is still starting them.
+pub fn stop_group(project: &Project, path: &str) -> Result<(), String> {
+    let root = project.root().map_err(|e| e.to_string())?;
+    let (configs, members) = members_of(project, path)?;
+    if load(&root).is_some() {
+        clear(&root);
+    }
+    let st = RunState::load(&root);
+    let targets: Vec<(String, String)> = members
+        .iter()
+        .filter(|id| st.get(id).is_some_and(|r| r.is_active() || r.is_pending()))
+        .map(|id| (id.clone(), name_of(&configs, id)))
+        .collect();
+    crate::view::commands::stop_each(&targets, |id| controller::stop(project, id))
+}
+
+// ---- driving ----
+
+fn ready(rec: &RunRecord) -> bool {
+    match rec.phase {
+        RunPhase::Running | RunPhase::Rebuilding => true,
+        RunPhase::Starting => rec.run_id.is_some(),
+        _ => false,
+    }
+}
+
+fn skip_pending(root: &str, ids: impl Iterator<Item = String>) {
+    let mut st = RunState::load(root);
+    for id in ids {
+        if let Some(r) = st.get_mut(&id).filter(|r| r.phase == RunPhase::Queued) {
+            r.phase = RunPhase::Skipped;
+        }
+    }
+    st.save();
+}
+
+/// Ends the chain: what is still queued is skipped and the failing step is named.
+fn abort(project: &Project, root: &str, o: &Orch, failed: &str, reason: &str) {
+    clear(root);
+    skip_pending(root, o.steps.iter().skip(o.cur + 1).map(|s| s.id.clone()).chain(o.finals.iter().cloned()));
+    let name = configs_of(project).map_or(failed.to_string(), |c| name_of(&c, failed));
+    notify_error(&if o.group {
+        format!("Group \"{}\": \"{name}\" failed to start — remaining configs skipped. {reason}", o.subject)
+    } else {
+        format!("Dependency \"{name}\" failed: {reason}. \"{}\" was NOT started.", o.subject)
+    });
+}
+
+fn exit_reason(rec: Option<&RunRecord>) -> String {
+    match rec {
+        Some(r) => match r.exit_status {
+            Some(code) => format!("exited with code {code}"),
+            None => "reported a startup failure".into(),
+        },
+        None => "exited before it was ready".into(),
+    }
+}
+
+fn finish(project: &Project, root: &str, o: &Orch) {
+    clear(root);
+    let st = RunState::load(root);
+    let configs = configs_of(project).unwrap_or_default();
+    let errors: Vec<String> = o
+        .finals
+        .iter()
+        // Only what is still queued: a final the user stopped meanwhile stays stopped.
+        .filter(|id| st.get(id).is_some_and(RunRecord::is_pending))
+        .filter_map(|id| controller::start(project, id).err().map(|e| format!("{}: {e}", name_of(&configs, id))))
+        .collect();
+    if !errors.is_empty() {
+        notify_error(&errors.join("\n"));
+    }
+}
+
+/// Advances the chain as far as the current run states allow, saving it (or clearing it when over).
+fn drive(project: &Project, root: &str, o: &mut Orch) {
+    loop {
+        match o.stage {
+            Stage::Start => {
+                let Some(step) = o.steps.get(o.cur).cloned() else {
+                    finish(project, root, o);
+                    return;
+                };
+                let st = RunState::load(root);
+                match st.get(&step.id) {
+                    // Dropped while queued: the user cancelled the chain.
+                    None => {
+                        clear(root);
+                        skip_pending(root, o.steps.iter().skip(o.cur + 1).map(|s| s.id.clone()).chain(o.finals.iter().cloned()));
+                        return;
+                    }
+                    // Became active in the meantime: not restarted, no delay.
+                    Some(r) if r.is_active() => {
+                        o.cur += 1;
+                        continue;
+                    }
+                    Some(_) => {}
+                }
+                if let Err(e) = controller::start(project, &step.id) {
+                    abort(project, root, o, &step.id, &e);
+                    return;
+                }
+                o.stage = Stage::Waiting;
+                if let Err(e) = host::schedule(&timeout_timer(root, o.cur), RUNNING_TIMEOUT_MS) {
+                    host::log(openidea_plugin::LogLevel::Warn, &format!("orchestration timeout timer: {e}"));
+                }
+            }
+            Stage::Waiting => {
+                let rec = RunState::load(root).get(&o.steps[o.cur].id).cloned();
+                let id = o.steps[o.cur].id.clone();
+                match rec {
+                    Some(r) if ready(&r) => {
+                        let delay = o.steps[o.cur].delay;
+                        if delay > 0 {
+                            o.stage = Stage::Delaying;
+                            if let Err(e) = host::schedule(&step_timer(root, o.cur), delay.saturating_mul(1000)) {
+                                abort(project, root, o, &id, &format!("cannot schedule the {delay}s delay: {e}"));
+                                return;
+                            }
+                        } else {
+                            o.cur += 1;
+                            o.stage = Stage::Start;
+                            continue;
+                        }
+                    }
+                    Some(r) if r.phase == RunPhase::Failed => {
+                        abort(project, root, o, &id, &exit_reason(Some(&r)));
+                        return;
+                    }
+                    Some(_) => {}
+                    None => {
+                        abort(project, root, o, &id, &exit_reason(None));
+                        return;
+                    }
+                }
+                save(root, o);
+                return;
+            }
+            Stage::Delaying => {
+                // A one-shot dependency may have exited cleanly meanwhile; only a failure aborts.
+                let id = o.steps[o.cur].id.clone();
+                if let Some(r) = RunState::load(root).get(&id).filter(|r| r.phase == RunPhase::Failed) {
+                    abort(project, root, o, &id, &exit_reason(Some(r)));
+                    return;
+                }
+                save(root, o);
+                return;
+            }
+        }
+    }
+}
+
+fn project_of(hash: &str) -> Option<(Project, String)> {
+    host::projects().ok()?.into_iter().find_map(|p| {
+        let r = p.root().ok()?;
+        (fnv1a64_hex(&r) == hash).then_some((p, r))
+    })
+}
+
+/// Re-examines the chain of every project after a run event.
+pub fn poll_all() {
+    let Ok(projects) = host::projects() else { return };
+    for p in projects {
+        let Ok(root) = p.root() else { continue };
+        if let Some(mut o) = load(&root) {
+            drive(&p, &root, &mut o);
+        }
+    }
+}
+
+/// A delay or timeout timer of a chain fired.
+pub fn on_timer(id: &str) {
+    let Some(rest) = id.strip_prefix("orch:") else { return };
+    let Some((hash, step)) = rest.split_once(':') else { return };
+    let Some((project, root)) = project_of(hash) else { return };
+    let Some(mut o) = load(&root) else { return };
+    if let Some(n) = step.strip_prefix('t').and_then(|n| n.parse::<usize>().ok()) {
+        if o.cur == n && o.stage == Stage::Waiting {
+            // One last look: the start may have been noticed just now.
+            drive(&project, &root, &mut o);
+            if load(&root).is_some_and(|o2| o2.cur == n && o2.stage == Stage::Waiting) {
+                let id = o.steps[n].id.clone();
+                abort(&project, &root, &o, &id, &format!("did not reach running state within {}s", RUNNING_TIMEOUT_MS / 1000));
+            }
+        }
+    } else if step.parse::<usize>().is_ok_and(|n| o.cur == n && o.stage == Stage::Delaying) {
+        o.cur += 1;
+        o.stage = Stage::Start;
+        drive(&project, &root, &mut o);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::caps;
+    use crate::launch::scripts::execution_list;
+    use openidea_plugin::mock::MockHost;
+    use openidea_plugin::Event;
+    use serde_json::{json, Value};
+
+    const ROOT: &str = "/p";
+
+    fn cc(id: &str, deps: &[(&str, u32)], group: Option<&str>) -> Value {
+        let mut v = json!({"id":id,"name":format!("Cfg {id}"),"type":"custom-command","projectPath":"","workspaceFolder":"p","env":{},"programArgs":"","vmArgs":"","typeOptions":{"command":"echo","cwd":"","shell":"default","interactive":false}});
+        if !deps.is_empty() {
+            v["dependsOn"] = deps.iter().map(|(r, d)| json!({"ref":r,"delaySeconds":d})).collect();
+        }
+        if let Some(g) = group {
+            v["group"] = json!(g);
+        }
+        v
+    }
+
+    fn setup(configs: Vec<Value>) -> (MockHost, Project) {
+        let host = MockHost::install().with_capabilities(&["process:sh", "project.read", "project.write", "events", "storage"]);
+        host.set_project_root(Some(ROOT));
+        caps::set(&["process:sh".to_string()]);
+        host.add_file(".vscode/run.json", &json!({"version":"1.1.0","configurations":configs}).to_string());
+        let project = host.invocation().project().expect("project");
+        host.set_execution_configurations(execution_list(&project));
+        (host, project)
+    }
+
+    fn parsed(configs: &[Value]) -> Vec<RunConfig> {
+        configs.iter().map(|v| RunConfig::from_value(v.clone()).unwrap()).collect()
+    }
+
+    fn ev(kind: &str, data: Value) -> Event {
+        Event::Other { kind: kind.into(), data: data.to_string() }
+    }
+
+    fn started(id: &str) {
+        let op = RunState::load(ROOT).get(id).unwrap().op_id.clone();
+        controller::on_event(&ev("run-started", json!({"id":op,"config":format!("rcm-{id}"),"debug":false})));
+    }
+
+    fn exited(id: &str, status: i32) {
+        let op = RunState::load(ROOT).get(id).unwrap().op_id.clone();
+        controller::on_event(&ev("run-exited", json!({"id":op,"config":format!("rcm-{id}"),"status":status,"killed":false})));
+    }
+
+    fn phase(id: &str) -> Option<RunPhase> {
+        RunState::load(ROOT).get(id).map(|r| r.phase)
+    }
+
+    fn started_ids(host: &MockHost) -> Vec<String> {
+        host.configuration_runs().into_iter().map(|r| r.1).collect()
+    }
+
+    fn errors(host: &MockHost) -> Vec<String> {
+        host.notifications().into_iter().filter(|n| n.level == NotificationLevel::Error).map(|n| n.body).collect()
+    }
+
+    // ---- plan (test/DependencyOrchestrator.plan.test.ts) ----
+
+    #[test]
+    fn plan_flat_list_keeps_user_order_and_delays() {
+        let cfgs = parsed(&[cc("a", &[("rcm:b", 5), ("rcm:c", 0)], None), cc("b", &[], None), cc("c", &[], None)]);
+        assert_eq!(plan("a", &cfgs), PlanResult::Ok(vec!["b".into(), "c".into()]));
+        assert_eq!(plan_steps("a", &cfgs).unwrap()[0], ("b".to_string(), 5));
+    }
+
+    #[test]
+    fn plan_nested_walks_children_first() {
+        let cfgs = parsed(&[cc("a", &[("rcm:b", 0)], None), cc("b", &[("rcm:c", 0)], None), cc("c", &[], None)]);
+        assert_eq!(plan("a", &cfgs), PlanResult::Ok(vec!["c".into(), "b".into()]));
+    }
+
+    #[test]
+    fn plan_cycle_reports_offending_ref_last() {
+        let cfgs = parsed(&[cc("a", &[("rcm:b", 0)], None), cc("b", &[("rcm:a", 0)], None)]);
+        assert_eq!(plan("a", &cfgs), PlanResult::Cycle(vec!["rcm:a".into(), "rcm:b".into(), "rcm:a".into()]));
+    }
+
+    #[test]
+    fn plan_diamond_walks_shared_dep_once() {
+        let cfgs = parsed(&[
+            cc("a", &[("rcm:b", 0), ("rcm:c", 0)], None),
+            cc("b", &[("rcm:d", 0)], None),
+            cc("c", &[("rcm:d", 0)], None),
+            cc("d", &[], None),
+        ]);
+        assert_eq!(plan("a", &cfgs), PlanResult::Ok(vec!["d".into(), "b".into(), "c".into()]));
+    }
+
+    #[test]
+    fn plan_unresolved_and_vscode_refs_are_missing() {
+        let cfgs = parsed(&[cc("a", &[("rcm:ghost", 0)], None)]);
+        assert!(matches!(plan("a", &cfgs), PlanResult::Missing(m) if m.contains("rcm:ghost")));
+        for r in ["launch:Foo", "task:npm::build"] {
+            let cfgs = parsed(&[cc("a", &[(r, 0)], None)]);
+            assert_eq!(plan("a", &cfgs), PlanResult::Missing(UNSUPPORTED_REF.to_string()));
+        }
+    }
+
+    // ---- running chains ----
+
+    #[test]
+    fn chain_starts_dependency_first_and_root_after_ready() {
+        let (host, project) = setup(vec![cc("a", &[("rcm:b", 0)], None), cc("b", &[], None)]);
+        start_with_deps(&project, "a").unwrap();
+        assert_eq!(started_ids(&host), ["rcm-b"]);
+        assert_eq!(phase("a"), Some(RunPhase::Queued));
+        assert!(host.storage().keys().any(|k| k.starts_with("orch/")));
+        started("b");
+        assert_eq!(started_ids(&host), ["rcm-b", "rcm-a"]);
+        assert!(host.storage().keys().all(|k| !k.starts_with("orch/")), "chain done");
+        assert_eq!(phase("a"), Some(RunPhase::Starting));
+    }
+
+    #[test]
+    fn delay_uses_timer() {
+        let (host, project) = setup(vec![cc("a", &[("rcm:b", 5)], None), cc("b", &[], None)]);
+        start_with_deps(&project, "a").unwrap();
+        assert!(host.timers().keys().all(|k| !k.ends_with(":0")), "no delay timer before the dependency is up");
+        started("b");
+        let timer = format!("orch:{}:0", fnv1a64_hex(ROOT));
+        assert_eq!(host.timers().get(&timer), Some(&5000));
+        assert_eq!(started_ids(&host), ["rcm-b"], "root waits for the delay");
+        let e = host.fire_timer(&timer).unwrap();
+        controller::on_event(&e);
+        assert_eq!(started_ids(&host), ["rcm-b", "rcm-a"]);
+    }
+
+    #[test]
+    fn already_running_dep_not_restarted() {
+        let (host, project) = setup(vec![cc("a", &[("rcm:b", 5)], None), cc("b", &[], None)]);
+        controller::start(&project, "b").unwrap();
+        started("b");
+        start_with_deps(&project, "a").unwrap();
+        assert_eq!(started_ids(&host), ["rcm-b", "rcm-a"], "b once, then a without waiting out the delay");
+        assert!(host.timers().keys().all(|k| !k.starts_with("orch:")));
+    }
+
+    #[test]
+    fn dependency_failure_aborts_and_skips_the_rest() {
+        let (host, project) = setup(vec![cc("a", &[("rcm:b", 0), ("rcm:c", 0)], None), cc("b", &[], None), cc("c", &[], None)]);
+        start_with_deps(&project, "a").unwrap();
+        exited("b", 3);
+        assert_eq!(started_ids(&host), ["rcm-b"]);
+        assert_eq!(phase("b"), Some(RunPhase::Failed));
+        assert_eq!(phase("c"), Some(RunPhase::Skipped));
+        assert_eq!(phase("a"), Some(RunPhase::Skipped));
+        assert_eq!(errors(&host), ["Dependency \"Cfg b\" failed: exited with code 3. \"Cfg a\" was NOT started."]);
+        assert!(host.storage().keys().all(|k| !k.starts_with("orch/")));
+    }
+
+    #[test]
+    fn dependency_exiting_before_ready_aborts() {
+        let (host, project) = setup(vec![cc("a", &[("rcm:b", 0)], None), cc("b", &[], None)]);
+        start_with_deps(&project, "a").unwrap();
+        exited("b", 0);
+        assert_eq!(errors(&host).len(), 1);
+        assert!(errors(&host)[0].contains("exited before it was ready"));
+        assert_eq!(phase("a"), Some(RunPhase::Skipped));
+    }
+
+    #[test]
+    fn dependency_that_cannot_start_aborts_naming_it() {
+        let mut npm = cc("b", &[], None);
+        npm["type"] = json!("npm");
+        npm["typeOptions"] = json!({});
+        let (host, project) = setup(vec![cc("a", &[("rcm:b", 0)], None), npm]);
+        start_with_deps(&project, "a").unwrap();
+        let e = errors(&host);
+        assert!(e[0].starts_with("Dependency \"Cfg b\" failed:") && e[0].ends_with("\"Cfg a\" was NOT started."), "{e:?}");
+        assert!(host.configuration_runs().is_empty());
+        assert_eq!(phase("a"), Some(RunPhase::Skipped));
+    }
+
+    #[test]
+    fn cycle_and_missing_start_nothing() {
+        let (host, project) = setup(vec![cc("a", &[("rcm:b", 0)], None), cc("b", &[("rcm:a", 0)], None), cc("m", &[("launch:X", 0)], None)]);
+        let e = start_with_deps(&project, "a").unwrap_err();
+        assert!(e.contains("Dependency cycle detected") && e.contains("rcm:a → rcm:b → rcm:a"), "{e}");
+        assert_eq!(start_with_deps(&project, "m").unwrap_err(), UNSUPPORTED_REF);
+        assert!(host.configuration_runs().is_empty());
+        assert!(RunState::load(ROOT).records.is_empty());
+    }
+
+    #[test]
+    fn start_timeout_aborts() {
+        let (host, project) = setup(vec![cc("a", &[("rcm:b", 0)], None), cc("b", &[], None)]);
+        start_with_deps(&project, "a").unwrap();
+        let t = format!("orch:{}:t0", fnv1a64_hex(ROOT));
+        assert_eq!(host.timers().get(&t), Some(&RUNNING_TIMEOUT_MS));
+        let e = host.fire_timer(&t).unwrap();
+        controller::on_event(&e);
+        assert!(errors(&host)[0].contains("did not reach running state within 120s"));
+        assert_eq!(phase("a"), Some(RunPhase::Skipped));
+    }
+
+    #[test]
+    fn started_with_run_output_counts_as_ready_without_patterns() {
+        let (host, project) = setup(vec![cc("a", &[("rcm:b", 0)], None), cc("b", &[], None)]);
+        caps::set(&["process:sh".to_string(), "run.output".to_string()]);
+        start_with_deps(&project, "a").unwrap();
+        started("b");
+        assert_eq!(phase("b"), Some(RunPhase::Starting));
+        assert_eq!(started_ids(&host), ["rcm-b", "rcm-a"]);
+    }
+
+    #[test]
+    fn stale_sweep_clears_chains() {
+        let (host, project) = setup(vec![cc("a", &[("rcm:b", 0)], None), cc("b", &[], None)]);
+        start_with_deps(&project, "a").unwrap();
+        let _ = host::storage::set("heartbeat-ms", "1");
+        controller::on_activate();
+        assert!(host.storage().keys().all(|k| !k.starts_with("orch/") && !k.starts_with("runs/")));
+    }
+
+    // ---- groups ----
+
+    #[test]
+    fn group_sequential_waits_for_ready() {
+        let (host, project) = setup(vec![cc("a", &[], Some("G")), cc("b", &[], Some("G")), cc("c", &[], Some("G"))]);
+        run_group(&project, "G", true).unwrap();
+        assert_eq!(started_ids(&host), ["rcm-a"]);
+        assert_eq!((phase("b"), phase("c")), (Some(RunPhase::Queued), Some(RunPhase::Queued)));
+        started("a");
+        assert_eq!(started_ids(&host), ["rcm-a", "rcm-b"]);
+        started("b");
+        started("c");
+        assert_eq!(started_ids(&host), ["rcm-a", "rcm-b", "rcm-c"]);
+        assert!(host.timers().keys().all(|k| !k.starts_with("orch:") || k.contains(":t")), "no delays");
+    }
+
+    #[test]
+    fn group_sequential_failure_skips_remaining() {
+        let (host, project) = setup(vec![cc("a", &[], Some("G")), cc("b", &[], Some("G"))]);
+        run_group(&project, "G", true).unwrap();
+        exited("a", 1);
+        assert_eq!(phase("b"), Some(RunPhase::Skipped));
+        assert_eq!(started_ids(&host), ["rcm-a"]);
+        assert!(errors(&host)[0].starts_with("Group \"G\": \"Cfg a\" failed to start"));
+    }
+
+    #[test]
+    fn group_sequential_follows_tree_order_and_runs_deps_first() {
+        // Sub-folders are rendered before the folder's own members.
+        let (host, project) = setup(vec![cc("own", &[("rcm:dep", 0)], Some("G")), cc("sub", &[], Some("G/S")), cc("dep", &[], None)]);
+        run_group(&project, "G", true).unwrap();
+        started("sub");
+        started("dep");
+        started("own");
+        assert_eq!(started_ids(&host), ["rcm-sub", "rcm-dep", "rcm-own"]);
+    }
+
+    #[test]
+    fn group_parallel_starts_all_and_skips_running() {
+        let (host, project) = setup(vec![cc("a", &[], Some("G")), cc("b", &[], Some("G"))]);
+        controller::start(&project, "a").unwrap();
+        run_group(&project, "G", false).unwrap();
+        assert_eq!(started_ids(&host), ["rcm-a", "rcm-b"]);
+    }
+
+    #[test]
+    fn group_parallel_waits_for_member_dependencies() {
+        let (host, project) = setup(vec![cc("a", &[("rcm:d", 0)], Some("G")), cc("b", &[], Some("G")), cc("d", &[], None)]);
+        run_group(&project, "G", false).unwrap();
+        assert_eq!(started_ids(&host), ["rcm-d"]);
+        started("d");
+        assert_eq!(started_ids(&host), ["rcm-d", "rcm-a", "rcm-b"]);
+    }
+
+    #[test]
+    fn stop_group_cancels_queued_chain() {
+        let (host, project) = setup(vec![cc("a", &[], Some("G")), cc("b", &[], Some("G"))]);
+        run_group(&project, "G", true).unwrap();
+        stop_group(&project, "G").unwrap();
+        assert_eq!(host.stopped_runs().len(), 1);
+        assert!(RunState::load(ROOT).get("b").is_none());
+        assert!(host.storage().keys().all(|k| !k.starts_with("orch/")));
+    }
+}

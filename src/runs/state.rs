@@ -68,6 +68,16 @@ impl RunRecord {
     pub fn is_live(&self) -> bool {
         self.phase != RunPhase::Failed || self.exit_status.is_none()
     }
+
+    /// A placeholder of a dependency chain (`Queued`, or `Skipped` after an abort): no process exists.
+    pub fn is_pending(&self) -> bool {
+        matches!(self.phase, RunPhase::Queued | RunPhase::Skipped)
+    }
+
+    /// A process of this configuration is (or is about to be) alive.
+    pub fn is_active(&self) -> bool {
+        !self.is_pending() && self.is_live()
+    }
 }
 
 #[cfg(test)]
@@ -177,11 +187,11 @@ impl RunState {
         Some(self.records.remove(i))
     }
 
-    /// Drops `Failed` records of runs that exited (they are shown for one render only).
-    /// A failure matched on the output of a run that is still alive stays until the run ends.
+    /// Drops `Failed` records of runs that exited and `Skipped` placeholders (shown for one render
+    /// only). A failure matched on the output of a run that is still alive stays until the run ends.
     pub fn drop_failed(&mut self) -> bool {
         let n = self.records.len();
-        self.records.retain(RunRecord::is_live);
+        self.records.retain(|r| r.is_live() && r.phase != RunPhase::Skipped);
         self.records.len() != n
     }
 }

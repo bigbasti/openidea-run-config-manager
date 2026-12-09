@@ -151,7 +151,7 @@ fn phase_description(phase: RunPhase) -> Option<&'static str> {
 
 /// The run's process is (or is about to be) alive: the row gets the RUNNING actions.
 pub(crate) fn is_active(rec: &RunRecord) -> bool {
-    !matches!(rec.phase, RunPhase::Queued | RunPhase::Skipped) && rec.is_live()
+    rec.is_active()
 }
 
 fn phase_name(phase: RunPhase) -> Value {
@@ -366,7 +366,7 @@ impl Builder<'_> {
 }
 
 /// Direct sub-folders of `parent` (top level for `""`), in `groups()` order.
-fn child_folders(groups: &[String], parent: &str) -> Vec<String> {
+pub(crate) fn child_folders(groups: &[String], parent: &str) -> Vec<String> {
     let depth = if parent.is_empty() { 0 } else { parent.split('/').count() };
     let prefix = if parent.is_empty() { String::new() } else { format!("{parent}/") };
     groups.iter().filter(|g| g.starts_with(&prefix) && g.split('/').count() == depth + 1).cloned().collect()

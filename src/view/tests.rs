@@ -652,3 +652,24 @@ fn no_reload_without_grant_or_when_it_fails() {
     assert!(host.logs().iter().any(|(_, m)| m.contains("boom")));
     assert_eq!(keys(&last_tree(&host)), ["type:custom-command", "cfg:a", "cfg:b"]);
 }
+
+#[test]
+fn run_with_dependencies_and_sequential_group_go_through_the_chain() {
+    let mut a = cc("a", Some("G"));
+    a["dependsOn"] = json!([{"ref":"rcm:b","delaySeconds":0}]);
+    let (host, project) = setup(vec![a, cc("b", None), cc("c", Some("G"))]);
+    host.set_execution_configurations(crate::launch::scripts::execution_list(&project));
+    action(&host, "run", "cfg:a");
+    assert_eq!(host.configuration_runs().len(), 1);
+    assert_eq!(node(&last_tree(&host), "cfg:a")["state"], "queued");
+    action(&host, "stop", "cfg:a");
+    assert!(RunState::load(ROOT).get("a").is_none(), "stopping a queued run drops it");
+    let op = RunState::load(ROOT).get("b").unwrap().op_id.clone();
+    let started = Event::Other { kind: "run-started".into(), data: json!({"id":op,"config":"rcm-b","debug":false}).to_string() };
+    Main.handle_events(&[started], &host.invocation());
+    assert_eq!(host.configuration_runs().len(), 1, "the cancelled root is not started");
+    action(&host, "stop", "cfg:b");
+    action(&host, "run-group-sequential", "grp:G");
+    assert!(infos(&host).is_empty(), "no 'not available' notice");
+    assert_eq!(node(&last_tree(&host), "cfg:c")["state"], "queued");
+}

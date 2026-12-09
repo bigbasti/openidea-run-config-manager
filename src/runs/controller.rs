@@ -31,7 +31,7 @@ fn arm_heartbeat() {
 pub fn start(project: &Project, config_id: &str) -> Result<String, String> {
     let root = project.root().map_err(|e| e.to_string())?;
     let mut st = RunState::load(&root);
-    if st.get(config_id).is_some_and(RunRecord::is_live) {
+    if st.get(config_id).is_some_and(RunRecord::is_active) {
         return Err("already running".into());
     }
     let file = match ConfigStore::load(project) {
@@ -187,6 +187,12 @@ pub fn stop(project: &Project, config_id: &str) -> Result<(), String> {
     let root = project.root().map_err(|e| e.to_string())?;
     let mut st = RunState::load(&root);
     let Some(rec) = st.get(config_id).cloned() else { return Err("not running".into()) };
+    if rec.is_pending() {
+        // A queued or skipped placeholder has no run: dropping it cancels the wait.
+        st.remove(config_id);
+        st.save();
+        return Ok(());
+    }
     if let Some(w) = &rec.watch_op_id {
         let _ = stop_quiet(w);
     }
@@ -212,7 +218,7 @@ pub fn restart(project: &Project, config_id: &str) -> Result<(), String> {
     let root = project.root().map_err(|e| e.to_string())?;
     let mut st = RunState::load(&root);
     match st.get_mut(config_id) {
-        Some(r) if r.is_live() => r.restart_pending = true,
+        Some(r) if r.is_active() => r.restart_pending = true,
         _ => return start(project, config_id).map(|_| ()),
     }
     st.save();
@@ -268,16 +274,26 @@ pub fn on_event(event: &Event) {
     match event {
         Event::Timer(id) if id == HEARTBEAT_TIMER => heartbeat(),
         Event::Timer(id) if id.starts_with("retry-start:") => retry_start(id),
+        Event::Timer(id) if id.starts_with("orch:") => super::orchestrator::on_timer(id),
         Event::Other { kind, .. } if kind == "run-started" => match event.run_started() {
-            Some(e) => run_started(&e.id, &e.config),
+            Some(e) => {
+                run_started(&e.id, &e.config);
+                super::orchestrator::poll_all();
+            }
             None => log(LogLevel::Warn, "ignoring malformed run-started event"),
         },
         Event::Other { kind, .. } if kind == "run-exited" => match event.run_exited() {
-            Some(e) => run_exited(&e.id, &e.config, e.status, e.killed),
+            Some(e) => {
+                run_exited(&e.id, &e.config, e.status, e.killed);
+                super::orchestrator::poll_all();
+            }
             None => log(LogLevel::Warn, "ignoring malformed run-exited event"),
         },
         Event::Other { kind, data } if kind == "run-output" => match serde_json::from_str::<RunOutputEvent>(data) {
-            Ok(e) => run_output(&e),
+            Ok(e) => {
+                run_output(&e);
+                super::orchestrator::poll_all();
+            }
             Err(_) => log(LogLevel::Warn, "ignoring malformed run-output event"),
         },
         _ => {}
@@ -421,7 +437,7 @@ pub fn on_activate() {
     let fresh = state::read_heartbeat().is_some_and(|hb| now_ms().saturating_sub(hb) <= state::STALE_MS);
     if !fresh {
         // Every project's records, including those of projects that are not open now.
-        for key in host::storage::keys("runs/").unwrap_or_default() {
+        for key in host::storage::keys("runs/").unwrap_or_default().into_iter().chain(host::storage::keys("orch/").unwrap_or_default()) {
             let _ = host::storage::delete(&key);
         }
         return;
