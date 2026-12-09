@@ -81,10 +81,30 @@ pub fn ready_for(kind: &str) -> Vec<Regex> {
     }
 }
 
-/// The status code of the last response in curl's `-i` output (`HTTP/1.1 404 Not Found`).
-pub fn http_status(text: &str) -> Option<u16> {
-    let re = Regex::new(r"(?m)^HTTP/\d(?:\.\d)?\s+(\d{3})\b").expect("built-in pattern");
-    re.captures_iter(text).last().and_then(|c| c[1].parse().ok())
+static HTTP_STATUS_LINE: std::sync::LazyLock<Regex> =
+    std::sync::LazyLock::new(|| Regex::new(r"^HTTP/\d(?:\.\d)?\s+(\d{3})\b").expect("built-in pattern"));
+
+/// Reads curl's `-i` output line by line (complete lines of `text` only): a status line starts a
+/// header block, the blank line ends it. 1xx and 3xx answers leave the next hop (`-L`) open; the
+/// first other answer is final and `true` is returned: nothing later (the body) is read.
+pub fn scan_http(text: &str, status: &mut Option<u16>, in_headers: &mut bool) -> bool {
+    let mut lines = text.split('\n').collect::<Vec<_>>();
+    lines.pop(); // the partial line stays in the carried tail
+    for line in lines {
+        let line = line.trim_end_matches('\r');
+        if !*in_headers {
+            if let Some(c) = HTTP_STATUS_LINE.captures(line) {
+                *status = c[1].parse().ok();
+                *in_headers = true;
+            }
+        } else if line.is_empty() {
+            *in_headers = false;
+            if status.is_some_and(|s| !(100..200).contains(&s) && !(300..400).contains(&s)) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Patterns whose first match signals that startup failed.
@@ -233,8 +253,16 @@ mod tests {
         assert!(ready("http-request", "HTTP/1.1 200 OK\r\n"));
         assert!(ready("http-request", "x\nHTTP/2 404 \n"));
         assert!(!ready("http-request", "see HTTP/1.1 200 here"));
-        assert_eq!(http_status("HTTP/1.1 301 Moved\nLocation: /\n\nHTTP/2 204\n\n"), Some(204));
-        assert_eq!(http_status("no status"), None);
+        let scan = |t: &str| {
+            let (mut st, mut inh) = (None, false);
+            let fin = scan_http(t, &mut st, &mut inh);
+            (st, fin)
+        };
+        assert_eq!(scan("HTTP/1.1 301 Moved\nLocation: /\n\nHTTP/2 204\n\nHTTP/1.1 404 body\n"), (Some(204), true));
+        assert_eq!(scan("HTTP/1.1 100 Continue\n\nHTTP/1.1 200 OK\r\nA: b\r\n\r\n"), (Some(200), true));
+        assert_eq!(scan("HTTP/1.1 200 OK\nA: b\n"), (Some(200), false), "headers not finished");
+        assert_eq!(scan("no status\n"), (None, false));
+        assert_eq!(scan("HTTP/1.1 200 OK"), (None, false), "partial line waits");
     }
 
     #[test]

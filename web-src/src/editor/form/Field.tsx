@@ -49,6 +49,7 @@ export function Field({ field, values, onChange, onPickFolder, onFocusField, onF
   }
 
   const v = getPath(values, field.key);
+  if (field.hideWhenEmpty && (v === undefined || v === null || v === '')) return null;
   const set = (next: unknown) => onChange(setPath(values, field.key, next));
   const focus = () => onFocusField?.(field.key);
   // Blur intentionally does NOT clear the focused key. If blur reset the
@@ -309,6 +310,7 @@ function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderH
           value={v ?? ''}
           placeholder={field.placeholder ?? ''}
           rows={field.rows ?? 3}
+          readOnly={field.readOnly}
           onChange={e => set(e.target.value)}
           onFocus={h.focus}
           onBlur={h.blur}

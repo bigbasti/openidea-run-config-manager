@@ -22,6 +22,10 @@ type BaseFieldMeta = {
   // When set, the webview hides this field unless the value at `key` in the
   // current form state equals `equals` (or is contained in `equals` when an array).
   dependsOn?: { key: string; equals: string | string[] };
+  // Hides the field while its own value is empty / unset (a notice that only exists for stored values).
+  hideWhenEmpty?: boolean;
+  // Plain `textarea` only: shown, not editable.
+  readOnly?: boolean;
   // Renders an action button alongside the input. The id is passed back
   // to the App via the `onFieldAction` prop so App can map it to a postMessage.
   // `inline: true` places the button on the same row as the input (the JDK

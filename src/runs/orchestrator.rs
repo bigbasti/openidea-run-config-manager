@@ -343,6 +343,11 @@ pub fn stop_group(project: &Project, path: &str) -> Result<(), String> {
 // ---- driving ----
 
 /// A `Detached` run (the plugin lost control after a reload) is up as far as dependants care.
+#[cfg(test)]
+pub(super) fn is_ready(rec: &RunRecord) -> bool {
+    ready(rec)
+}
+
 fn ready(rec: &RunRecord) -> bool {
     match rec.phase {
         RunPhase::Running | RunPhase::Rebuilding | RunPhase::Detached => true,

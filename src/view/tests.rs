@@ -237,6 +237,17 @@ fn failed_http_request_shows_its_status_class() {
 }
 
 #[test]
+fn http_request_with_an_assert_script_says_so_in_its_tooltip() {
+    let mut with = of_type("w", "http-request");
+    with["typeOptions"] = json!({"assertScript": "return true"});
+    let (host, project) = setup(vec![with, of_type("n", "http-request")]);
+    push_tree(&project);
+    let m = last_tree(&host);
+    assert!(node(&m, "cfg:w")["tooltip"].as_str().unwrap().contains("Assert scripts aren't run in OpenIDEA yet"));
+    assert!(!node(&m, "cfg:n")["tooltip"].as_str().unwrap().contains("Assert scripts"));
+}
+
+#[test]
 fn npm_brand_from_package_json() {
     let mut web = of_type("w", "npm");
     web["projectPath"] = json!("web");

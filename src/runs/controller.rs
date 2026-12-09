@@ -466,6 +466,10 @@ fn run_output(e: &RunOutputEvent) {
     if !matches!(rec.phase, RunPhase::Starting | RunPhase::Running | RunPhase::Rebuilding | RunPhase::Failed) {
         return;
     }
+    // The final response's headers are read: the rest is body, never scanned.
+    if rec.http_status_final {
+        return;
+    }
     let text = format!("{}{}", rec.tail, e.text);
     // Failure beats ready beats rebuild, as in the VS Code extension.
     let phase = rec.phase;
@@ -480,7 +484,7 @@ fn run_output(e: &RunOutputEvent) {
     };
     let before = rec.clone();
     if rec.kind == "http-request" {
-        rec.http_status = ready::http_status(&text).or(rec.http_status);
+        rec.http_status_final = ready::scan_http(&text, &mut rec.http_status, &mut rec.http_in_headers);
     }
     if let Some(p) = matched {
         rec.phase = p;
@@ -525,8 +529,9 @@ fn run_started(id: &str, config: &str) {
         }
         heal(r, id);
         r.run_id = Some(id.to_string());
-        // With run.output the output scan decides when it is running.
-        if r.phase == RunPhase::Starting && !caps::granted("run.output") {
+        // With run.output the output scan decides when it is running. Docker has nothing to scan
+        // for: an attached container that started is up (VS Code took it from the container state).
+        if r.phase == RunPhase::Starting && (!caps::granted("run.output") || r.kind == "docker") {
             r.phase = RunPhase::Running;
         }
     }
@@ -734,6 +739,34 @@ mod tests {
         let op = start(&project, "a").unwrap();
         on_event(&ev("run-started", json!({"id":op,"config":"rcm-a","debug":false})));
         assert_eq!(RunState::load(ROOT).get("a").unwrap().phase, RunPhase::Starting);
+    }
+
+    #[test]
+    fn docker_is_running_on_run_started_even_with_run_output() {
+        let (_h, project) = setup();
+        caps::set(&["process:sh".to_string(), "run.output".to_string()]);
+        let mut st = RunState::load(ROOT);
+        let mut rec = RunRecord::new("a", "rcm-a", RunPhase::Starting);
+        rec.op_id = "op1".into();
+        rec.kind = "docker".into();
+        st.upsert(rec);
+        st.save();
+        let _ = &project;
+        on_event(&ev("run-started", json!({"id":"op1","config":"rcm-a","debug":false})));
+        let rec = RunState::load(ROOT).get("a").cloned().unwrap();
+        assert_eq!(rec.phase, RunPhase::Running);
+        assert!(super::super::orchestrator::is_ready(&rec), "a dependency on it proceeds");
+        // Other kinds without patterns keep the Starting spinner (output decides).
+        for kind in ["custom-command", "http-request"] {
+            let mut st = RunState::load(ROOT);
+            let r = st.get_mut("a").unwrap();
+            r.phase = RunPhase::Starting;
+            r.kind = kind.into();
+            r.run_id = None;
+            st.save();
+            on_event(&ev("run-started", json!({"id":"op1","config":"rcm-a","debug":false})));
+            assert_eq!(RunState::load(ROOT).get("a").unwrap().phase, RunPhase::Starting, "{kind}");
+        }
     }
 
     #[test]
@@ -1190,6 +1223,27 @@ mod tests {
         on_event(&exited("op1", "rcm-a", 0, false));
         let rec = RunState::load(ROOT).get("a").cloned().unwrap();
         assert_eq!((rec.phase, rec.exit_status, rec.http_status), (RunPhase::Failed, Some(22), Some(404)));
+    }
+
+    #[test]
+    fn a_body_that_looks_like_a_status_line_never_overrides_the_answer() {
+        let (_h, _p) = tracked(RunPhase::Starting);
+        http_run();
+        let rec = || RunState::load(ROOT).get("a").cloned().unwrap();
+        // Same chunk, then a later chunk (the scan stopped at the end of the headers).
+        on_event(&output("op1", "rcm-a", "HTTP/1.1 200 OK\r\nA: b\r\n\r\nHTTP/1.1 404 Not Found\r\n"));
+        assert_eq!((rec().http_status, rec().http_status_final), (Some(200), true));
+        on_event(&output("op1", "rcm-a", "x\nHTTP/1.1 500 Oops\r\n\r\n"));
+        assert_eq!((rec().http_status, rec().tail.as_str()), (Some(200), ""), "no scanning after the final answer");
+        on_event(&exited("op1", "rcm-a", 0, false));
+        assert!(RunState::load(ROOT).records.is_empty());
+        // 1xx and redirect hops are not final.
+        let (_h, _p) = tracked(RunPhase::Starting);
+        http_run();
+        on_event(&output("op1", "rcm-a", "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 302 Found\r\nLocation: /\r\n\r\n"));
+        assert_eq!((rec().http_status, rec().http_status_final), (Some(302), false));
+        on_event(&output("op1", "rcm-a", "HTTP/1.1 200 OK\r\n\r\nbody"));
+        assert_eq!((rec().http_status, rec().http_status_final), (Some(200), true));
     }
 
     #[test]

@@ -261,6 +261,9 @@ impl Builder<'_> {
         if !cfg.project_path().is_empty() {
             tip.push_str(&format!("\nPath: {}", cfg.project_path()));
         }
+        if cfg.kind() == "http-request" && !cfg.opt_str("assertScript").trim().is_empty() {
+            tip.push_str(&format!("\n\n{}", crate::adapters::http_request::ASSERT_NOTICE));
+        }
         if let Some(r) = rec {
             tip.push_str(&format!("\n\n{}", state_line(r)));
         }

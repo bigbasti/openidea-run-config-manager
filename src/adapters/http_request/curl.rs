@@ -118,6 +118,14 @@ fn max_time(cfg: &RunConfig) -> String {
     (ms / 1000).clamp(1, 600).to_string()
 }
 
+/// A form field name: percent-encoded with `+` for spaces, so `name@file` is never read as a file.
+fn form_key(key: &Word) -> Word {
+    Word(encoded(key).0.into_iter().map(|s| match s {
+        Seg::Lit(l) => Seg::Lit(l.replace("%20", "+")),
+        e => e,
+    }).collect())
+}
+
 fn header(name: &str, value: Word) -> [Word; 2] {
     [lit("-H"), cat(&[lit(&format!("{name}: ")), value])]
 }
@@ -196,8 +204,11 @@ pub fn build(cfg: &RunConfig, vars: &VarCtx, target: Target) -> Built {
         "form-urlencoded" => !rows(cfg, "bodyForm", vars).is_empty(),
         _ => false,
     };
+    let follow = flag(cfg, "followRedirects", true);
     if method == "HEAD" {
         a.push(lit("-I"));
+    } else if method == "POST" && has_body && follow {
+        // curl's own POST (data implies it) turns a 303 into a GET; `-X POST` would keep the verb.
     } else if method != "GET" || has_body {
         // Without -X, curl turns a request with data into a POST.
         a.extend([lit("-X"), lit(&method)]);
@@ -276,7 +287,7 @@ pub fn build(cfg: &RunConfig, vars: &VarCtx, target: Target) -> Built {
         "json" | "raw" | "xml" if has_body => a.extend([lit("--data-raw"), body]),
         "form-urlencoded" => {
             for r in rows(cfg, "bodyForm", vars) {
-                a.extend([lit("--data-urlencode"), cat(&[r.key, lit("="), r.value])]);
+                a.extend([lit("--data-urlencode"), cat(&[form_key(&r.key), lit("="), r.value])]);
             }
         }
         _ => {}
@@ -285,8 +296,11 @@ pub fn build(cfg: &RunConfig, vars: &VarCtx, target: Target) -> Built {
     if !flag(cfg, "verifyTls", true) {
         a.push(lit("--insecure"));
     }
-    if flag(cfg, "followRedirects", true) {
+    if follow {
         a.extend([lit("-L"), lit("--max-redirs"), lit("5")]);
+        if method == "POST" && has_body {
+            a.extend([lit("--post301"), lit("--post302")]);
+        }
     }
     a.extend([lit("--max-time"), lit(&max_time(cfg))]);
 
@@ -297,7 +311,7 @@ pub fn build(cfg: &RunConfig, vars: &VarCtx, target: Target) -> Built {
 pub fn display(program: &str, args: &[Word], p: Platform) -> String {
     let bare = |w: &Word| {
         plain(w).is_some_and(|t| {
-            let flag = t.starts_with('-') && t.len() > 1 && t.chars().skip(1).all(|c| c.is_ascii_alphabetic() || c == '-');
+            let flag = t.starts_with('-') && t.len() > 1 && t.chars().skip(1).all(|c| c.is_ascii_alphanumeric() || c == '-');
             let word = !t.is_empty() && (t.chars().all(|c| c.is_ascii_uppercase()) || t.chars().all(|c| c.is_ascii_digit()));
             flag || word
         })

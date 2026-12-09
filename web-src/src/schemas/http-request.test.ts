@@ -20,7 +20,7 @@ describe('http-request form schema', () => {
     }
   });
 
-  test('fields in the order of the extension, without the assert script and the response sink', () => {
+  test('fields in the order of the extension, without the response sink', () => {
     const s = httpRequestSchema({});
     expect(s.common.map(f => f.key)).toEqual(['name']);
     expect(s.typeSpecific.map(f => f.key)).toEqual([
@@ -31,13 +31,12 @@ describe('http-request form schema', () => {
       'typeOptions.authOAuthClientCredentials.clientSecret', 'typeOptions.authOAuthClientCredentials.scope',
       'typeOptions.authOAuthClientCredentials.clientAuth',
       'typeOptions.bodyKind', 'typeOptions.bodyRaw', 'typeOptions.bodyForm', 'typeOptions.bodyRaw', 'typeOptions.bodyRaw',
+      'typeOptions.assertScript',
     ]);
     expect(s.advanced.map(f => f.key)).toEqual([
       'envFiles', 'typeOptions.timeoutMs', 'typeOptions.followRedirects', 'typeOptions.verifyTls', 'dependsOn',
     ]);
-    const keys = all().map(f => f.key);
-    expect(keys).not.toContain('typeOptions.assertScript');
-    expect(keys).not.toContain('typeOptions.responseSink');
+    expect(all().map(f => f.key)).not.toContain('typeOptions.responseSink');
   });
 
   test('method and url share a row; headers use the suggestion editor', () => {
@@ -46,6 +45,12 @@ describe('http-request form schema', () => {
     expect(f('typeOptions.headers').kind).toBe('httpHeaders');
     expect(f('typeOptions.queryParams').kind).toBe('kvList');
     expect(f('typeOptions.url').required).toBe(true);
+  });
+
+  test('the stored assert script is a read-only notice that shows only when there is one', () => {
+    const f = all().find(x => x.key === 'typeOptions.assertScript') as any;
+    expect(f).toMatchObject({ kind: 'textarea', readOnly: true, hideWhenEmpty: true });
+    expect(f.warning).toBe("Assert scripts aren't run in OpenIDEA yet \u2014 this request passes on any 2xx.");
   });
 
   test('auth and body fields are gated by their kind', () => {

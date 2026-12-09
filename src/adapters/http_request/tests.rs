@@ -141,6 +141,22 @@ fn body_kinds() {
 }
 
 #[test]
+fn form_keys_are_encoded() {
+    let c = preview(json!({"method": "POST", "bodyKind": "form-urlencoded", "bodyForm": [row("a b", "1", true), row("f@x", "2", true)]}));
+    assert!(c.contains("--data-urlencode 'a+b=1'") && c.contains("--data-urlencode 'f%40x=2'"), "{c}");
+}
+
+#[test]
+fn post_with_body_and_redirects_lets_curl_turn_a_303_into_a_get() {
+    let c = preview(json!({"method": "POST", "bodyKind": "raw", "bodyRaw": "x"}));
+    assert!(!c.contains("-X") && c.contains("--post301 --post302"), "{c}");
+    let c = preview(json!({"method": "POST", "bodyKind": "raw", "bodyRaw": "x", "followRedirects": false}));
+    assert!(c.contains("-X POST") && !c.contains("--post30"), "{c}");
+    let c = preview(json!({"method": "PUT", "bodyKind": "raw", "bodyRaw": "x"}));
+    assert!(c.contains("-X PUT") && !c.contains("--post30"), "{c}");
+}
+
+#[test]
 fn user_headers_override_the_generated_ones() {
     let c = preview(json!({"method": "POST", "bodyKind": "json", "bodyRaw": "{}", "authKind": "bearer", "authBearer": {"token": "t"},
         "headers": [row("content-type", "application/vnd.api+json", true), row("AUTHORIZATION", "Token z", true)]}));
@@ -340,6 +356,31 @@ fn oauth_runs_a_helper_script() {
     assert!(text.contains("ConvertFrom-Json") && text.contains("$env:RCM_OAUTH_TOKEN = $tok"), "{text}");
     assert!(text.contains("& curl.exe '-sS' '-i'") && text.ends_with("exit $LASTEXITCODE\r\n"), "{text}");
     assert!(text.contains("$env:SECRET"));
+}
+
+#[test]
+fn a_stored_assert_script_is_announced_in_the_console() {
+    let _h = MockHost::install();
+    let c = cfg(json!({"assertScript": "if ($status !== 200) throw 1;"}));
+    let s = HttpRequest.launch(&c, &ctx_for(Platform::Mac)).unwrap();
+    assert_eq!(s.program, Word::lit("sh"));
+    let text = &s.files[0].1;
+    assert!(text.starts_with("#!/bin/sh\nprintf '%s\\n' 'Assert scripts aren'\\''t run in OpenIDEA yet \u{2014} this request passes on any 2xx.'\nexec curl '-sS' '-i' "), "{text}");
+    let s = HttpRequest.launch(&c, &ctx_for(Platform::Windows)).unwrap();
+    assert_eq!(s.program, Word::lit("powershell"));
+    let text = &s.files[0].1;
+    assert!(text.contains("Write-Host 'Assert scripts aren''t run") && text.contains("& curl.exe '-sS' '-i' ") && !text.contains("ConvertFrom-Json"), "{text}");
+    // Both together: notice first, then the token step.
+    let mut o = oauth(json!({}));
+    o["assertScript"] = json!("x");
+    let s = HttpRequest.launch(&cfg(o), &ctx_for(Platform::Mac)).unwrap();
+    let text = &s.files[0].1;
+    assert!(text.find("printf").unwrap() < text.find("resp=$(").unwrap(), "{text}");
+    // Blank or absent: no helper.
+    for v in ["", "  "] {
+        let s = HttpRequest.launch(&cfg(json!({"assertScript": v})), &ctx_for(Platform::Mac)).unwrap();
+        assert_eq!(s.program, Word::lit("curl"));
+    }
 }
 
 // ---- editor messages ----

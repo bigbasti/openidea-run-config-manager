@@ -62,6 +62,12 @@ pub struct RunRecord {
     /// http-request: the status code of the last response seen in the run's output.
     #[serde(default)]
     pub http_status: Option<u16>,
+    /// http-request: the output is inside a response's header block.
+    #[serde(default)]
+    pub http_in_headers: bool,
+    /// http-request: the final response's headers were read; the output is not scanned any more.
+    #[serde(default)]
+    pub http_status_final: bool,
 }
 
 /// Longest carried-over partial line.
@@ -86,6 +92,8 @@ impl RunRecord {
             before_stop: None,
             config_cache_offered: false,
             http_status: None,
+            http_in_headers: false,
+            http_status_final: false,
         }
     }
 

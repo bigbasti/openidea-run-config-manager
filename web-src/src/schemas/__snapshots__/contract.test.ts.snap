@@ -1167,6 +1167,16 @@ Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFold
       "placeholder": "<?xml version="1.0"?><root>...</root>",
       "rows": 8,
     },
+    {
+      "help": "Assert scripts aren't run in OpenIDEA yet — this request passes on any 2xx. The script stays in run.json untouched.",
+      "hideWhenEmpty": true,
+      "key": "typeOptions.assertScript",
+      "kind": "textarea",
+      "label": "Assert script (not run)",
+      "readOnly": true,
+      "rows": 4,
+      "warning": "Assert scripts aren't run in OpenIDEA yet — this request passes on any 2xx.",
+    },
   ],
 }
 `;

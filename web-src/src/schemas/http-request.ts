@@ -7,6 +7,8 @@ import { dependsOnField, envFilesField } from './sharedFields';
 const VAR_SYNTAX_HINT =
   'Supports `${env:VAR}` (from `.env` files / process env), `${workspaceFolder}`, and `${userHome}`. Unresolved variables expand to an empty string at request time.';
 
+export const ASSERT_NOTICE = "Assert scripts aren't run in OpenIDEA yet \u2014 this request passes on any 2xx.";
+
 export function httpRequestSchema(context: Record<string, unknown>): FormSchema {
   return {
     common: [
@@ -257,6 +259,17 @@ export function httpRequestSchema(context: Record<string, unknown>): FormSchema 
         placeholder: '<?xml version="1.0"?><root>...</root>',
         dependsOn: { key: 'typeOptions.bodyKind', equals: 'xml' },
         help: 'Sent with Content-Type application/xml. ' + VAR_SYNTAX_HINT,
+      },
+      // A script stored by the VS Code extension is kept but not run here: say so.
+      {
+        kind: 'textarea',
+        key: 'typeOptions.assertScript',
+        label: 'Assert script (not run)',
+        rows: 4,
+        readOnly: true,
+        hideWhenEmpty: true,
+        warning: ASSERT_NOTICE,
+        help: ASSERT_NOTICE + ' The script stays in run.json untouched.',
       },
     ],
     advanced: [
