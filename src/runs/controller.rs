@@ -479,6 +479,9 @@ fn run_output(e: &RunOutputEvent) {
         None
     };
     let before = rec.clone();
+    if rec.kind == "http-request" {
+        rec.http_status = ready::http_status(&text).or(rec.http_status);
+    }
     if let Some(p) = matched {
         rec.phase = p;
         if p != RunPhase::Failed {
@@ -491,7 +494,8 @@ fn run_output(e: &RunOutputEvent) {
         rec.config_cache_offered = true;
     }
     // A consumed match must not fire again from the carried-over line.
-    rec.tail = if matched.is_some() { String::new() } else { partial_line(&text) };
+    // (An HTTP status is only recorded, so re-reading the partial line is harmless.)
+    rec.tail = if matched.is_some() && rec.kind != "http-request" { String::new() } else { partial_line(&text) };
     if *rec != before {
         st.save();
     }
@@ -529,6 +533,9 @@ fn run_started(id: &str, config: &str) {
     st.save();
 }
 
+/// Exit status shown for a run whose curl exited 0 but got an HTTP error (curl's own `--fail` code).
+const HTTP_ERROR_EXIT: i32 = 22;
+
 fn run_exited(id: &str, config: &str, status: Option<i32>, killed: bool) {
     let Some((project, mut st, cfg_id, m)) = locate(id, config) else { return };
     if m == Matched::Watch {
@@ -543,7 +550,10 @@ fn run_exited(id: &str, config: &str, status: Option<i32>, killed: bool) {
     if let Some(w) = &rec.watch_op_id {
         let _ = stop_quiet(w);
     }
-    let failed = !killed && status.is_some_and(|s| s != 0);
+    // An HTTP error answer ends curl with 0; the run still failed.
+    let http_error = rec.kind == "http-request" && rec.http_status.is_some_and(|s| s >= 400);
+    let failed = !killed && (status.is_some_and(|s| s != 0) || (http_error && status == Some(0)));
+    let status = if failed && status == Some(0) { Some(HTTP_ERROR_EXIT) } else { status };
     if rec.restart_pending {
         st.remove(&cfg_id);
         st.save();
@@ -1160,6 +1170,44 @@ mod tests {
         st.save();
         on_event(&output("op1", "other", "ready in 3 ms"));
         assert_eq!(phase(), RunPhase::Running);
+    }
+
+    fn http_run() {
+        let mut st = RunState::load(ROOT);
+        st.get_mut("a").unwrap().kind = "http-request".into();
+        st.save();
+    }
+
+    #[test]
+    fn http_status_line_is_ready_and_an_error_answer_fails_the_run_after_exit_0() {
+        let (_h, _p) = tracked(RunPhase::Starting);
+        http_run();
+        // The status line may arrive split across chunks; a redirect's earlier answer is superseded.
+        on_event(&output("op1", "rcm-a", "HTTP/1.1 301 Moved\r\nLocation: /x\r\n\r\nHTTP/2 4"));
+        assert_eq!((phase(), RunState::load(ROOT).get("a").unwrap().http_status), (RunPhase::Running, Some(301)));
+        on_event(&output("op1", "rcm-a", "04 \r\ncontent-type: text/plain\r\n\r\n{\"note\": \"HTTP/1.1 500 inside a line\"}"));
+        assert_eq!(RunState::load(ROOT).get("a").unwrap().http_status, Some(404));
+        on_event(&exited("op1", "rcm-a", 0, false));
+        let rec = RunState::load(ROOT).get("a").cloned().unwrap();
+        assert_eq!((rec.phase, rec.exit_status, rec.http_status), (RunPhase::Failed, Some(22), Some(404)));
+    }
+
+    #[test]
+    fn http_success_or_unknown_status_leaves_nothing_after_exit_0() {
+        let (_h, _p) = tracked(RunPhase::Starting);
+        http_run();
+        on_event(&output("op1", "rcm-a", "HTTP/1.1 204 No Content\r\n\r\n"));
+        on_event(&exited("op1", "rcm-a", 0, false));
+        assert!(RunState::load(ROOT).records.is_empty());
+        // Without run.output there is no status: only the exit status counts.
+        let (_h, _p) = tracked(RunPhase::Starting);
+        http_run();
+        on_event(&exited("op1", "rcm-a", 0, false));
+        assert!(RunState::load(ROOT).records.is_empty());
+        let (_h, _p) = tracked(RunPhase::Starting);
+        http_run();
+        on_event(&exited("op1", "rcm-a", 7, false));
+        assert_eq!(RunState::load(ROOT).get("a").unwrap().exit_status, Some(7));
     }
 
     #[test]

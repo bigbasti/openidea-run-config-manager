@@ -236,10 +236,8 @@ export function App() {
         }
         setEnvFileStatus(next);
       } else if (msg.cmd === 'curlResult') {
+        // No clipboard capability: the box below is the way out (selected on focus).
         setCurlOutput(msg.curl);
-        navigator.clipboard.writeText(msg.curl).catch(() => {
-          // clipboard may be unavailable in some webview contexts; textarea fallback still works
-        });
       } else if (msg.cmd === 'error') {
         setError(msg.message);
         setBusyActionId(null);
@@ -494,26 +492,12 @@ export function App() {
               {busyActionId === 'recomputeClasspath' && pendingSaveRef.current ? 'Saving…' : 'Save'}
             </button>
           </div>
-          {/* HTTP Request configs get an extra "Execute" button so users
-              can fire the request without saving first. The button posts
-              the current form values to the extension, which runs them
-              through HttpRequestRunner exactly like a saved-and-clicked
-              run would. Hidden for every other config type — they have
-              long-running side effects that don't suit a try-without-
-              saving flow. */}
+          {/* HTTP Request configs get a "Copy as curl" button. The plugin has no clipboard
+              capability, so the command comes back from the plugin and shows in a read-only box
+              to select and copy by hand. */}
           {values.type === 'http-request' && (
             <div style={{ marginTop: 6 }}>
               <div className="side-actions" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <button
-                  title="Run this HTTP request now using the current (possibly unsaved) form values."
-                  onClick={() => {
-                    setError(null);
-                    post({ cmd: 'executeUnsaved', config: values as RunConfig });
-                  }}
-                >
-                  ▶ Execute
-                </button>
-
                 {/* Copy as curl button */}
                 <div style={{ position: 'relative' }}>
                   {(values.typeOptions as { authKind?: string } | undefined)?.authKind === 'oauth-client-credentials' ? (
@@ -579,11 +563,14 @@ export function App() {
                 <div style={{ marginTop: 6 }}>
                   <textarea
                     readOnly
+                    aria-label="curl command"
+                    onFocus={(e) => e.currentTarget.select()}
                     value={curlOutput}
                     rows={6}
                     style={{ width: '100%', fontFamily: 'monospace', fontSize: 12, resize: 'vertical' }}
                   />
                   <div>
+                    <span style={{ opacity: 0.7, marginRight: 8 }}>Select the text and copy it (Ctrl/Cmd+C).</span>
                     <button onClick={() => setCurlOutput(null)}>Close</button>
                   </div>
                 </div>

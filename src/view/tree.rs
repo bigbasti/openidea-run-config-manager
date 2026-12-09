@@ -155,6 +155,15 @@ pub(crate) fn is_active(rec: &RunRecord) -> bool {
     rec.is_active()
 }
 
+/// The row's description: the phase's, except that a failed HTTP request shows its status class
+/// (`4xx`; any other failure is `Failed`, as the VS Code tree's response flash).
+fn row_description(rec: &RunRecord) -> Option<String> {
+    if rec.phase == RunPhase::Failed && rec.kind == "http-request" && rec.http_status.is_some_and(|s| (400..500).contains(&s)) {
+        return Some("4xx".to_string());
+    }
+    phase_description(rec.phase).map(str::to_string)
+}
+
 fn phase_name(phase: RunPhase) -> Value {
     serde_json::to_value(phase).unwrap_or(Value::Null)
 }
@@ -165,6 +174,9 @@ fn state_line(rec: &RunRecord) -> String {
         RunPhase::Starting => "Starting…".into(),
         RunPhase::Running => "Running.".into(),
         RunPhase::Rebuilding => "Rebuilding — the dev server detected a file change.".into(),
+        RunPhase::Failed if rec.http_status.is_some_and(|s| s >= 400) => {
+            format!("The server answered HTTP {}.", rec.http_status.unwrap_or_default())
+        }
         RunPhase::Failed => match rec.exit_status {
             Some(code) => format!("Exited with code {code}."),
             None => "Startup failed — see the Run tool window for details.".into(),
@@ -257,7 +269,7 @@ impl Builder<'_> {
             key: &key,
             kind: "config",
             label: cfg.name(),
-            description: rec.and_then(|r| phase_description(r.phase)).map(str::to_string),
+            description: rec.and_then(row_description),
             tooltip: Some(tip),
             icon: &icon,
             state: rec.map(|r| r.phase),

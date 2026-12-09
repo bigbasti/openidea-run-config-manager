@@ -1,0 +1,58 @@
+// Form tests of the HTTP Request type: field order, gating, and the parts left out of this port.
+import { describe, expect, test } from 'vitest';
+import { httpRequestSchema } from './http-request';
+import { schemaFor } from './index';
+
+const all = () => {
+  const s = httpRequestSchema({});
+  return [...s.common, ...s.typeSpecific, ...s.advanced];
+};
+
+describe('http-request form schema', () => {
+  test('is registered for the http-request type', () => {
+    expect(schemaFor('http-request', {})).toEqual(httpRequestSchema({}));
+  });
+
+  test('every field has non-empty help', () => {
+    for (const f of all()) {
+      expect(typeof f.help).toBe('string');
+      expect(f.help!.length).toBeGreaterThan(0);
+    }
+  });
+
+  test('fields in the order of the extension, without the assert script and the response sink', () => {
+    const s = httpRequestSchema({});
+    expect(s.common.map(f => f.key)).toEqual(['name']);
+    expect(s.typeSpecific.map(f => f.key)).toEqual([
+      'typeOptions.method', 'typeOptions.url', 'typeOptions.customMethod', 'typeOptions.queryParams', 'typeOptions.headers',
+      'typeOptions.authKind', 'typeOptions.authBasic.username', 'typeOptions.authBasic.password', 'typeOptions.authBearer.token',
+      'typeOptions.authApiKey.name', 'typeOptions.authApiKey.value', 'typeOptions.authApiKey.location',
+      'typeOptions.authOAuthClientCredentials.tokenUrl', 'typeOptions.authOAuthClientCredentials.clientId',
+      'typeOptions.authOAuthClientCredentials.clientSecret', 'typeOptions.authOAuthClientCredentials.scope',
+      'typeOptions.authOAuthClientCredentials.clientAuth',
+      'typeOptions.bodyKind', 'typeOptions.bodyRaw', 'typeOptions.bodyForm', 'typeOptions.bodyRaw', 'typeOptions.bodyRaw',
+    ]);
+    expect(s.advanced.map(f => f.key)).toEqual([
+      'envFiles', 'typeOptions.timeoutMs', 'typeOptions.followRedirects', 'typeOptions.verifyTls', 'dependsOn',
+    ]);
+    const keys = all().map(f => f.key);
+    expect(keys).not.toContain('typeOptions.assertScript');
+    expect(keys).not.toContain('typeOptions.responseSink');
+  });
+
+  test('method and url share a row; headers use the suggestion editor', () => {
+    const f = (k: string) => all().find(x => x.key === k) as any;
+    expect(f('typeOptions.method').inlineWith).toBe('next');
+    expect(f('typeOptions.headers').kind).toBe('httpHeaders');
+    expect(f('typeOptions.queryParams').kind).toBe('kvList');
+    expect(f('typeOptions.url').required).toBe(true);
+  });
+
+  test('auth and body fields are gated by their kind', () => {
+    const gate = (k: string) => (all().find(x => x.key === k) as any).dependsOn;
+    expect(gate('typeOptions.authBasic.password')).toEqual({ key: 'typeOptions.authKind', equals: 'basic' });
+    expect(gate('typeOptions.authOAuthClientCredentials.tokenUrl')).toEqual({ key: 'typeOptions.authKind', equals: 'oauth-client-credentials' });
+    expect(gate('typeOptions.customMethod')).toEqual({ key: 'typeOptions.method', equals: 'CUSTOM' });
+    expect(gate('typeOptions.bodyForm')).toEqual({ key: 'typeOptions.bodyKind', equals: 'form-urlencoded' });
+  });
+});

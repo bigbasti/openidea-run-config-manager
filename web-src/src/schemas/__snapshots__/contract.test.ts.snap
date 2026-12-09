@@ -745,6 +745,432 @@ Useful for diagnosing crashes — the typical case where stopping a config blank
 }
 `;
 
+exports[`golden detection contexts > 'http-request' > the form built from the context matches the snapshot 1`] = `
+{
+  "advanced": [
+    {
+      "help": "Load environment variables from one or more \`.env\` files. Files are loaded fresh on every run, so editing a file takes effect without re-saving the config.
+
+Files are loaded **top-to-bottom** — when two files declare the same key, the later file wins. The "Environment variables" table below has the highest priority and overrides any values from \`.env\` files.
+
+**Merge order at launch:**
+- process env
+- \`.env\` files (top to bottom)
+- the table below
+- adapter overrides
+
+A missing file is highlighted in orange and skipped at run time (the launch continues).
+
+**Supported syntax:** \`KEY=value\`, \`# comments\`, single/double quotes, and a leading \`export \`. Inline \`\${OTHER}\` expansion is intentionally NOT supported — keep values literal.",
+      "key": "envFiles",
+      "kind": "envFileList",
+      "label": ".env files",
+    },
+    {
+      "help": "Abort the request after this many milliseconds. Includes connect + response. Default 30_000.",
+      "key": "typeOptions.timeoutMs",
+      "kind": "number",
+      "label": "Timeout (ms)",
+      "max": 600000,
+      "min": 1,
+    },
+    {
+      "help": "When enabled, 30x responses are followed up to 5 hops; the final response is what the run prints.",
+      "inlineLabel": true,
+      "key": "typeOptions.followRedirects",
+      "kind": "boolean",
+      "label": "Follow redirects",
+    },
+    {
+      "help": "Disable for local servers with self-signed certs. Re-enable in production — turning this off accepts ANY certificate.",
+      "inlineLabel": true,
+      "key": "typeOptions.verifyTls",
+      "kind": "boolean",
+      "label": "Verify TLS certificate",
+    },
+    {
+      "help": "Configurations that must be started before this one.
+
+The runner walks the list **in order** — each dependency is started and waited on until it reaches a running state, then the delay (in seconds) elapses, then the next step runs.
+
+Recursive: a dependency with its own dependencies triggers them first. Cycles are detected at run time.",
+      "key": "dependsOn",
+      "kind": "dependencyList",
+      "label": "Depends on",
+      "options": [],
+    },
+  ],
+  "common": [
+    {
+      "examples": [
+        "Health check",
+        "Create user",
+        "Refresh OAuth token",
+      ],
+      "help": "Display name shown in the sidebar.",
+      "key": "name",
+      "kind": "text",
+      "label": "Name",
+      "placeholder": "My API call",
+      "required": true,
+    },
+  ],
+  "typeSpecific": [
+    {
+      "help": "HTTP method. Pick CUSTOM to type a non-standard verb (rare — useful for WebDAV / PROPFIND).",
+      "inlineWith": "next",
+      "key": "typeOptions.method",
+      "kind": "select",
+      "label": "Method",
+      "options": [
+        {
+          "label": "GET",
+          "value": "GET",
+        },
+        {
+          "label": "POST",
+          "value": "POST",
+        },
+        {
+          "label": "PUT",
+          "value": "PUT",
+        },
+        {
+          "label": "PATCH",
+          "value": "PATCH",
+        },
+        {
+          "label": "DELETE",
+          "value": "DELETE",
+        },
+        {
+          "label": "HEAD",
+          "value": "HEAD",
+        },
+        {
+          "label": "OPTIONS",
+          "value": "OPTIONS",
+        },
+        {
+          "label": "Custom…",
+          "value": "CUSTOM",
+        },
+      ],
+    },
+    {
+      "examples": [
+        "https://api.example.com/v1/users",
+        "\${env:API_BASE}/health",
+        "http://localhost:8080/actuator/info",
+      ],
+      "help": "Full URL including scheme. Query parameters can be added inline or via the editor below — both work, the editor entries are appended after any inline \`?...\`. Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time.",
+      "key": "typeOptions.url",
+      "kind": "text",
+      "label": "URL",
+      "placeholder": "https://api.example.com/users",
+      "required": true,
+    },
+    {
+      "dependsOn": {
+        "equals": "CUSTOM",
+        "key": "typeOptions.method",
+      },
+      "help": "Verb sent on the wire. Uppercase by convention; we don't alter it.",
+      "key": "typeOptions.customMethod",
+      "kind": "text",
+      "label": "Custom method",
+      "placeholder": "PROPFIND",
+      "required": true,
+    },
+    {
+      "help": "Appended to the URL as \`?key=value&...\`. Toggle the checkbox on each row to disable a param without removing it.
+
+Both keys and values support \`\${VAR}\` interpolation.
+
+Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time.",
+      "key": "typeOptions.queryParams",
+      "kind": "kvList",
+      "label": "Query parameters",
+    },
+    {
+      "help": "Custom HTTP headers. \`Content-Type\` is inferred from the body kind below (\`application/json\`, \`application/x-www-form-urlencoded\`, etc.) — overriding it here wins.
+
+\`Authorization\` is set automatically from the **Auth** section unless you add it here.
+
+Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time.",
+      "key": "typeOptions.headers",
+      "kind": "httpHeaders",
+      "label": "Headers",
+    },
+    {
+      "help": "How to authenticate. Adds the right \`Authorization\` header (or query param for API key) automatically.
+
+**OAuth client credentials** performs an extra \`POST\` to the token endpoint at run time, then uses the returned \`access_token\` as a Bearer on the actual request.",
+      "key": "typeOptions.authKind",
+      "kind": "select",
+      "label": "Authentication",
+      "options": [
+        {
+          "label": "No auth",
+          "value": "none",
+        },
+        {
+          "label": "Basic (username + password)",
+          "value": "basic",
+        },
+        {
+          "label": "Bearer token",
+          "value": "bearer",
+        },
+        {
+          "label": "API key",
+          "value": "apiKey",
+        },
+        {
+          "label": "OAuth 2 — client credentials",
+          "value": "oauth-client-credentials",
+        },
+      ],
+    },
+    {
+      "dependsOn": {
+        "equals": "basic",
+        "key": "typeOptions.authKind",
+      },
+      "help": "Username for HTTP Basic auth. Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time.",
+      "key": "typeOptions.authBasic.username",
+      "kind": "text",
+      "label": "Username",
+    },
+    {
+      "dependsOn": {
+        "equals": "basic",
+        "key": "typeOptions.authKind",
+      },
+      "help": "Password for HTTP Basic auth. Stored in run.json — use \${env:PASSWORD} to read from your environment instead.",
+      "key": "typeOptions.authBasic.password",
+      "kind": "text",
+      "label": "Password",
+    },
+    {
+      "dependsOn": {
+        "equals": "bearer",
+        "key": "typeOptions.authKind",
+      },
+      "examples": [
+        "\${env:GITHUB_TOKEN}",
+        "eyJhbGciOiJI...",
+      ],
+      "help": "Sent as \`Authorization: Bearer <token>\`. Use \${env:TOKEN} or a .env file to keep secrets out of run.json.",
+      "key": "typeOptions.authBearer.token",
+      "kind": "text",
+      "label": "Token",
+    },
+    {
+      "dependsOn": {
+        "equals": "apiKey",
+        "key": "typeOptions.authKind",
+      },
+      "examples": [
+        "X-API-Key",
+        "apikey",
+      ],
+      "help": "Name of the header / query parameter. Common: \`X-API-Key\`, \`apikey\`, \`api_key\`.",
+      "key": "typeOptions.authApiKey.name",
+      "kind": "text",
+      "label": "Key name",
+    },
+    {
+      "dependsOn": {
+        "equals": "apiKey",
+        "key": "typeOptions.authKind",
+      },
+      "help": "The secret. Use \${env:VAR} so the value never lands in source control.",
+      "key": "typeOptions.authApiKey.value",
+      "kind": "text",
+      "label": "Key value",
+    },
+    {
+      "dependsOn": {
+        "equals": "apiKey",
+        "key": "typeOptions.authKind",
+      },
+      "help": "Where the API key lands. Most APIs want a header; some legacy services expect a query parameter.",
+      "key": "typeOptions.authApiKey.location",
+      "kind": "select",
+      "label": "Add to",
+      "options": [
+        {
+          "label": "Request header",
+          "value": "header",
+        },
+        {
+          "label": "Query parameter",
+          "value": "query",
+        },
+      ],
+    },
+    {
+      "dependsOn": {
+        "equals": "oauth-client-credentials",
+        "key": "typeOptions.authKind",
+      },
+      "help": "The OAuth 2 token endpoint to call before the actual request.
+
+The runner \`POST\`s \`grant_type=client_credentials\` here, reads \`access_token\` from the JSON response, and uses it as a Bearer token.
+
+Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time.",
+      "key": "typeOptions.authOAuthClientCredentials.tokenUrl",
+      "kind": "text",
+      "label": "Token endpoint URL",
+      "placeholder": "https://auth.example.com/oauth2/token",
+      "required": true,
+    },
+    {
+      "dependsOn": {
+        "equals": "oauth-client-credentials",
+        "key": "typeOptions.authKind",
+      },
+      "help": "OAuth client identifier issued by your authorization server. Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time.",
+      "key": "typeOptions.authOAuthClientCredentials.clientId",
+      "kind": "text",
+      "label": "Client ID",
+      "required": true,
+    },
+    {
+      "dependsOn": {
+        "equals": "oauth-client-credentials",
+        "key": "typeOptions.authKind",
+      },
+      "help": "OAuth client secret. Use \${env:VAR} so the secret never lands in run.json. Some servers issue public clients with no secret — leave blank in that case.",
+      "key": "typeOptions.authOAuthClientCredentials.clientSecret",
+      "kind": "text",
+      "label": "Client secret",
+    },
+    {
+      "dependsOn": {
+        "equals": "oauth-client-credentials",
+        "key": "typeOptions.authKind",
+      },
+      "help": "Space-separated scopes added to the token request as \`scope=…\`. Leave blank to omit.",
+      "key": "typeOptions.authOAuthClientCredentials.scope",
+      "kind": "text",
+      "label": "Scope (optional)",
+      "placeholder": "read:users write:users",
+    },
+    {
+      "dependsOn": {
+        "equals": "oauth-client-credentials",
+        "key": "typeOptions.authKind",
+      },
+      "help": "How to send the client id/secret to the token endpoint.
+
+The **header** form (RFC 6749 §2.3.1 preferred) is what most servers expect.
+
+Switch to **body** when your server requires \`client_id\` / \`client_secret\` as form parameters.",
+      "key": "typeOptions.authOAuthClientCredentials.clientAuth",
+      "kind": "select",
+      "label": "Send client credentials in",
+      "options": [
+        {
+          "label": "Authorization header (HTTP Basic — RFC 6749 preferred)",
+          "value": "header",
+        },
+        {
+          "label": "Request body (client_id / client_secret as form fields)",
+          "value": "body",
+        },
+      ],
+    },
+    {
+      "help": "Request body format. The right \`Content-Type\` is set automatically (you can override it in **Headers** above).
+
+\`GET\` / \`HEAD\` requests typically have no body — using one is allowed but uncommon.",
+      "key": "typeOptions.bodyKind",
+      "kind": "select",
+      "label": "Body",
+      "options": [
+        {
+          "label": "No body",
+          "value": "none",
+        },
+        {
+          "label": "JSON",
+          "value": "json",
+        },
+        {
+          "label": "Form (application/x-www-form-urlencoded)",
+          "value": "form-urlencoded",
+        },
+        {
+          "label": "Raw text",
+          "value": "raw",
+        },
+        {
+          "label": "XML",
+          "value": "xml",
+        },
+      ],
+    },
+    {
+      "dependsOn": {
+        "equals": "json",
+        "key": "typeOptions.bodyKind",
+      },
+      "help": "JSON payload. We don't validate or pretty-print on save — you can keep it as you typed it.
+
+Variables are expanded **after** stringification, so put \`\${env:NAME}\` inside string values, not as bare tokens.
+
+Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time.",
+      "key": "typeOptions.bodyRaw",
+      "kind": "textarea",
+      "label": "JSON body",
+      "language": "json",
+      "placeholder": "{ "name": "Alice", "email": "alice@example.com" }",
+      "rows": 8,
+    },
+    {
+      "dependsOn": {
+        "equals": "form-urlencoded",
+        "key": "typeOptions.bodyKind",
+      },
+      "help": "\`application/x-www-form-urlencoded\` body. Each row becomes one \`key=value\` pair, URL-encoded.
+
+Toggle the checkbox to disable a row without removing it.
+
+Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time.",
+      "key": "typeOptions.bodyForm",
+      "kind": "kvList",
+      "label": "Form fields",
+    },
+    {
+      "dependsOn": {
+        "equals": "raw",
+        "key": "typeOptions.bodyKind",
+      },
+      "help": "Body sent as text/plain (override Content-Type via Headers if needed). Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time.",
+      "key": "typeOptions.bodyRaw",
+      "kind": "textarea",
+      "label": "Raw body",
+      "placeholder": "arbitrary text/plain payload",
+      "rows": 8,
+    },
+    {
+      "dependsOn": {
+        "equals": "xml",
+        "key": "typeOptions.bodyKind",
+      },
+      "help": "Sent with Content-Type application/xml. Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time.",
+      "key": "typeOptions.bodyRaw",
+      "kind": "textarea",
+      "label": "XML body",
+      "placeholder": "<?xml version="1.0"?><root>...</root>",
+      "rows": 8,
+    },
+  ],
+}
+`;
+
 exports[`golden detection contexts > 'java' > the form built from the context matches the snapshot 1`] = `
 {
   "advanced": [

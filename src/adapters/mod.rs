@@ -10,6 +10,7 @@ pub mod custom_command;
 pub mod docker;
 pub mod go;
 pub mod gradle_task;
+pub mod http_request;
 pub mod java;
 pub mod java_shared;
 pub mod maven_goal;
@@ -69,7 +70,7 @@ pub trait Adapter: Sync {
     }
 }
 
-static REGISTRY: [&dyn Adapter; 11] = [
+static REGISTRY: [&dyn Adapter; 12] = [
     &custom_command::CustomCommand,
     &npm::Npm,
     &spring_boot::SpringBoot,
@@ -81,6 +82,7 @@ static REGISTRY: [&dyn Adapter; 11] = [
     &python::Python,
     &go::Go,
     &docker::Docker,
+    &http_request::HttpRequest,
 ];
 
 pub fn registry() -> &'static [&'static dyn Adapter] {
@@ -90,6 +92,19 @@ pub fn registry() -> &'static [&'static dyn Adapter] {
 #[cfg(test)]
 thread_local! {
     static TEST_ADAPTERS: std::cell::RefCell<Vec<&'static dyn Adapter>> = const { std::cell::RefCell::new(Vec::new()) };
+    static TEST_HIDDEN: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Test hook: on this thread `kind` has no adapter (every type has one now; the "not supported"
+/// paths are exercised through this).
+#[cfg(test)]
+pub fn hide_for_test(kind: &'static str) {
+    TEST_HIDDEN.with(|t| t.borrow_mut().push(kind));
+}
+
+#[cfg(test)]
+fn hidden(kind: &str) -> bool {
+    TEST_HIDDEN.with(|t| t.borrow().contains(&kind))
 }
 
 /// Test hook: `a` takes precedence over the registry entry of the same kind on this thread.
@@ -103,6 +118,8 @@ pub fn all() -> Vec<&'static dyn Adapter> {
     #[allow(unused_mut)]
     let mut out: Vec<&'static dyn Adapter> = registry().to_vec();
     #[cfg(test)]
+    out.retain(|a| !hidden(a.kind()));
+    #[cfg(test)]
     TEST_ADAPTERS.with(|t| {
         for a in t.borrow().iter().rev() {
             if !out.iter().any(|b| b.kind() == a.kind()) {
@@ -114,6 +131,10 @@ pub fn all() -> Vec<&'static dyn Adapter> {
 }
 
 pub fn adapter(kind: &str) -> Option<&'static dyn Adapter> {
+    #[cfg(test)]
+    if hidden(kind) {
+        return None;
+    }
     #[cfg(test)]
     if let Some(a) = TEST_ADAPTERS.with(|t| t.borrow().iter().rev().copied().find(|a| a.kind() == kind)) {
         return Some(a);

@@ -59,6 +59,9 @@ pub struct RunRecord {
     /// The Gradle configuration cache hint was shown for this run (`runs::config_cache`).
     #[serde(default)]
     pub config_cache_offered: bool,
+    /// http-request: the status code of the last response seen in the run's output.
+    #[serde(default)]
+    pub http_status: Option<u16>,
 }
 
 /// Longest carried-over partial line.
@@ -82,6 +85,7 @@ impl RunRecord {
             instance_id: instance_id(),
             before_stop: None,
             config_cache_offered: false,
+            http_status: None,
         }
     }
 

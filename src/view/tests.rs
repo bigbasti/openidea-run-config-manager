@@ -217,6 +217,26 @@ fn exited_failure_shows_once_live_failure_stays() {
 }
 
 #[test]
+fn failed_http_request_shows_its_status_class() {
+    let (host, project) = setup(vec![of_type("h4", "http-request"), of_type("h5", "http-request"), of_type("h0", "http-request")]);
+    for (id, status) in [("h4", Some(404)), ("h5", Some(503)), ("h0", None)] {
+        set_phase(id, RunPhase::Failed, Some(22));
+        let mut st = RunState::load(ROOT);
+        let r = st.get_mut(id).unwrap();
+        r.kind = "http-request".into();
+        r.http_status = status;
+        st.save();
+    }
+    push_tree(&project);
+    let m = last_tree(&host);
+    assert_eq!(node(&m, "cfg:h4")["description"], "4xx");
+    assert_eq!(node(&m, "cfg:h5")["description"], "Failed");
+    assert_eq!(node(&m, "cfg:h0")["description"], "Failed");
+    assert!(node(&m, "cfg:h4")["tooltip"].as_str().unwrap().contains("The server answered HTTP 404."));
+    assert!(node(&m, "cfg:h0")["tooltip"].as_str().unwrap().contains("Exited with code 22."));
+}
+
+#[test]
 fn npm_brand_from_package_json() {
     let mut web = of_type("w", "npm");
     web["projectPath"] = json!("web");
@@ -453,6 +473,7 @@ fn errors(host: &MockHost) -> Vec<String> {
 
 #[test]
 fn unsupported_type_is_an_info_notice() {
+    crate::adapters::hide_for_test("http-request");
     let (host, project) = setup(vec![of_type("n", "http-request"), of_type("s", "http-request")]);
     host.set_execution_configurations(crate::launch::scripts::execution_list(&project));
     action(&host, "run", "cfg:n");
@@ -465,6 +486,7 @@ fn unsupported_type_is_an_info_notice() {
 
 #[test]
 fn group_run_reports_unsupported_types_as_info() {
+    crate::adapters::hide_for_test("http-request");
     let mut n1 = of_type("n1", "http-request");
     n1["group"] = json!("G");
     let mut n2 = of_type("n2", "http-request");
@@ -728,6 +750,15 @@ fn start_listing_and_tree_never_probe_or_run_ide_actions() {
         json!({"id":id,"name":id,"type":"docker","projectPath":"","workspaceFolder":"p","env":{},"programArgs":"","vmArgs":"",
             "typeOptions":{"containerId":"0123456789ab","containerName":"shop-db"}})
     };
+    // HTTP request: a curl command (OAuth: plus a helper script); nothing is probed or asked.
+    let hr = |id: &str, auth: &str| {
+        json!({"id":id,"name":id,"type":"http-request","projectPath":"","workspaceFolder":"p","env":{},"programArgs":"","vmArgs":"",
+            "typeOptions":{"url":"https://example.test/${env:PATH_PART}","method":"POST","queryParams":[],"headers":[],"bodyKind":"json","bodyRaw":"{}",
+            "authKind":auth,"authBasic":{"username":"u","password":"p"},"authBearer":{"token":"${env:TOK}"},
+            "authApiKey":{"name":"k","value":"v","location":"query"},
+            "authOAuthClientCredentials":{"tokenUrl":"https://auth.example.test/t","clientId":"c","clientSecret":"${env:SECRET}","scope":"","clientAuth":"header"},
+            "timeoutMs":30000,"followRedirects":true,"verifyTls":true}})
+    };
     let (host, project, reloads) = unlisted_host(Platform::Mac);
     // Env files outside the project and with `${userHome}`: read only by a start.
     let mut a = cc("a", None);
@@ -741,12 +772,12 @@ fn start_listing_and_tree_never_probe_or_run_ide_actions() {
         mg("mg"), gt("gw", "./gradlew"), gt("gs", "gradle"), tc("tg", "gradle"), tc("tm", "maven"),
         py("ps", "script", "/p/api/.venv"), py("pm", "module", "~/.pyenv/versions/3.12.1"), py("pf", "framework", ""), py("pt", "pytest", "/usr"), py("pc", "custom", "/opt/homebrew/bin/python3.12"),
         go("gr", "run", "/usr/local/go"), go("gt", "test", ""), go("gb", "build", "~/sdk/go1.22.3"), go("gi", "install", ""), go("gc", "custom", "/opt/go"),
-        dk("dk")]});
+        dk("dk"), hr("hb", "bearer"), hr("ho", "oauth-client-credentials")]});
     host.add_file(".vscode/run.json", &serde_json::to_string_pretty(&file).unwrap());
     host.add_file("api/pom.xml", "<project/>");
     crate::util::calls::reset();
     let listed = crate::launch::scripts::execution_list(&project);
-    assert_eq!(listed.iter().filter(|c| !c.launch.config.id.ends_with(".watch")).count(), 27);
+    assert_eq!(listed.iter().filter(|c| !c.launch.config.id.ends_with(".watch")).count(), 29);
     assert_eq!(listed.iter().filter(|c| c.launch.config.id.ends_with(".watch")).count(), 3, "Spring Boot and Gradle-built Tomcat watch");
     crate::view::push_tree(&project);
     assert_eq!(crate::util::calls::count("run_command"), 0, "listing and tree with outside env files");
@@ -771,7 +802,14 @@ fn start_listing_and_tree_never_probe_or_run_ide_actions() {
     for call in ["run_command", "find_files", "sdks"] {
         assert_eq!(crate::util::calls::count(call), 0, "{call}");
     }
-    assert_eq!(host.configuration_runs().iter().filter(|r| !r.1.ends_with(".watch")).count(), 26);
+    // The HTTP requests (the OAuth one writes its helper script): no probe, no IDE action.
+    crate::util::calls::reset();
+    action(&host, "run", "cfg:hb");
+    action(&host, "run", "cfg:ho");
+    for call in ["run_command", "start", "find_files", "sdks"] {
+        assert_eq!(crate::util::calls::count(call), 0, "{call}");
+    }
+    assert_eq!(host.configuration_runs().iter().filter(|r| !r.1.ends_with(".watch")).count(), 28);
     assert_eq!(reloads.get(), 0, "no execute_command");
 }
 

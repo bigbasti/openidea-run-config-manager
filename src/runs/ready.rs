@@ -75,8 +75,16 @@ pub fn ready_for(kind: &str) -> Vec<Regex> {
             r"(?i)listening (on )?(port |:)\d+",
             r"(?i)running on https?://",
         ]),
+        // curl -i: the response's status line.
+        "http-request" => compile(&[r"(?m)^HTTP/\d(?:\.\d)?\s+\d{3}\b"]),
         _ => Vec::new(),
     }
+}
+
+/// The status code of the last response in curl's `-i` output (`HTTP/1.1 404 Not Found`).
+pub fn http_status(text: &str) -> Option<u16> {
+    let re = Regex::new(r"(?m)^HTTP/\d(?:\.\d)?\s+(\d{3})\b").expect("built-in pattern");
+    re.captures_iter(text).last().and_then(|c| c[1].parse().ok())
 }
 
 /// Patterns whose first match signals that startup failed.
@@ -218,6 +226,15 @@ mod tests {
         assert!(ready("npm", "Server listening on port 3000"));
         assert!(ready("npm", "App is running on http://localhost:3000"));
         assert!(ready("npm", "TARDIS mock listening on http://127.0.0.1:9191"));
+    }
+
+    #[test]
+    fn http_request_status_line() {
+        assert!(ready("http-request", "HTTP/1.1 200 OK\r\n"));
+        assert!(ready("http-request", "x\nHTTP/2 404 \n"));
+        assert!(!ready("http-request", "see HTTP/1.1 200 here"));
+        assert_eq!(http_status("HTTP/1.1 301 Moved\nLocation: /\n\nHTTP/2 204\n\n"), Some(204));
+        assert_eq!(http_status("no status"), None);
     }
 
     #[test]

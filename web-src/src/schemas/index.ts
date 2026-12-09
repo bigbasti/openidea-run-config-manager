@@ -7,6 +7,7 @@ import { customCommandSchema } from './custom-command';
 import { dockerSchema } from './docker';
 import { gradleTaskSchema } from './gradle-task';
 import { goSchema } from './go';
+import { httpRequestSchema } from './http-request';
 import { javaSchema } from './java';
 import { mavenGoalSchema } from './maven-goal';
 import { npmSchema } from './npm';
@@ -21,6 +22,7 @@ const SCHEMAS: Partial<Record<RunConfigType, SchemaFn>> = {
   'custom-command': customCommandSchema,
   docker: dockerSchema,
   go: goSchema,
+  'http-request': httpRequestSchema,
   'gradle-task': gradleTaskSchema,
   java: javaSchema,
   'maven-goal': mavenGoalSchema,
