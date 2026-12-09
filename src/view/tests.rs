@@ -441,7 +441,7 @@ fn activate_subscribes_run_json() {
     assert_eq!(host.path_subscriptions().get("files-changed"), Some(&vec![".vscode/run.json".to_string()]));
 }
 
-const GO_UNSUPPORTED: &str = "Running Go configurations isn't supported in this build yet.";
+const DOCKER_UNSUPPORTED: &str = "Running Docker configurations isn't supported in this build yet.";
 
 fn infos(host: &MockHost) -> Vec<String> {
     host.notifications().into_iter().filter(|n| n.level == openidea_plugin::NotificationLevel::Info).map(|n| n.body).collect()
@@ -453,11 +453,11 @@ fn errors(host: &MockHost) -> Vec<String> {
 
 #[test]
 fn unsupported_type_is_an_info_notice() {
-    let (host, project) = setup(vec![of_type("n", "go"), of_type("s", "docker")]);
+    let (host, project) = setup(vec![of_type("n", "docker"), of_type("s", "http-request")]);
     host.set_execution_configurations(crate::launch::scripts::execution_list(&project));
     action(&host, "run", "cfg:n");
     action(&host, "restart", "cfg:s");
-    assert_eq!(infos(&host), [GO_UNSUPPORTED, "Running Docker configurations isn't supported in this build yet."]);
+    assert_eq!(infos(&host), [DOCKER_UNSUPPORTED, "Running HTTP Requests configurations isn't supported in this build yet."]);
     assert!(errors(&host).is_empty());
     assert!(RunState::load(ROOT).records.is_empty(), "no record left behind");
     assert!(host.configuration_runs().is_empty());
@@ -465,15 +465,15 @@ fn unsupported_type_is_an_info_notice() {
 
 #[test]
 fn group_run_reports_unsupported_types_as_info() {
-    let mut n1 = of_type("n1", "go");
+    let mut n1 = of_type("n1", "docker");
     n1["group"] = json!("G");
-    let mut n2 = of_type("n2", "go");
+    let mut n2 = of_type("n2", "docker");
     n2["group"] = json!("G");
     let (host, project) = setup(vec![n1, n2, cc("c", Some("G"))]);
     host.set_execution_configurations(crate::launch::scripts::execution_list(&project));
     action(&host, "run-group-parallel", "grp:G");
     assert_eq!(host.configuration_runs().len(), 1, "the supported member starts");
-    assert_eq!(infos(&host), [GO_UNSUPPORTED], "one notice per type");
+    assert_eq!(infos(&host), [DOCKER_UNSUPPORTED], "one notice per type");
     assert!(errors(&host).is_empty());
 }
 
@@ -494,9 +494,9 @@ fn stop_failures_are_collected() {
 fn stop_errors_reach_the_user() {
     // A stop that fails is shown as an error notification (the reporting path of stop-all/stop-group).
     let (host, project) = setup(vec![cc("a", Some("G"))]);
-    super::commands::report_for_test(&project, "Stop Cfg a: boom\nRunning Go configurations isn't supported in this build yet.");
+    super::commands::report_for_test(&project, "Stop Cfg a: boom\nRunning Docker configurations isn't supported in this build yet.");
     assert_eq!(errors(&host), ["Stop Cfg a: boom"]);
-    assert_eq!(infos(&host), ["Running Go configurations isn't supported in this build yet."]);
+    assert_eq!(infos(&host), ["Running Docker configurations isn't supported in this build yet."]);
 }
 
 #[test]
@@ -716,6 +716,12 @@ fn start_listing_and_tree_never_probe_or_run_ide_actions() {
             "typeOptions":{"launchMode":mode,"pythonPath":py,"scriptPath":"main.py","moduleName":"pkg.cli","framework":"fastapi",
             "frameworkCommand":"main:app --reload","pytestArgs":"-k smoke","customArgs":"-c pass","buildRoot":""}})
     };
+    // Go: `go` comes from `goPath` alone; nothing is probed to run it.
+    let go = |id: &str, mode: &str, go: &str| {
+        json!({"id":id,"name":id,"type":"go","projectPath":"api","workspaceFolder":"p","env":{},"programArgs":"--x","vmArgs":"-trimpath",
+            "typeOptions":{"launchMode":mode,"goPath":go,"packagePath":"./cmd/server","testArgs":"./...","outputPath":"./bin/server",
+            "customArgs":"vet ./...","buildRoot":"","race":true,"colorOutput":true}})
+    };
     let (host, project, reloads) = unlisted_host(Platform::Mac);
     // Env files outside the project and with `${userHome}`: read only by a start.
     let mut a = cc("a", None);
@@ -727,22 +733,23 @@ fn start_listing_and_tree_never_probe_or_run_ide_actions() {
     let file = json!({"version":"1.1.0","configurations":[sb("m","maven","maven"), sb("g","gradle","gradle"), sb("j","java-main","maven"), a,
         jv("jm","maven","maven"), jv("jg","gradle","gradle"), jv("jj","java-main","maven"), jv("jx","maven-custom","maven"), jv("jy","gradle-custom","gradle"), qk("qm","maven"), qk("qg","gradle"),
         mg("mg"), gt("gw", "./gradlew"), gt("gs", "gradle"), tc("tg", "gradle"), tc("tm", "maven"),
-        py("ps", "script", "/p/api/.venv"), py("pm", "module", "~/.pyenv/versions/3.12.1"), py("pf", "framework", ""), py("pt", "pytest", "/usr"), py("pc", "custom", "/opt/homebrew/bin/python3.12")]});
+        py("ps", "script", "/p/api/.venv"), py("pm", "module", "~/.pyenv/versions/3.12.1"), py("pf", "framework", ""), py("pt", "pytest", "/usr"), py("pc", "custom", "/opt/homebrew/bin/python3.12"),
+        go("gr", "run", "/usr/local/go"), go("gt", "test", ""), go("gb", "build", "~/sdk/go1.22.3"), go("gi", "install", ""), go("gc", "custom", "/opt/go")]});
     host.add_file(".vscode/run.json", &serde_json::to_string_pretty(&file).unwrap());
     host.add_file("api/pom.xml", "<project/>");
     crate::util::calls::reset();
     let listed = crate::launch::scripts::execution_list(&project);
-    assert_eq!(listed.iter().filter(|c| !c.launch.config.id.ends_with(".watch")).count(), 21);
+    assert_eq!(listed.iter().filter(|c| !c.launch.config.id.ends_with(".watch")).count(), 26);
     assert_eq!(listed.iter().filter(|c| c.launch.config.id.ends_with(".watch")).count(), 3, "Spring Boot and Gradle-built Tomcat watch");
     crate::view::push_tree(&project);
     assert_eq!(crate::util::calls::count("run_command"), 0, "listing and tree with outside env files");
     assert!(host.process_runs().is_empty());
     action(&host, "run", "cfg:m");
     host.set_execution_configurations(listed);
-    for id in ["g", "j", "a", "jm", "jg", "jj", "jx", "jy", "qm", "qg", "mg", "gw", "gs", "tg", "tm", "ps", "pm", "pf", "pt", "pc"] {
+    for id in ["g", "j", "a", "jm", "jg", "jj", "jx", "jy", "qm", "qg", "mg", "gw", "gs", "tg", "tm", "ps", "pm", "pf", "pt", "pc", "gr", "gt", "gb", "gi", "gc"] {
         action(&host, "run", &format!("cfg:{id}"));
     }
-    assert_eq!(host.configuration_runs().iter().filter(|r| !r.1.ends_with(".watch")).count(), 20);
+    assert_eq!(host.configuration_runs().iter().filter(|r| !r.1.ends_with(".watch")).count(), 25);
     // Only the start of `a` probes: its outside env file, the shell environment, the home env file.
     assert_eq!(crate::util::calls::count("run_command"), 3);
     for call in ["start", "find_files", "sdks"] {

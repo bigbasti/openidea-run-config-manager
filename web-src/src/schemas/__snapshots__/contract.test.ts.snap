@@ -170,6 +170,328 @@ Leave **off** for scripts that just print output — they get the prettifier plu
 }
 `;
 
+exports[`golden detection contexts > 'go' > the form built from the context matches the snapshot 1`] = `
+{
+  "advanced": [
+    {
+      "help": "Load environment variables from one or more \`.env\` files. Files are loaded fresh on every run, so editing a file takes effect without re-saving the config.
+
+Files are loaded **top-to-bottom** — when two files declare the same key, the later file wins. The "Environment variables" table below has the highest priority and overrides any values from \`.env\` files.
+
+**Merge order at launch:**
+- process env
+- \`.env\` files (top to bottom)
+- the table below
+- adapter overrides
+
+A missing file is highlighted in orange and skipped at run time (the launch continues).
+
+**Supported syntax:** \`KEY=value\`, \`# comments\`, single/double quotes, and a leading \`export \`. Inline \`\${OTHER}\` expansion is intentionally NOT supported — keep values literal.",
+      "key": "envFiles",
+      "kind": "envFileList",
+      "label": ".env files",
+    },
+    {
+      "examples": [
+        "GOENV=production",
+        "PORT=8080",
+        "DATABASE_URL=\${env:DATABASE_URL}",
+      ],
+      "help": "Merged on top of the inherited environment. Later entries override earlier ones. Supports \`\${VAR}\` and \`\${env:VAR}\` (environment variables), \`\${workspaceFolder}\`, \`\${userHome}\`, and \`\${cwd}\` / \`\${projectPath}\`. Unresolved variables expand to an empty string at launch.",
+      "key": "env",
+      "kind": "kv",
+      "label": "Environment variables",
+    },
+    {
+      "dependsOn": {
+        "key": "typeOptions.launchMode",
+        "oneOf": [
+          "run",
+          "custom",
+        ],
+      },
+      "examples": [
+        "--port 8080",
+        "--config \${workspaceFolder}/config.yaml",
+      ],
+      "help": "Arguments passed to the **program** (not to \`go\`). For \`go run\`, these appear after the package path. Supports \`\${VAR}\` and \`\${env:VAR}\` (environment variables), \`\${workspaceFolder}\`, \`\${userHome}\`, and \`\${cwd}\` / \`\${projectPath}\`. Unresolved variables expand to an empty string at launch.",
+      "inspectable": true,
+      "key": "programArgs",
+      "kind": "text",
+      "label": "Program args",
+      "placeholder": "--port 8080 --config config.yaml",
+    },
+    {
+      "examples": [
+        "-ldflags "-X main.version=1.0.0 -s -w"",
+        "-tags integration",
+        "-trimpath -ldflags "-s -w"",
+      ],
+      "help": "Extra flags inserted between the \`go\` subcommand and the package path. Used for build-time customisation:
+- \`-ldflags "..."\` — linker flags (embed version, strip debug info)
+- \`-tags <tag>\` — build constraint tags
+- \`-trimpath\` — remove local path info from binaries
+
+Supports \`\${VAR}\` and \`\${env:VAR}\` (environment variables), \`\${workspaceFolder}\`, \`\${userHome}\`, and \`\${cwd}\` / \`\${projectPath}\`. Unresolved variables expand to an empty string at launch.",
+      "inspectable": true,
+      "key": "vmArgs",
+      "kind": "text",
+      "label": "Go tool flags",
+      "placeholder": "-ldflags "-X main.version=1.0" -tags prod",
+    },
+    {
+      "examples": [
+        "",
+        "backend",
+        "..",
+      ],
+      "help": "Directory containing \`go.mod\`. Leave blank when \`go.mod\` is in the same directory as the project path. Override for monorepos where the module root is above the workspace folder, or when the project path is a subdirectory of the module.",
+      "key": "typeOptions.buildRoot",
+      "kind": "folderPath",
+      "label": "Module root",
+      "relativeTo": "workspaceFolder",
+    },
+    {
+      "help": "Configurations that must be started before this one.
+
+The runner walks the list **in order** — each dependency is started and waited on until it reaches a running state, then the delay (in seconds) elapses, then the next step runs.
+
+Recursive: a dependency with its own dependencies triggers them first. Cycles are detected at run time.",
+      "key": "dependsOn",
+      "kind": "dependencyList",
+      "label": "Depends on",
+      "options": [],
+    },
+    {
+      "help": "When **enabled** (default), the integrated terminal closes automatically once the process exits — either naturally or via the Stop button.
+
+When **disabled**, the terminal lingers after the process ends so you can scroll back through the logs; press any key to dismiss it.
+
+Useful for diagnosing crashes — the typical case where stopping a config blanked out the terminal before you could read the error.",
+      "inlineLabel": true,
+      "key": "closeTerminalOnExit",
+      "kind": "boolean",
+      "label": "Close terminal as soon as process ends",
+    },
+  ],
+  "common": [
+    {
+      "examples": [
+        "API Server",
+        "Background Worker",
+        "CLI Tool",
+      ],
+      "help": "Display name shown in the sidebar tree. Purely cosmetic.",
+      "key": "name",
+      "kind": "text",
+      "label": "Name",
+      "placeholder": "My Go App",
+      "required": true,
+    },
+    {
+      "examples": [
+        "",
+        "backend",
+        "services/api",
+      ],
+      "help": "Path to the Go project root (where go.mod or the main package lives), relative to the workspace folder.",
+      "key": "projectPath",
+      "kind": "folderPath",
+      "label": "Project path",
+      "relativeTo": "workspaceFolder",
+    },
+    {
+      "help": "How to invoke the \`go\` tool.
+
+- **run** — compile and run a package in one step (no output binary produced).
+- **test** — run the test suite.
+- **build** — produce a binary; use the Output binary field to control where it lands.
+- **install** — build and install the binary into \`$GOPATH/bin\`.
+- **custom** — append free-form arguments directly to \`go\` for advanced use cases (e.g. \`go generate ./...\`).",
+      "key": "typeOptions.launchMode",
+      "kind": "select",
+      "label": "Launch mode",
+      "options": [
+        {
+          "label": "Run a package  (go run)",
+          "value": "run",
+        },
+        {
+          "label": "Run tests  (go test)",
+          "value": "test",
+        },
+        {
+          "label": "Build binary  (go build)",
+          "value": "build",
+        },
+        {
+          "label": "Install binary  (go install)",
+          "value": "install",
+        },
+        {
+          "label": "Custom command  (go <args>)",
+          "value": "custom",
+        },
+      ],
+    },
+  ],
+  "typeSpecific": [
+    {
+      "examples": [
+        "/usr/local/go",
+        "/opt/homebrew/opt/go/libexec",
+      ],
+      "help": "Go installation to use. Auto-detected from the IDE's Go SDKs (when the plugin may not read them: \`$GOROOT\`, \`go\` on PATH, version managers (gvm, asdf, mise, goenv), and standard install locations).
+
+Leave blank to use \`go\` on PATH. When set, \`$GOROOT\` and the install's \`bin/\` directory are prepended to \`PATH\` at launch.
+
+**Tip:** Download Go from [go.dev/dl](https://go.dev/dl/).",
+      "key": "typeOptions.goPath",
+      "kind": "selectOrCustom",
+      "label": "Go runtime",
+      "options": [
+        {
+          "label": "/Users/u/sdk/go1.22.3 — Go 1.22.3",
+          "value": "/Users/u/sdk/go1.22.3",
+        },
+        {
+          "label": "/usr/local/go — Go 1.21.5",
+          "value": "/usr/local/go",
+        },
+      ],
+      "placeholder": "/usr/local/go",
+    },
+    {
+      "dependsOn": {
+        "key": "typeOptions.launchMode",
+        "oneOf": [
+          "run",
+          "build",
+          "install",
+        ],
+      },
+      "examples": [
+        ".",
+        "./cmd/server",
+        "./cmd/...",
+      ],
+      "help": "Package path passed to \`go run\`, \`go build\`, or \`go install\`. Examples: \`.\` (module root), \`./cmd/server\` (a specific command), \`./...\` (all packages — mainly for build/install). Leave blank for \`.\`.",
+      "key": "typeOptions.packagePath",
+      "kind": "selectOrCustom",
+      "label": "Package",
+      "options": [
+        {
+          "label": ".",
+          "value": ".",
+        },
+        {
+          "label": "./cmd/server",
+          "value": "./cmd/server",
+        },
+      ],
+      "placeholder": "./cmd/server",
+    },
+    {
+      "dependsOn": {
+        "equals": "test",
+        "key": "typeOptions.launchMode",
+      },
+      "examples": [
+        "./...",
+        "./... -run TestFoo -v",
+        "-bench=. -benchmem",
+      ],
+      "help": "Arguments appended to \`go test\`. Include package paths and \`-run\` regex filters here. Examples:
+- \`./...\` — run all tests
+- \`./internal/... -run TestAuth -v\` — verbose, filtered to TestAuth
+- \`-bench=.\` — run benchmarks",
+      "inspectable": true,
+      "key": "typeOptions.testArgs",
+      "kind": "text",
+      "label": "Test args",
+      "placeholder": "./... -run TestFoo -v -count=1",
+    },
+    {
+      "dependsOn": {
+        "equals": "build",
+        "key": "typeOptions.launchMode",
+      },
+      "examples": [
+        "./bin/server",
+        "./build/app",
+        "/usr/local/bin/mytool",
+      ],
+      "help": "Path for the \`-o\` flag when building. Empty = the default output name from \`go build\` (typically the module/package name in the current directory).",
+      "key": "typeOptions.outputPath",
+      "kind": "text",
+      "label": "Output binary",
+      "placeholder": "./bin/server",
+    },
+    {
+      "dependsOn": {
+        "equals": "custom",
+        "key": "typeOptions.launchMode",
+      },
+      "examples": [
+        "generate ./...",
+        "vet ./...",
+        "env GOARCH=arm64 build .",
+      ],
+      "help": "Arguments appended verbatim to \`go\`. The full command becomes: \`go <customArgs>\`.
+
+Examples: \`generate ./...\`, \`vet ./...\`, \`env GOARCH=arm64 build .\`",
+      "inspectable": true,
+      "key": "typeOptions.customArgs",
+      "kind": "text",
+      "label": "Custom args",
+      "placeholder": "generate ./...",
+    },
+    {
+      "dependsOn": {
+        "key": "typeOptions.launchMode",
+        "oneOf": [
+          "run",
+          "test",
+          "build",
+        ],
+      },
+      "help": "Passes \`-race\` to \`go run\`, \`go test\`, or \`go build\`. The race detector instruments memory accesses and reports data races at runtime. Incurs a modest CPU overhead (~2×) and small memory overhead. **Not supported for \`go install\` or \`custom\` mode.**",
+      "inlineLabel": true,
+      "key": "typeOptions.race",
+      "kind": "boolean",
+      "label": "Enable race detector (-race)",
+    },
+    {
+      "help": "Sets \`FORCE_COLOR=1\`, \`CLICOLOR_FORCE=1\`, and \`TERM=xterm-256color\` so libraries that auto-detect TTY don't strip ANSI color codes.",
+      "inlineLabel": true,
+      "key": "typeOptions.colorOutput",
+      "kind": "boolean",
+      "label": "Colored log output",
+    },
+    {
+      "dependsOn": {
+        "key": "typeOptions.launchMode",
+        "oneOf": [
+          "run",
+          "custom",
+        ],
+      },
+      "examples": [
+        "8080",
+        "3000",
+        "9090",
+      ],
+      "help": "Informational — the app is responsible for binding the port. Used for dependency resolution and can appear in tooltips.",
+      "key": "port",
+      "kind": "number",
+      "label": "Port (optional)",
+      "max": 65535,
+      "min": 1,
+    },
+  ],
+}
+`;
+
 exports[`golden detection contexts > 'gradle-task' > the form built from the context matches the snapshot 1`] = `
 {
   "advanced": [
