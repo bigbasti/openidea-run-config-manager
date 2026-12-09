@@ -120,9 +120,12 @@ describe("TreeView", () => {
     deliver(model([node({ key: "cfg:1", label: "API", buildActions: [{ id: "maven.clean", label: "Maven: Clean" }] })]));
     fireEvent.contextMenu(row("API"));
     const items = within(screen.getByRole("menu")).getAllByRole("menuitem").map((m) => m.textContent);
-    expect(items).toEqual(["Run", "Maven: Clean", "Edit", "Clone", "Delete", "Add to Group…"]);
+    expect(items).toEqual(["Run", "Run in Terminal", "Maven: Clean", "Edit", "Clone", "Delete", "Add to Group…"]);
     fireEvent.click(screen.getByText("Maven: Clean"));
     expect(sent()).toContainEqual({ cmd: "action", action: "build:maven.clean", key: "cfg:1" });
+    fireEvent.contextMenu(row("API"));
+    fireEvent.click(screen.getByText("Run in Terminal"));
+    expect(sent()).toContainEqual({ cmd: "action", action: "run-in-terminal", key: "cfg:1" });
   });
 
   it("stop_all_hidden_when_nothing_running", () => {

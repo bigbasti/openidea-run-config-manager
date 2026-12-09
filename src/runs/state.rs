@@ -41,6 +41,10 @@ pub struct RunRecord {
     /// Last partial output line (at most `TAIL_MAX` bytes), so a pattern split across chunks matches.
     #[serde(default)]
     pub tail: String,
+    /// Runs in a terminal session (`run-in-terminal`): `op_id` is the session's operation id, its
+    /// key `rcm:<ide id>`. No readiness detection: `Running` from the start.
+    #[serde(default)]
+    pub terminal: bool,
 }
 
 /// Longest carried-over partial line.
@@ -60,6 +64,7 @@ impl RunRecord {
             exit_status: None,
             kind: String::new(),
             tail: String::new(),
+            terminal: false,
         }
     }
 

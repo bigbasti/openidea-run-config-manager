@@ -20,9 +20,9 @@ Requirements: Rust with the `wasm32-wasip2` target and the `openidea-plugin` CLI
 
 Required: `project.read`, `project.write`, `events`, `storage`. Optional: `process:sh` (macOS/Linux)
 or `process:powershell` (Windows) to run configurations, `run.output` (readiness detection),
-`build.read` (SDK lists), and `ide.commands`: reloads OpenIDEA's run configuration list (action
-Reload Run Configurations) so configurations from `.vscode/run.json` can be started right after
-they change. Without it, run **Reload Run Configurations** (Find Action) yourself after editing
-run.json; the plugin shows this hint when a configuration is not listed yet.
+`build.read` (SDK lists). No `ide.commands`: user decision 2026-12-09 (revised): plugin-triggered reload deadlocks the host (the IDE refresh re-enters the busy plugin), so no `ide.commands`; not-yet-listed configs get a reload hint and a terminal fallback. OpenIDEA lists
+configurations from `.vscode/run.json` when it reloads its run configurations; when you start one it
+has not loaded yet, run **Reload Run Configurations** (Find Action) and start it again, or press
+**Run in Terminal** in the notification (also in the tree's context menu) to run it in a Terminal tab now.
 
 IDE check status: Verified 2026-12-09 on OpenIDEA 0.1.59 (macOS): linked plugin appears after Settings › Plugins › gear › Rescan Plugins; the right-stripe icon opens an empty Run Configurations window; optional `process:powershell` is accepted on macOS without blocking (no executable resolved), `process:sh` resolves to /bin/sh.

@@ -57,17 +57,14 @@ impl Plugin for Main {
             if scope.as_ref().is_some_and(|s| *s != root) {
                 continue;
             }
-            if changed_files.contains(&root) {
-                runs::reload::reload_ide_configs(p);
-            }
             if changed_files.contains(&root) || run_signature(p) != sig {
                 view::push_tree(p);
             }
         }
     }
 
-    fn run_command(&mut self, command: &str, ctx: &Invocation, _input: Option<&str>) -> Result<Option<String>, Error> {
-        view::commands::run_command(command, ctx)
+    fn run_command(&mut self, command: &str, ctx: &Invocation, input: Option<&str>) -> Result<Option<String>, Error> {
+        view::commands::run_command(command, ctx, input)
     }
 }
 

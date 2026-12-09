@@ -493,8 +493,8 @@ fn stop_failures_are_collected() {
 #[test]
 fn stop_errors_reach_the_user() {
     // A stop that fails is shown as an error notification (the reporting path of stop-all/stop-group).
-    let (host, _project) = setup(vec![cc("a", Some("G"))]);
-    super::commands::report_for_test("Stop Cfg a: boom\nRunning Go configurations isn't supported in this build yet.");
+    let (host, project) = setup(vec![cc("a", Some("G"))]);
+    super::commands::report_for_test(&project, "Stop Cfg a: boom\nRunning Go configurations isn't supported in this build yet.");
     assert_eq!(errors(&host), ["Stop Cfg a: boom"]);
     assert_eq!(infos(&host), ["Running Go configurations isn't supported in this build yet."]);
 }
@@ -515,27 +515,24 @@ fn event_pushes_go_to_the_invoking_window_project_only() {
     assert_eq!(last_tree(&host)["root"], "/q");
 }
 
-// ---- the IDE's run configuration list (fix round 2) ----
+// ---- configurations the IDE has not listed yet (fix round: hint + terminal fallback) ----
 
-use crate::runs::reload;
+use crate::runs::unlisted;
 
-/// `/p` with configs `a` and `b`, the IDE's list still empty (start_run → NotFound), and a counter of
-/// "Reload Run Configurations" runs. `granted`: the optional `ide.commands`.
-fn unlisted(granted: bool) -> (MockHost, Project, std::rc::Rc<std::cell::Cell<u32>>) {
-    let mut caps_list = vec!["project.read", "project.write", "events", "storage", "process:sh"];
-    if granted {
-        caps_list.push("ide.commands");
-    }
+/// `/p` with configs `a` and `b`, the IDE's list still empty (start_run → NotFound). `ide.commands`
+/// is granted and "Reload Run Configurations" counted, to prove the plugin never runs it.
+fn unlisted_host(p: Platform) -> (MockHost, Project, std::rc::Rc<std::cell::Cell<u32>>) {
+    let caps_list = ["project.read", "project.write", "events", "storage", "process:sh", "process:powershell", "ide.commands"];
     let host = MockHost::install().with_capabilities(&caps_list);
     host.set_project_root(Some(ROOT));
     caps::set(&caps_list.iter().map(|c| c.to_string()).collect::<Vec<_>>());
-    platform::set_for_test(Platform::Mac);
+    platform::set_for_test(p);
     crate::runs::state::set_now_for_test(10_000);
-    let file = json!({"version":"1.1.0","configurations":[cc("a", None), cc("b", None)]});
+    let file = json!({"version":"1.1.0","configurations":[cc("a", Some("G")), cc("b", Some("G"))]});
     host.add_file(".vscode/run.json", &serde_json::to_string_pretty(&file).unwrap());
     let reloads = std::rc::Rc::new(std::cell::Cell::new(0));
     let r = reloads.clone();
-    host.on_command(reload::RELOAD_ACTION, move |_| {
+    host.on_command("run.reloadConfigs", move |_| {
         r.set(r.get() + 1);
         Ok(None)
     });
@@ -543,114 +540,192 @@ fn unlisted(granted: bool) -> (MockHost, Project, std::rc::Rc<std::cell::Cell<u3
     (host, project, reloads)
 }
 
-fn retry_timer(attempt: u32) -> String {
-    reload::retry_timer(ROOT, "a", attempt)
-}
-
-fn fire(host: &MockHost, timer: &str) {
-    let e = host.fire_timer(timer).unwrap_or_else(|| panic!("timer {timer} not armed: {:?}", host.timers()));
-    Main.handle_events(&[e], &host.invocation());
-}
-
-#[test]
-fn unlisted_config_reloads_ide_list_and_retries() {
-    let (host, project, reloads) = unlisted(true);
-    action(&host, "run", "cfg:a");
-    assert_eq!(reloads.get(), 1);
-    assert_eq!(host.timers().get(&retry_timer(1)), Some(&reload::RETRY_MS));
-    assert_eq!(RunState::load(ROOT).get("a").unwrap().phase, RunPhase::Preparing);
-    assert_eq!(node(&last_tree(&host), "cfg:a")["description"], "Preparing…");
-    assert!(host.notifications().is_empty() && host.notifications_with_actions().is_empty());
-    // The IDE has reloaded by the time the timer fires.
-    host.set_execution_configurations(crate::launch::scripts::execution_list(&project));
-    fire(&host, &retry_timer(1));
-    let rec = RunState::load(ROOT).get("a").cloned().unwrap();
-    assert_eq!((rec.phase, rec.op_id.is_empty()), (RunPhase::Starting, false));
-    assert_eq!(host.configuration_runs()[0].1, "rcm-a");
-    assert_eq!(node(&last_tree(&host), "cfg:a")["description"], "Starting…");
-    assert_eq!(reloads.get(), 1);
+fn hints(host: &MockHost) -> Vec<openidea_plugin::mock::ActionNotification> {
+    host.project_notifications().into_iter().map(|(root, n)| {
+        assert_eq!(root, ROOT);
+        n
+    }).collect()
 }
 
 #[test]
-fn unlisted_config_gives_up_after_three_retries() {
-    let (host, _project, reloads) = unlisted(true);
+fn unlisted_config_shows_one_hint_with_run_in_terminal() {
+    let (host, _project, reloads) = unlisted_host(Platform::Mac);
     action(&host, "run", "cfg:a");
-    for attempt in 1..=3 {
-        fire(&host, &retry_timer(attempt));
+    assert_eq!(reloads.get(), 0, "never runs the IDE action (it deadlocks the host)");
+    assert!(host.timers().is_empty(), "no retry timers");
+    assert!(RunState::load(ROOT).records.is_empty(), "the Preparing record is removed");
+    let h = hints(&host);
+    assert_eq!(h.len(), 1);
+    assert_eq!(h[0].notification.level, openidea_plugin::NotificationLevel::Info);
+    assert_eq!(h[0].notification.title, "Run Configurations");
+    assert_eq!(
+        h[0].notification.body,
+        "OpenIDEA hasn't loaded \"Cfg a\" yet. Run 'Reload Run Configurations' (Find Action), then start it again — or run it in a terminal now."
+    );
+    assert_eq!(h[0].actions.len(), 1);
+    assert_eq!((h[0].actions[0].label.as_str(), h[0].actions[0].command.as_str()), ("Run in Terminal", unlisted::RUN_IN_TERMINAL));
+    assert_eq!(h[0].actions[0].argument.as_deref(), Some("a"));
+    assert!(errors(&host).is_empty() && infos(&host).is_empty());
+    assert!(node(&last_tree(&host), "cfg:a").get("state").is_none());
+}
+
+#[test]
+fn group_run_of_unlisted_configs_shows_one_hint() {
+    for sequential in [false, true] {
+        let (host, _project, reloads) = unlisted_host(Platform::Mac);
+        action(&host, if sequential { "run-group-sequential" } else { "run-group-parallel" }, "grp:G");
+        let h = hints(&host);
+        assert_eq!(h.len(), 1, "sequential={sequential}: {h:?}");
+        assert_eq!(reloads.get(), 0);
+        assert!(errors(&host).is_empty(), "{:?}", errors(&host));
+        if !sequential {
+            assert!(h[0].notification.body.starts_with("OpenIDEA hasn't loaded \"Cfg a\", \"Cfg b\" yet."), "{}", h[0].notification.body);
+            assert_eq!(h[0].actions[0].argument.as_deref(), Some("a\nb"));
+        }
     }
-    assert!(!host.timers().contains_key(&retry_timer(4)));
-    assert!(RunState::load(ROOT).get("a").is_none());
-    let errors = errors(&host);
-    assert_eq!(errors.len(), 1, "{errors:?}");
-    assert!(errors[0].contains("after reloading"), "{errors:?}");
-    assert_eq!(reloads.get(), 1);
 }
 
 #[test]
-fn stopped_while_waiting_for_retry_does_not_start() {
-    let (host, project, _reloads) = unlisted(true);
-    action(&host, "run", "cfg:a");
-    action(&host, "stop", "cfg:a");
-    assert!(RunState::load(ROOT).get("a").is_none());
-    host.set_execution_configurations(crate::launch::scripts::execution_list(&project));
-    fire(&host, &retry_timer(1));
-    assert!(host.configuration_runs().is_empty());
-}
-
-#[test]
-fn unlisted_config_without_grant_shows_reload_hint() {
-    let (host, _project, reloads) = unlisted(false);
-    action(&host, "run", "cfg:a");
-    assert_eq!(reloads.get(), 0);
-    assert!(host.timers().is_empty());
-    assert!(RunState::load(ROOT).records.is_empty());
-    let hints = host.notifications_with_actions();
-    assert_eq!(hints.len(), 1);
-    let hint = format!("{:?}", hints[0]);
-    assert!(hint.contains("Reload Run Configurations") && hint.contains("\"permissions\""), "{hint}");
-    assert!(errors(&host).is_empty());
-    // A group run shows the hint once, not per member.
-    let (host, _project, _) = unlisted(false);
-    let mut st_file = RunFile::parse(&host.invocation().project().unwrap().read_file(".vscode/run.json").unwrap()).unwrap();
-    st_file.set_group("a", Some("G"));
-    st_file.set_group("b", Some("G"));
-    host.add_file(".vscode/run.json", &st_file.to_text());
-    action(&host, "run-group-parallel", "grp:G");
-    assert_eq!(host.notifications_with_actions().len(), 1);
-    assert!(errors(&host).is_empty());
-    // The button's command opens the permissions.
-    Main.run_command("permissions", &host.invocation(), None).unwrap();
-    assert_eq!(host.opened_permissions(), 1);
-}
-
-#[test]
-fn run_json_change_reloads_ide_list_debounced() {
-    let (host, _project, reloads) = unlisted(true);
-    let changed = || Event::FilesChanged(FilesChanged { project: Some(ROOT.into()), modified: vec![".vscode/run.json".into()], ..FilesChanged::default() });
-    Main.handle_events(&[changed()], &host.invocation());
-    Main.handle_events(&[changed()], &host.invocation());
-    assert_eq!(reloads.get(), 1, "debounced within 1 s");
-    crate::runs::state::set_now_for_test(10_000 + reload::DEBOUNCE_MS);
-    Main.handle_events(&[changed()], &host.invocation());
-    assert_eq!(reloads.get(), 2);
-    crate::runs::state::set_now_for_test(20_000);
-    send(&host, json!({"cmd":"ready"}));
-    assert_eq!(reloads.get(), 3, "opening the window reloads too");
-}
-
-#[test]
-fn no_reload_without_grant_or_when_it_fails() {
-    let (host, _project, reloads) = unlisted(false);
+fn ready_and_run_json_changes_do_not_reload_the_ide() {
+    let (host, _project, reloads) = unlisted_host(Platform::Mac);
     let changed = Event::FilesChanged(FilesChanged { project: Some(ROOT.into()), modified: vec![".vscode/run.json".into()], ..FilesChanged::default() });
     Main.handle_events(&[changed], &host.invocation());
     send(&host, json!({"cmd":"ready"}));
     assert_eq!(reloads.get(), 0);
-    // Granted, but the IDE action fails: logged, nothing breaks.
-    let (host, _project, _) = unlisted(true);
-    host.on_command(reload::RELOAD_ACTION, |_| Err(openidea_plugin::Error::Failed("boom".into())));
-    send(&host, json!({"cmd":"ready"}));
-    assert!(host.logs().iter().any(|(_, m)| m.contains("boom")));
-    assert_eq!(keys(&last_tree(&host)), ["type:custom-command", "cfg:a", "cfg:b"]);
+    assert!(host.timers().is_empty());
+}
+
+fn script_of(p: Platform, ide_id: &str) -> String {
+    crate::launch::scripts::script_path(ROOT, ide_id, p).unwrap()
+}
+
+#[test]
+fn run_in_terminal_opens_a_terminal_session_per_platform() {
+    for p in [Platform::Mac, Platform::Windows] {
+        crate::util::calls::reset();
+        let (host, _project, _) = unlisted_host(p);
+        Main.run_command(unlisted::RUN_IN_TERMINAL, &host.invocation(), Some("a")).unwrap();
+        let t = crate::util::calls::terminals();
+        let script = script_of(p, "rcm-a");
+        assert!(openidea_plugin::host::fs::read_bytes(&script).is_ok(), "the launch script is regenerated");
+        let last = t.last().unwrap().clone();
+        assert_eq!((last.0.as_str(), last.1.as_str(), last.2.as_str()), ("rcm:rcm-a", "Cfg a", p.shell_program()));
+        assert_eq!(last.3, p.launcher_args(&script));
+        let rec = RunState::load(ROOT).get("a").cloned().unwrap();
+        assert!(rec.terminal);
+        assert_eq!(rec.phase, RunPhase::Running);
+        assert!(rec.op_id.starts_with("mock-terminal-"), "{}", rec.op_id);
+        assert_eq!(node(&last_tree(&host), "cfg:a")["state"], "running");
+        // The exit clears it.
+        let exit = host.finish_terminal("rcm:rcm-a").unwrap();
+        Main.handle_events(&[exit], &host.invocation());
+        assert!(RunState::load(ROOT).get("a").is_none());
+    }
+}
+
+#[test]
+fn run_in_terminal_from_the_notification_runs_every_listed_config() {
+    let (host, _project, _) = unlisted_host(Platform::Mac);
+    Main.run_command(unlisted::RUN_IN_TERMINAL, &host.invocation(), Some("a\nb")).unwrap();
+    let st = RunState::load(ROOT);
+    assert!(st.get("a").unwrap().terminal && st.get("b").unwrap().terminal);
+    // And from the tree's context menu.
+    let (host, _project, _) = unlisted_host(Platform::Mac);
+    action(&host, "run-in-terminal", "cfg:b");
+    assert!(RunState::load(ROOT).get("b").unwrap().terminal);
+}
+
+#[test]
+fn failed_terminal_exit_shows_failed_and_closed_tab_does_not() {
+    let (host, _project, _) = unlisted_host(Platform::Mac);
+    action(&host, "run-in-terminal", "cfg:a");
+    let op = RunState::load(ROOT).get("a").unwrap().op_id.clone();
+    let exit = |status: i32, closed: bool| Event::Other {
+        kind: "terminal-exited".into(),
+        data: json!({"id": op, "key": "rcm:rcm-a", "status": status, "closed": closed}).to_string(),
+    };
+    Main.handle_events(&[exit(2, false)], &host.invocation());
+    // Shown failed once (the tree drops exited failures after rendering them), like a run exit.
+    let n = node(&last_tree(&host), "cfg:a");
+    assert_eq!(n["state"], "failed");
+    action(&host, "run-in-terminal", "cfg:a");
+    let op = RunState::load(ROOT).get("a").unwrap().op_id.clone();
+    let closed = Event::Other { kind: "terminal-exited".into(), data: json!({"id": op, "key": "rcm:rcm-a", "status": 1, "closed": true}).to_string() };
+    Main.handle_events(&[closed], &host.invocation());
+    assert!(RunState::load(ROOT).get("a").is_none());
+}
+
+#[test]
+fn stop_of_a_terminal_run_sends_ctrl_c() {
+    let (host, _project, _) = unlisted_host(Platform::Mac);
+    action(&host, "run-in-terminal", "cfg:a");
+    action(&host, "stop", "cfg:a");
+    assert_eq!(host.terminal_writes(), vec![("rcm:rcm-a".to_string(), "\u{3}".to_string())]);
+    assert_eq!(RunState::load(ROOT).get("a").unwrap().phase, RunPhase::Stopping);
+    assert!(host.stopped_runs().is_empty());
+    // The Ctrl-C exit (130) after Stop is not a failure.
+    let op = RunState::load(ROOT).get("a").unwrap().op_id.clone();
+    let exit = Event::Other { kind: "terminal-exited".into(), data: json!({"id": op, "key": "rcm:rcm-a", "status": 130, "closed": false}).to_string() };
+    Main.handle_events(&[exit], &host.invocation());
+    assert!(RunState::load(ROOT).get("a").is_none());
+    // A session the host no longer has: the record is dropped.
+    action(&host, "run-in-terminal", "cfg:a");
+    host.finish_terminal("rcm:rcm-a");
+    action(&host, "stop", "cfg:a");
+    assert!(RunState::load(ROOT).get("a").is_none());
+    assert!(errors(&host).is_empty(), "{:?}", errors(&host));
+}
+
+#[test]
+fn start_listing_and_tree_never_probe_or_run_ide_actions() {
+    let sb = |id: &str, mode: &str, tool: &str| {
+        json!({"id":id,"name":id,"type":"spring-boot","projectPath":"api","workspaceFolder":"p","env":{},"programArgs":"","vmArgs":"",
+            "typeOptions":{"launchMode":mode,"buildTool":tool,"gradleCommand":"./gradlew","profiles":"","mainClass":"com.x.App",
+            "classpath":"x.jar","jdkPath":"/opt/jdk","module":"","gradlePath":"","mavenPath":"","buildRoot":"/p","rebuildOnSave":true}})
+    };
+    let (host, project, reloads) = unlisted_host(Platform::Mac);
+    let file = json!({"version":"1.1.0","configurations":[sb("m","maven","maven"), sb("g","gradle","gradle"), sb("j","java-main","maven"), cc("a", None)]});
+    host.add_file(".vscode/run.json", &serde_json::to_string_pretty(&file).unwrap());
+    host.add_file("api/pom.xml", "<project/>");
+    crate::util::calls::reset();
+    let listed = crate::launch::scripts::execution_list(&project);
+    assert_eq!(listed.iter().filter(|c| !c.launch.config.id.ends_with(".watch")).count(), 4);
+    crate::view::push_tree(&project);
+    action(&host, "run", "cfg:m");
+    host.set_execution_configurations(listed);
+    for id in ["g", "j", "a"] {
+        action(&host, "run", &format!("cfg:{id}"));
+    }
+    assert_eq!(host.configuration_runs().iter().filter(|r| !r.1.ends_with(".watch")).count(), 3);
+    for call in ["run_command", "start", "find_files", "sdks"] {
+        assert_eq!(crate::util::calls::count(call), 0, "{call}");
+    }
+    assert!(host.process_runs().is_empty());
+    assert_eq!(reloads.get(), 0, "no execute_command");
+}
+
+// ---- stuck records (fix round: empty op ids, Invalid from stop_run) ----
+
+#[test]
+fn stop_of_a_record_without_op_id_removes_it_without_stop_run() {
+    let (host, _project) = setup(vec![cc("a", None)]);
+    let mut st = RunState::load(ROOT);
+    st.upsert(RunRecord::new("a", "rcm-a", RunPhase::Preparing));
+    st.save();
+    action(&host, "stop", "cfg:a");
+    assert!(RunState::load(ROOT).get("a").is_none());
+    assert!(host.stopped_runs().is_empty());
+    assert!(errors(&host).is_empty());
+}
+
+#[test]
+fn stop_run_invalid_drops_the_record_silently() {
+    let (host, _project) = setup(vec![cc("a", None)]);
+    set_phase("a", RunPhase::Running, None);
+    crate::util::calls::fail_next_stop(openidea_plugin::Error::Invalid("invalid run id".into()));
+    action(&host, "stop", "cfg:a");
+    assert!(RunState::load(ROOT).get("a").is_none());
+    assert!(errors(&host).is_empty(), "{:?}", errors(&host));
 }
 
 #[test]

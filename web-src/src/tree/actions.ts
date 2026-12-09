@@ -58,7 +58,10 @@ export function menuFor(node: TreeNode): MenuEntry[][] {
               { label: "Stop", action: "stop" },
               { label: "Restart", action: "restart" },
             ]
-          : [{ label: "Run", action: "run" }],
+          : [
+              { label: "Run", action: "run" },
+              { label: "Run in Terminal", action: "run-in-terminal" },
+            ],
         node.buildActions.map((b) => ({ label: b.label, action: `build:${b.id}` })),
         [
           { label: "Edit", action: "edit" },

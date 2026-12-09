@@ -2,13 +2,13 @@
 //! handlers of `src/extension.ts` and `src/services/GroupService.ts`). Every handled message ends
 //! with a fresh tree.
 
-use openidea_plugin::{host, Error, Invocation, LogLevel, NotificationAction, NotificationLevel, PickItem, Position, Project, Range};
+use openidea_plugin::{host, Error, Invocation, LogLevel, NotificationLevel, PickItem, Position, Project, Range};
 use serde_json::{json, Value};
 
 use super::tree::{invalid_label, is_active, post_tree, push_tree, set_expanded};
 use crate::model::run_file::is_valid_folder_path;
 use crate::model::{RunConfig, RunFile};
-use crate::runs::{self, reload, RunState};
+use crate::runs::{self, unlisted, RunState};
 use crate::store::{ConfigStore, Loaded};
 
 /// Key of the "Create new folder…" entry of the Add-to-Group picker.
@@ -21,17 +21,20 @@ fn notify(level: NotificationLevel, body: &str) {
     host::notify(level, TITLE, body);
 }
 
-/// Reports an action's failure: an unsupported type and the reload hint are information (the hint
-/// with a button to the permissions), anything else an error. Several failures (one per line) are
-/// split the same way; `"<name>: "` prefixes of notices are dropped and duplicates shown once.
-fn report(errors: &str) {
-    let strip = |l: &'_ str| -> String { l.rsplit_once(": ").filter(|(_, m)| crate::adapters::is_unsupported(m) || reload::is_reload_hint(m)).map_or(l, |(_, m)| m).to_string() };
+/// Reports an action's failure: an unsupported type is information, configurations the IDE has
+/// not listed yet get one reload hint with a "Run in Terminal" button for all of them, anything
+/// else is an error. Several failures (one per line) are split the same way; `"<name>: "` prefixes
+/// of notices are dropped and duplicates shown once.
+pub(crate) fn report(project: &Project, errors: &str) {
+    let strip = |l: &'_ str| -> String { l.rsplit_once(": ").filter(|(_, m)| crate::adapters::is_unsupported(m)).map_or(l, |(_, m)| m).to_string() };
     let mut info: Vec<String> = Vec::new();
-    let mut hint = false;
+    let mut not_listed: Vec<(String, String)> = Vec::new();
     let mut other: Vec<&str> = Vec::new();
     for line in errors.lines().filter(|l| !l.is_empty()) {
-        if reload::is_reload_hint(line) {
-            hint = true;
+        if let Some(c) = unlisted::parse(line) {
+            if !not_listed.contains(&c) {
+                not_listed.push(c);
+            }
         } else if crate::adapters::is_unsupported(line) {
             let m = strip(line);
             if !info.contains(&m) {
@@ -44,20 +47,15 @@ fn report(errors: &str) {
     if !info.is_empty() {
         notify(NotificationLevel::Info, &info.join("\n"));
     }
-    if hint {
-        let open = NotificationAction::new("Open Permissions", "permissions");
-        if host::notify_with_actions(NotificationLevel::Info, TITLE, reload::RELOAD_HINT, &[open]).is_err() {
-            notify(NotificationLevel::Info, reload::RELOAD_HINT);
-        }
-    }
+    unlisted::notify(project, &not_listed);
     if !other.is_empty() {
         notify(NotificationLevel::Error, &other.join("\n"));
     }
 }
 
 #[cfg(test)]
-pub(crate) fn report_for_test(errors: &str) {
-    report(errors);
+pub(crate) fn report_for_test(project: &Project, errors: &str) {
+    report(project, errors);
 }
 
 fn not_yet(what: &str) {
@@ -129,7 +127,6 @@ pub fn on_tree_message(msg: &Value, ctx: &Invocation) -> Result<(), Error> {
     let text = |k: &str| msg.get(k).and_then(Value::as_str).unwrap_or("");
     let outcome = match text("cmd") {
         "ready" => {
-            reload::reload_ide_configs(&project);
             post_tree(&project, true);
             return Ok(());
         }
@@ -146,14 +143,15 @@ pub fn on_tree_message(msg: &Value, ctx: &Invocation) -> Result<(), Error> {
         }
     };
     if let Err(e) = outcome {
-        report(&e);
+        report(&project, &e);
     }
     push_tree(&project);
     Ok(())
 }
 
-/// Find Action commands of the manifest that mirror the toolbar.
-pub fn run_command(command: &str, ctx: &Invocation) -> Result<Option<String>, Error> {
+/// Find Action commands of the manifest that mirror the toolbar, and the hidden `run-in-terminal`
+/// (the reload hint's button; its argument is config ids, one per line).
+pub fn run_command(command: &str, ctx: &Invocation, input: Option<&str>) -> Result<Option<String>, Error> {
     if command == "show" {
         host::reveal_view(super::VIEW)?;
         return Ok(None);
@@ -166,7 +164,21 @@ pub fn run_command(command: &str, ctx: &Invocation) -> Result<Option<String>, Er
     match command {
         "add" | "refresh" | "open-run-json" | "stop-all" | "auto-create" => {
             if let Err(e) = toolbar(&project, command) {
-                report(&e);
+                report(&project, &e);
+            }
+            push_tree(&project);
+            Ok(None)
+        }
+        unlisted::RUN_IN_TERMINAL => {
+            let errors: Vec<String> = input
+                .unwrap_or("")
+                .lines()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .filter_map(|id| runs::run_in_terminal(&project, id).err().map(|e| format!("{}: {e}", find_config(&project, id).map_or(id.to_string(), |c| c.name().to_string()))))
+                .collect();
+            if !errors.is_empty() {
+                report(&project, &errors.join("\n"));
             }
             push_tree(&project);
             Ok(None)
@@ -185,6 +197,7 @@ fn action(project: &Project, action: &str, key: &str) -> Result<(), String> {
     }
     match (action, t) {
         ("run", Target::Config(id)) => runs::start_with_deps(project, &id).map(|_| ()),
+        ("run-in-terminal", Target::Config(id)) => runs::run_in_terminal(project, &id).map(|_| ()),
         ("stop", Target::Config(id)) => runs::stop(project, &id),
         ("restart", Target::Config(id)) => runs::restart(project, &id),
         ("edit" | "fix", Target::Config(id)) => crate::editor::open_edit(project, &find_config(project, &id)?),

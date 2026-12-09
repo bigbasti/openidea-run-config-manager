@@ -78,15 +78,11 @@ Optional: `process:sh` (macOS/Linux), `process:powershell` (Windows) — optiona
 exists on only one family of systems; the plugin needs the one for its platform and, when it
 is missing, shows a message with a button to `host::open_permissions()` instead of the list —
 plus `run.output` (readiness detection; without it a run is "running" as soon as it starts)
-and `build.read` (SDK lists; without it only PATH tools are offered), and `ide.commands`
-(High risk; user decision 2026-12-09: auto-reload of the IDE run configuration list) —
-"Reloads OpenIDEA's run configuration list (action Reload Run Configurations) so
-configurations from .vscode/run.json can be started right after they change. Without it, run
-Reload Run Configurations yourself." `host::start_run` only finds configurations the IDE has
-listed, and the IDE re-lists them only through that action; with the grant the plugin runs
-`run.reloadConfigs` when run.json changes, when the tool window opens, and when a start
-reports NotFound (then it retries up to 3 times, 700 ms apart); without it the user gets a
-hint with a button to the permissions. All probes of tools
+and `build.read` (SDK lists; without it only PATH tools are offered). No `ide.commands` —
+user decision 2026-12-09 (revised): plugin-triggered reload deadlocks the host (the IDE refresh re-enters the busy plugin), so no `ide.commands`; not-yet-listed configs get a reload hint and a terminal fallback. `host::start_run` only finds configurations the IDE has listed; a start that gets
+`NotFound` drops its record and shows one Info notification per start request (one per group
+run) with a "Run in Terminal" button (hidden command `run-in-terminal`, config ids as argument)
+that writes the launch script and opens it in a terminal session (`rcm:<ide id>`). All probes of tools
 outside the project (`java -version`, `docker ps`, listing `~/.gradle/...`) run through the
 platform shell via typed probe helpers, so no `fs.read:` or other `process:` grants are
 requested.

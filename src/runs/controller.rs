@@ -1,9 +1,10 @@
 //! Starts and stops runs through the host and reacts to run events.
 
+use openidea_plugin::host::Command;
 use openidea_plugin::{Error, Event, EventKind, LogLevel, Project, RunOutputEvent, RunStartOptions, host};
 
 use super::ready;
-use super::reload;
+use super::unlisted;
 use super::state::{self, RunPhase, RunRecord, RunState, TAIL_MAX, now_ms};
 use crate::caps;
 use crate::launch::scripts::write_script;
@@ -15,6 +16,8 @@ use crate::util::platform;
 
 const HEARTBEAT_TIMER: &str = "heartbeat";
 const HEARTBEAT_EVERY_MS: u32 = 60_000;
+/// Records without an op id older than this are leftovers of an interrupted start.
+pub const LEFTOVER_MS: u64 = 30_000;
 
 fn log(level: LogLevel, msg: &str) {
     host::log(level, msg);
@@ -76,13 +79,14 @@ pub fn start(project: &Project, config_id: &str) -> Result<String, String> {
         st.save();
         return Err(e);
     }
-    launch(project, &mut st, cfg, &ide_id, &ctx, 0)
+    launch(&mut st, cfg, &ide_id, &ctx)
 }
 
 /// Asks the host to start the (already written) configuration. When the IDE does not list it yet
-/// (`NotFound`), reloads the IDE's list and retries on a timer with `ide.commands`, else gives the
-/// user the reload hint. `attempt` 0 is the first try. `Ok("")`: a retry is pending.
-fn launch(project: &Project, st: &mut RunState, cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx, attempt: u32) -> Result<String, String> {
+/// (`NotFound`) the record goes and the error is the [`unlisted::error`] marker: the caller shows
+/// one reload hint per start request. The plugin never reloads the IDE's list itself (that
+/// re-enters this busy plugin and deadlocks the host).
+fn launch(st: &mut RunState, cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx) -> Result<String, String> {
     let config_id = cfg.id();
     if let Some(r) = st.get_mut(config_id) {
         r.phase = RunPhase::Starting;
@@ -98,35 +102,10 @@ fn launch(project: &Project, st: &mut RunState, cfg: &RunConfig, ide_id: &str, c
             start_watcher(cfg, ide_id, ctx, st);
             Ok(op)
         }
-        Err(Error::NotFound(_)) if caps::granted(reload::CAPABILITY) && attempt < reload::MAX_RETRIES => {
-            // The IDE reloads asynchronously: try again shortly, Preparing meanwhile.
-            if let Some(r) = st.get_mut(config_id) {
-                r.phase = RunPhase::Preparing;
-            }
-            st.save();
-            if attempt == 0 {
-                reload::reload_ide_configs(project);
-            }
-            let timer = reload::retry_timer(&ctx.root, config_id, attempt + 1);
-            if let Err(e) = host::schedule(&timer, reload::RETRY_MS) {
-                st.remove(config_id);
-                st.save();
-                return Err(format!("cannot schedule a retry: {e}"));
-            }
-            Ok(String::new())
-        }
-        Err(Error::NotFound(_)) if caps::granted(reload::CAPABILITY) => {
-            st.remove(config_id);
-            st.save();
-            Err(format!(
-                "OpenIDEA still doesn't list \"{}\" after reloading its run configurations. Run 'Reload Run Configurations' and try again.",
-                cfg.name()
-            ))
-        }
         Err(Error::NotFound(_)) => {
             st.remove(config_id);
             st.save();
-            Err(reload::RELOAD_HINT.to_string())
+            Err(unlisted::error(config_id, cfg.name()))
         }
         Err(e) => {
             st.remove(config_id);
@@ -136,43 +115,61 @@ fn launch(project: &Project, st: &mut RunState, cfg: &RunConfig, ide_id: &str, c
     }
 }
 
-/// A retry timer fired: start again if the record is still waiting (the user may have stopped it).
-fn retry_start(timer: &str) {
-    let Some((hash, config_id, attempt)) = reload::parse_retry_timer(timer) else { return };
-    let Some(project) = host::projects()
-        .ok()
-        .and_then(|ps| ps.into_iter().find(|p| p.root().is_ok_and(|r| crate::util::hash::fnv1a64_hex(&r) == hash)))
-    else {
-        return;
-    };
-    let Ok(root) = project.root() else { return };
+/// Key of the terminal session of a configuration.
+pub fn terminal_key(ide_id: &str) -> String {
+    format!("rcm:{ide_id}")
+}
+
+fn open_terminal(key: &str, title: &str, cmd: &Command) -> Result<String, Error> {
+    #[cfg(test)]
+    crate::util::calls::record_terminal((key.into(), title.into(), cmd.program.clone(), cmd.args.clone()));
+    host::open_terminal_session(key, title, cmd)
+}
+
+/// Runs `config_id` in a terminal session instead of the Run tool window (the fallback for
+/// configurations the IDE has not listed): the launch script is written as for a run and the
+/// platform shell runs it in a Terminal tab. Returns the session's operation id.
+pub fn run_in_terminal(project: &Project, config_id: &str) -> Result<String, String> {
+    let root = project.root().map_err(|e| e.to_string())?;
     let mut st = RunState::load(&root);
-    let Some(rec) = st.get(config_id).cloned() else { return };
-    if rec.phase != RunPhase::Preparing || !rec.op_id.is_empty() {
-        return;
+    if st.get(config_id).is_some_and(RunRecord::is_active) {
+        return Err("already running".into());
     }
-    let cfg = match ConfigStore::load(&project) {
-        Loaded::Ok(f) | Loaded::Broken { last_good: Some(f), .. } => f.find(config_id),
-        _ => None,
+    let file = match ConfigStore::load(project) {
+        Loaded::Ok(f) | Loaded::Broken { last_good: Some(f), .. } => f,
+        Loaded::Missing => return Err("no run.json".into()),
+        Loaded::Broken { error, .. } => return Err(error),
     };
-    let Some(cfg) = cfg else {
-        st.remove(config_id);
-        st.save();
-        return;
-    };
+    let (configs, _) = file.configs();
+    let ide_id = ids::ide_ids(&configs)
+        .into_iter()
+        .find(|(c, _)| c == config_id)
+        .map(|(_, i)| i)
+        .ok_or_else(|| format!("unknown configuration {config_id}"))?;
+    let cfg = configs.iter().find(|c| c.id() == config_id).ok_or_else(|| format!("unknown configuration {config_id}"))?;
+    if adapters::adapter(cfg.kind()).is_none() {
+        return Err(adapters::unsupported_message(cfg.kind()));
+    }
+    let p = platform::current();
     let ctx = LaunchCtx {
-        ide_id: rec.ide_id.clone(),
+        ide_id: ide_id.clone(),
         workspace_folder_name: root.rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or("").to_string(),
         root: root.clone(),
-        platform: platform::current(),
+        platform: p,
     };
-    if let Err(e) = launch(&project, &mut st, &cfg, &rec.ide_id, &ctx, attempt) {
-        // A chain waiting for this start reports the failure itself.
-        if super::orchestrator::on_start_failed(&project, config_id, &e) {
-            return;
-        }
-        host::notify(openidea_plugin::NotificationLevel::Error, "Run Configurations", &format!("{}: {e}", cfg.name()));
-    }
+    let script = write_script(cfg, &ide_id, &ctx, false)?;
+    let title: String = cfg.name().chars().map(|c| if c.is_control() { ' ' } else { c }).take(200).collect();
+    let title = if title.trim().is_empty() { ide_id.clone() } else { title };
+    let cmd = Command::new(p.shell_program()).args(p.launcher_args(&script));
+    let op = open_terminal(&terminal_key(&ide_id), &title, &cmd).map_err(|e| e.to_string())?;
+    let mut rec = RunRecord::new(config_id, &ide_id, RunPhase::Running);
+    rec.kind = cfg.kind().to_string();
+    rec.op_id = op.clone();
+    rec.terminal = true;
+    st.upsert(rec);
+    st.save();
+    arm_heartbeat();
+    Ok(op)
 }
 
 /// Starts the `<ide-id>.watch` run next to the main run when the adapter has a watch launch.
@@ -196,24 +193,36 @@ fn start_watcher(cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx, st: &mut RunSta
 }
 
 fn stop_quiet(op: &str) -> Result<(), Error> {
+    #[cfg(test)]
+    if let Some(e) = crate::util::calls::take_stop_error() {
+        return Err(e);
+    }
     host::stop_run(op)
 }
 
-/// Stops the run; a run the host no longer knows is dropped from the state.
+/// Stops the run. A record that never got a run (empty op id: preparing, or left over by an
+/// interrupted start) and a run the host no longer knows (`NotFound`, or the real host's `Invalid`
+/// for an id it rejects) are dropped from the state. A terminal run gets Ctrl-C.
 pub fn stop(project: &Project, config_id: &str) -> Result<(), String> {
     let root = project.root().map_err(|e| e.to_string())?;
     let mut st = RunState::load(&root);
     let Some(rec) = st.get(config_id).cloned() else { return Err("not running".into()) };
-    if rec.is_pending() {
-        // A queued or skipped placeholder has no run: dropping it cancels the wait.
+    if rec.is_pending() || rec.op_id.is_empty() {
+        // A queued or skipped placeholder, or a start that never reached the host: dropping it
+        // cancels the wait.
         st.remove(config_id);
         st.save();
         return Ok(());
     }
-    if let Some(w) = &rec.watch_op_id {
-        let _ = stop_quiet(w);
-    }
-    match stop_quiet(&rec.op_id) {
+    let stopped = if rec.terminal {
+        host::write_terminal(&terminal_key(&rec.ide_id), "\u{3}")
+    } else {
+        if let Some(w) = &rec.watch_op_id {
+            let _ = stop_quiet(w);
+        }
+        stop_quiet(&rec.op_id)
+    };
+    match stopped {
         Ok(()) => {
             if let Some(r) = st.get_mut(config_id) {
                 r.phase = RunPhase::Stopping;
@@ -221,7 +230,10 @@ pub fn stop(project: &Project, config_id: &str) -> Result<(), String> {
             st.save();
             Ok(())
         }
-        Err(Error::NotFound(_)) => {
+        Err(e) if rec.terminal || matches!(e, Error::NotFound(_) | Error::Invalid(_)) => {
+            if !matches!(e, Error::NotFound(_)) {
+                log(LogLevel::Info, &format!("stop of {config_id}: {e}; dropping the record"));
+            }
             st.remove(config_id);
             st.save();
             Ok(())
@@ -290,10 +302,6 @@ fn locate(op_id: &str, config: &str) -> Option<(Project, RunState, String, Match
 pub fn on_event(event: &Event) {
     match event {
         Event::Timer(id) if id == HEARTBEAT_TIMER => heartbeat(),
-        Event::Timer(id) if id.starts_with("retry-start:") => {
-            retry_start(id);
-            super::orchestrator::poll_all();
-        }
         Event::Timer(id) if id.starts_with("orch:") => super::orchestrator::on_timer(id),
         Event::Other { kind, .. } if kind == "run-started" => match event.run_started() {
             Some(e) => {
@@ -308,6 +316,13 @@ pub fn on_event(event: &Event) {
                 super::orchestrator::poll_all();
             }
             None => log(LogLevel::Warn, "ignoring malformed run-exited event"),
+        },
+        Event::Other { kind, .. } if kind == "terminal-exited" => match event.terminal_exited() {
+            Some(e) => {
+                terminal_exited(&e.id, e.status, e.closed);
+                super::orchestrator::poll_all();
+            }
+            None => log(LogLevel::Warn, "ignoring malformed terminal-exited event"),
         },
         Event::Other { kind, data } if kind == "run-output" => match serde_json::from_str::<RunOutputEvent>(data) {
             Ok(e) => {
@@ -435,6 +450,29 @@ fn run_exited(id: &str, config: &str, status: Option<i32>, killed: bool) {
     st.save();
 }
 
+/// A terminal run ended: like a run exit. Closing the tab, or an exit after Stop (Ctrl-C), is not
+/// a failure.
+fn terminal_exited(id: &str, status: Option<i32>, closed: bool) {
+    let Some((project, mut st, cfg_id, _)) = locate(id, "") else { return };
+    let Some(rec) = st.get(&cfg_id).cloned().filter(|r| r.terminal) else { return };
+    st.remove(&cfg_id);
+    if rec.restart_pending {
+        st.save();
+        if let Err(e) = run_in_terminal(&project, &cfg_id) {
+            log(LogLevel::Warn, &format!("restart of {cfg_id} in a terminal failed: {e}"));
+        }
+        return;
+    }
+    let killed = closed || rec.phase == RunPhase::Stopping;
+    if !killed && status.is_some_and(|s| s != 0) {
+        let mut failed = rec;
+        failed.phase = RunPhase::Failed;
+        failed.exit_status = status;
+        st.upsert(failed);
+    }
+    st.save();
+}
+
 fn heartbeat() {
     let Ok(projects) = host::projects() else { return };
     let any = projects.iter().any(|p| p.root().is_ok_and(|r| !RunState::load(&r).records.is_empty()));
@@ -445,7 +483,7 @@ fn heartbeat() {
 
 /// Activation: subscribe to run events and drop records of a previous IDE session.
 pub fn on_activate() {
-    let mut kinds = vec![EventKind::RunStarted, EventKind::RunExited, EventKind::Scheduled];
+    let mut kinds = vec![EventKind::RunStarted, EventKind::RunExited, EventKind::TerminalExited, EventKind::Scheduled];
     if caps::granted("run.output") {
         kinds.push(EventKind::RunOutput);
     }
@@ -463,6 +501,18 @@ pub fn on_activate() {
         return;
     }
     let Ok(projects) = host::projects() else { return };
+    for p in &projects {
+        let Ok(root) = p.root() else { continue };
+        let mut st = RunState::load(&root);
+        let now = now_ms();
+        let before = st.records.len();
+        // A start that never reached the host (no op id) for this long was interrupted (the
+        // instance was dropped mid-call): nothing will ever update it. Chain placeholders stay.
+        st.records.retain(|r| !(r.op_id.is_empty() && !r.is_pending() && now.saturating_sub(r.started_ms) > LEFTOVER_MS));
+        if st.records.len() != before {
+            st.save();
+        }
+    }
     let any = projects.iter().any(|p| p.root().is_ok_and(|r| !RunState::load(&r).records.is_empty()));
     if any {
         arm_heartbeat();
@@ -653,6 +703,28 @@ mod tests {
             assert_eq!(!RunState::load(ROOT).records.is_empty(), survives, "age {age}");
             assert_eq!(host.timers().contains_key("heartbeat"), survives);
         }
+    }
+
+    #[test]
+    fn activation_drops_leftovers_of_an_interrupted_start() {
+        let (_host, _project) = setup();
+        let now = 1_000_000_000u64;
+        let rec = |id: &str, age: u64, op: &str| {
+            let mut r = RunRecord::new(id, &format!("rcm-{id}"), RunPhase::Preparing);
+            r.started_ms = now - age;
+            r.op_id = op.into();
+            r
+        };
+        let mut st = RunState::load(ROOT);
+        st.upsert(rec("a", 31_000, ""));
+        st.upsert(rec("b", 10_000, ""));
+        st.upsert(rec("c", 31_000, "op-c"));
+        st.save();
+        state::set_now_for_test(now);
+        let _ = openidea_plugin::host::storage::set("heartbeat-ms", &now.to_string());
+        on_activate();
+        let left: Vec<String> = RunState::load(ROOT).records.into_iter().map(|r| r.config_id).collect();
+        assert_eq!(left, ["b", "c"]);
     }
 
     #[test]

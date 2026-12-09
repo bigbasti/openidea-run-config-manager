@@ -361,10 +361,15 @@ fn skip_pending(root: &str, ids: impl Iterator<Item = String>) {
     st.save();
 }
 
-/// Ends the chain: what is still queued is skipped and the failing step is named.
+/// Ends the chain: what is still queued is skipped and the failing step is named. A step the IDE
+/// does not list gets the reload hint (with its terminal fallback) as the only notification.
 fn abort(project: &Project, root: &str, o: &Orch, failed: &str, reason: &str) {
     clear(root, o);
     skip_pending(root, o.steps.iter().skip(o.cur + 1).map(|s| s.id.clone()).chain(o.finals.iter().cloned()));
+    if let Some(c) = super::unlisted::parse(reason) {
+        super::unlisted::notify(project, &[c]);
+        return;
+    }
     let name = configs_of(project).map_or(failed.to_string(), |c| name_of(&c, failed));
     notify_error(&if o.group {
         format!("Group \"{}\": \"{name}\" failed to start — remaining configs skipped. {reason}", o.subject)
@@ -395,7 +400,7 @@ fn finish(project: &Project, root: &str, o: &Orch) {
         .filter_map(|id| controller::start(project, id).err().map(|e| format!("{}: {e}", name_of(&configs, id))))
         .collect();
     if !errors.is_empty() {
-        notify_error(&errors.join("\n"));
+        crate::view::commands::report(project, &errors.join("\n"));
     }
 }
 
@@ -492,20 +497,6 @@ pub fn poll_all() {
             drive(&p, &root, &mut o);
         }
     }
-}
-
-/// A start the controller retried later (the IDE had not listed the configuration) failed for good.
-/// When a chain was waiting for it the chain aborts naming the error; `true` then (the user was told).
-pub fn on_start_failed(project: &Project, config_id: &str, error: &str) -> bool {
-    let Ok(root) = project.root() else { return false };
-    let mut hit = false;
-    for o in load_all(&root) {
-        if o.stage == Stage::Waiting && o.steps.get(o.cur).is_some_and(|s| s.id == config_id) {
-            abort(project, &root, &o, config_id, &format!("could not be started: {error}"));
-            hit = true;
-        }
-    }
-    hit
 }
 
 /// A delay or timeout timer of a chain fired.
@@ -815,51 +806,48 @@ mod tests {
         assert!(host.storage().keys().all(|k| !k.starts_with("orch/")));
     }
 
-    // ---- fix round: reload-and-retry, concurrent chains ----
+    // ---- fix round: unlisted configurations, terminal runs, concurrent chains ----
 
-    /// Like `setup`, with `ide.commands` granted and the IDE's list still empty (start_run: NotFound).
+    /// Like `setup`, with the IDE's list still empty (start_run: NotFound).
     fn unlisted(configs: Vec<Value>) -> (MockHost, Project) {
-        let caps_list = ["process:sh", "project.read", "project.write", "events", "storage", "ide.commands"];
-        let host = MockHost::install().with_capabilities(&caps_list);
-        host.set_project_root(Some(ROOT));
-        caps::set(&caps_list.iter().map(|c| c.to_string()).collect::<Vec<_>>());
-        host.add_file(".vscode/run.json", &json!({"version":"1.1.0","configurations":configs}).to_string());
-        host.on_command(crate::runs::reload::RELOAD_ACTION, |_| Ok(None));
-        let project = host.invocation().project().expect("project");
+        let (host, project) = setup(configs);
+        host.set_execution_configurations(Vec::new());
         (host, project)
     }
 
-    fn fire(host: &MockHost, timer: &str) {
-        controller::on_event(&host.fire_timer(timer).unwrap_or_else(|| panic!("timer {timer} not armed: {:?}", host.timers())));
-    }
-
     #[test]
-    fn retry_success_advances_the_chain() {
+    fn unlisted_dependency_aborts_with_the_hint_only() {
         let (host, project) = unlisted(vec![cc("a", &[("rcm:b", 0)], None), cc("b", &[], None)]);
         start_with_deps(&project, "a").unwrap();
-        let retry = crate::runs::reload::retry_timer(ROOT, "b", 1);
-        assert!(host.timers().contains_key(&retry));
-        assert_eq!(phase("b"), Some(RunPhase::Preparing));
-        host.set_execution_configurations(execution_list(&project));
-        fire(&host, &retry);
-        assert_eq!(started_ids(&host), ["rcm-b"]);
-        started("b");
-        assert_eq!(started_ids(&host), ["rcm-b", "rcm-a"]);
-        assert!(errors(&host).is_empty());
-    }
-
-    #[test]
-    fn retry_failure_aborts_at_once_with_the_start_error() {
-        let (host, project) = unlisted(vec![cc("a", &[("rcm:b", 0)], None), cc("b", &[], None)]);
-        start_with_deps(&project, "a").unwrap();
-        for attempt in 1..=3 {
-            fire(&host, &crate::runs::reload::retry_timer(ROOT, "b", attempt));
-        }
-        let e = errors(&host);
-        assert_eq!(e.len(), 1, "{e:?}");
-        assert!(e[0].starts_with("Dependency \"Cfg b\" failed: could not be started:") && e[0].contains("after reloading"), "{e:?}");
+        assert!(errors(&host).is_empty(), "{:?}", errors(&host));
+        let h = host.project_notifications();
+        assert_eq!(h.len(), 1);
+        assert!(h[0].1.notification.body.contains("\"Cfg b\""));
+        assert_eq!(h[0].1.actions[0].argument.as_deref(), Some("b"));
         assert_eq!(phase("a"), Some(RunPhase::Skipped));
-        assert!(host.storage().keys().all(|k| !k.starts_with("orch/")), "chain over without waiting for the timeout");
+        assert!(host.storage().keys().all(|k| !k.starts_with("orch/")));
+    }
+
+    #[test]
+    fn unlisted_finals_after_dependencies_show_one_hint() {
+        let (host, project) = setup(vec![cc("a", &[("rcm:d", 0)], Some("G")), cc("b", &[], Some("G")), cc("d", &[], None)]);
+        run_group(&project, "G", false).unwrap();
+        // The IDE forgets a and b before d is up.
+        let only_d: Vec<_> = execution_list(&project).into_iter().filter(|c| c.launch.config.id == "rcm-d").collect();
+        host.set_execution_configurations(only_d);
+        started("d");
+        assert!(errors(&host).is_empty(), "{:?}", errors(&host));
+        let h = host.project_notifications();
+        assert_eq!(h.len(), 1);
+        assert_eq!(h[0].1.actions[0].argument.as_deref(), Some("a\nb"));
+    }
+
+    #[test]
+    fn terminal_dependency_counts_as_ready() {
+        let (host, project) = setup(vec![cc("a", &[("rcm:b", 0)], None), cc("b", &[], None)]);
+        controller::run_in_terminal(&project, "b").unwrap();
+        start_with_deps(&project, "a").unwrap();
+        assert_eq!(started_ids(&host), ["rcm-a"]);
     }
 
     #[test]
