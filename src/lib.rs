@@ -5,6 +5,8 @@ use openidea_plugin::{
     register_plugin, Error, ExecutionConfigurations, Invocation, Plugin, PluginExecutionConfiguration,
 };
 
+pub mod model;
+
 #[derive(Default)]
 pub struct Main;
 

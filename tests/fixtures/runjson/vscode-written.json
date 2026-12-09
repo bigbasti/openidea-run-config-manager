@@ -1,0 +1,192 @@
+{
+  "version": "1.0.2",
+  "configurations": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "name": "Web Dev Server",
+      "type": "npm",
+      "projectPath": "web",
+      "workspaceFolder": "my-project",
+      "env": {
+        "NODE_ENV": "development",
+        "API_URL": "http://localhost:8080/api"
+      },
+      "envFiles": [
+        ".env",
+        ".env.local"
+      ],
+      "programArgs": "--host",
+      "vmArgs": "",
+      "port": 5173,
+      "group": "Frontend",
+      "typeOptions": {
+        "scriptName": "dev",
+        "packageManager": "npm",
+        "nodePath": ""
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "API (Café / ü)",
+      "type": "spring-boot",
+      "projectPath": "api",
+      "workspaceFolder": "my-project",
+      "env": {},
+      "closeTerminalOnExit": false,
+      "programArgs": "",
+      "vmArgs": "-Xmx512m",
+      "port": 8080,
+      "dependsOn": [
+        {
+          "ref": "rcm:00000000-0000-4000-8000-000000000004",
+          "delaySeconds": 5
+        },
+        {
+          "ref": "rcm:00000000-0000-4000-8000-000000000003"
+        }
+      ],
+      "group": "Backend/API",
+      "monitoring": {
+        "enabled": true,
+        "intervalMs": 2500,
+        "tags": []
+      },
+      "futureKey": {
+        "nested": [
+          "a",
+          1,
+          null,
+          true,
+          {}
+        ],
+        "ratio": 1.5
+      },
+      "typeOptions": {
+        "launchMode": "maven",
+        "buildTool": "maven",
+        "gradleCommand": "./gradlew",
+        "profiles": "dev",
+        "mainClass": "com.example.App",
+        "classpath": "",
+        "jdkPath": "",
+        "module": "",
+        "gradlePath": "",
+        "mavenPath": "",
+        "buildRoot": "",
+        "debugPort": 5005,
+        "rebuildOnSave": true,
+        "colorOutput": true,
+        "customUiHint": "keep me"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "name": "Postgres",
+      "type": "docker",
+      "projectPath": "",
+      "workspaceFolder": "my-project",
+      "env": {},
+      "programArgs": "",
+      "vmArgs": "",
+      "group": "Backend",
+      "typeOptions": {
+        "containerId": "abc123",
+        "containerName": "postgres"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "name": "Seed data",
+      "type": "custom-command",
+      "projectPath": "",
+      "workspaceFolder": "my-project",
+      "env": {
+        "TOKEN": "a/b\\c \"q\""
+      },
+      "programArgs": "",
+      "vmArgs": "",
+      "typeOptions": {
+        "command": "./seed.sh",
+        "cwd": "",
+        "shell": "bash",
+        "interactive": false
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000005",
+      "name": "Ping",
+      "type": "http-request",
+      "projectPath": "",
+      "workspaceFolder": "my-project",
+      "env": {},
+      "programArgs": "",
+      "vmArgs": "",
+      "typeOptions": {
+        "url": "http://localhost:8080/health",
+        "method": "GET",
+        "queryParams": [],
+        "headers": [
+          {
+            "key": "Accept",
+            "value": "application/json",
+            "enabled": true
+          }
+        ],
+        "bodyKind": "none",
+        "bodyRaw": "",
+        "bodyForm": [],
+        "authKind": "none",
+        "authBasic": {
+          "username": "",
+          "password": ""
+        },
+        "authBearer": {
+          "token": ""
+        },
+        "authApiKey": {
+          "name": "",
+          "value": "",
+          "location": "header"
+        },
+        "authOAuthClientCredentials": {
+          "tokenUrl": "",
+          "clientId": "",
+          "clientSecret": "",
+          "scope": "",
+          "clientAuth": "header"
+        },
+        "timeoutMs": 30000,
+        "followRedirects": true,
+        "verifyTls": true,
+        "assertScript": "",
+        "responseSink": "output"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000006",
+      "name": "Go tests",
+      "type": "go",
+      "projectPath": "svc",
+      "workspaceFolder": "my-project",
+      "env": {},
+      "programArgs": "",
+      "vmArgs": "",
+      "typeOptions": {
+        "launchMode": "test",
+        "goPath": "",
+        "packagePath": "./...",
+        "testArgs": "-v",
+        "outputPath": "",
+        "customArgs": "",
+        "buildRoot": "",
+        "race": true
+      }
+    }
+  ],
+  "groups": [
+    "Backend",
+    "Backend/API",
+    "Empty Folder",
+    "Frontend"
+  ]
+}
