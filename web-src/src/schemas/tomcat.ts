@@ -33,7 +33,7 @@ export function tomcatSchema(context: Record<string, unknown>): FormSchema {
         required: true,
         placeholder: 'Local Tomcat',
         help: 'Display name shown in the sidebar.',
-        examples: ['Zebra on Tomcat', 'Backend (Tomcat)'],
+        examples: ['Demo on Tomcat', 'Backend (Tomcat)'],
       },
       {
         kind: 'folderPath',
@@ -198,7 +198,7 @@ export function tomcatSchema(context: Record<string, unknown>): FormSchema {
         label: 'Application context',
         placeholder: '/',
         help: 'Path under which Tomcat mounts the webapp. "/" = root context.',
-        examples: ['/', '/api', '/zebra'],
+        examples: ['/', '/api', '/demo'],
       },
       {
         kind: 'csvChecklist',

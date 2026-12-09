@@ -256,7 +256,7 @@ fn fixture_host() -> MockHost {
     let h = host_on(Platform::Mac, &[]);
     macro_rules! fx {
         ($($p:literal),*) => {
-            $( add(&h, concat!("zebra/", $p), include_str!(concat!("../../../tests/fixtures/tomcat/zebra/", $p))); )*
+            $( add(&h, concat!("demo/", $p), include_str!(concat!("../../../tests/fixtures/tomcat/demo/", $p))); )*
         };
     }
     fx!(
@@ -267,7 +267,7 @@ fn fixture_host() -> MockHost {
         "api/src/main/resources/application-dev.yml",
         "api/src/main/resources/application-prod.properties"
     );
-    add(&h, "zebra/api/build/libs/api-26.07.00.93.war", "");
+    add(&h, "demo/api/build/libs/api-1.4.2.war", "");
     h.set_sdks(vec![SdkInfo {
         kind: "jdk".into(),
         name: "jdk".into(),
@@ -281,7 +281,7 @@ fn fixture_host() -> MockHost {
     let mut a = tomcat_at(&format!("{rcm}/apache-tomcat-11.0.22"));
     a.push(("env".into(), "HOME=/Users/u\n"));
     a.push((ls(rcm), "apache-tomcat-11.0.22\n"));
-    a.push((ls("/ws/zebra/api/build/libs"), "api-26.07.00.93.war\n"));
+    a.push((ls("/ws/demo/api/build/libs"), "api-1.4.2.war\n"));
     let d = "/Users/u/.gradle/wrapper/dists";
     a.push((ls(d), "gradle-8.14.3-bin\n"));
     a.push((ls(&format!("{d}/gradle-8.14.3-bin")), "abc\n"));
@@ -319,9 +319,9 @@ fn every_folder_is_a_tomcat_target() {
 #[test]
 fn submodule_detection_fills_the_gradle_root_profiles_and_dev_tools() {
     let h = fixture_host();
-    let d = detect(&h, "zebra/api");
-    assert_eq!(d.defaults["typeOptions"]["buildRoot"], "/ws/zebra");
-    assert_eq!(d.context["buildRoot"], "/ws/zebra");
+    let d = detect(&h, "demo/api");
+    assert_eq!(d.defaults["typeOptions"]["buildRoot"], "/ws/demo");
+    assert_eq!(d.context["buildRoot"], "/ws/demo");
     assert_eq!(d.context["profiles"], json!(["dev", "prod"]));
     assert_eq!((d.context["hasDevTools"].as_bool(), d.context["hasCustomLogback"].as_bool()), (Some(true), Some(false)));
 }
@@ -329,10 +329,10 @@ fn submodule_detection_fills_the_gradle_root_profiles_and_dev_tools() {
 #[test]
 fn slow_detection_streams_artifacts_installs_jdks_and_build_tools() {
     let h = fixture_host();
-    let p = run_slow(&h, "zebra/api");
+    let p = run_slow(&h, "demo/api");
     assert_eq!(p.len(), 5, "{p:?}");
     assert_eq!(p[0].resolved, ["typeOptions.artifactPath", "typeOptions.artifactKind"]);
-    assert_eq!(p[0].defaults_patch, Some(json!({"typeOptions": {"artifactPath": "/ws/zebra/api/build/libs/api-26.07.00.93.war", "artifactKind": "war"}})));
+    assert_eq!(p[0].defaults_patch, Some(json!({"typeOptions": {"artifactPath": "/ws/demo/api/build/libs/api-1.4.2.war", "artifactKind": "war"}})));
     assert_eq!(p[1].resolved, ["typeOptions.tomcatHome"]);
     assert_eq!(p[1].defaults_patch, Some(json!({"typeOptions": {"tomcatHome": "/Users/u/.rcm/tomcats/apache-tomcat-11.0.22"}})));
     assert_eq!(p[2].defaults_patch, Some(json!({"typeOptions": {"jdkPath": "/Users/u/.sdkman/candidates/java/21.0.2-tem"}})));
@@ -357,8 +357,8 @@ fn nothing_found_still_resolves_every_field() {
 #[test]
 fn tomcat_context_golden() {
     let h = fixture_host();
-    let mut ctx = detect(&h, "zebra/api").context;
-    for p in run_slow(&h, "zebra/api") {
+    let mut ctx = detect(&h, "demo/api").context;
+    for p in run_slow(&h, "demo/api") {
         for (k, v) in p.context_patch.as_object().unwrap() {
             ctx[k] = v.clone();
         }

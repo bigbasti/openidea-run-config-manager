@@ -151,12 +151,12 @@ fn ancestors_above_the_project_are_read_through_the_shell() {
 
 #[test]
 fn gradle_module_prefix_per_platform() {
-    assert_eq!(gradle_module_prefix("/git/dds2", "/git/dds2/api"), ":api");
-    assert_eq!(gradle_module_prefix("/git/dds2", "/git/dds2/services/auth"), ":services:auth");
-    assert_eq!(gradle_module_prefix("/git/dds2", "/git/dds2"), "");
-    assert_eq!(gradle_module_prefix("/git/dds2/", "/git/dds2"), "");
-    assert_eq!(gradle_module_prefix("/git/dds2", "/git/dds22/api"), "");
-    assert_eq!(gradle_module_prefix("C:\\git\\dds2", "C:\\git\\dds2\\services\\auth"), ":services:auth");
+    assert_eq!(gradle_module_prefix("/git/shop", "/git/shop/api"), ":api");
+    assert_eq!(gradle_module_prefix("/git/shop", "/git/shop/services/auth"), ":services:auth");
+    assert_eq!(gradle_module_prefix("/git/shop", "/git/shop"), "");
+    assert_eq!(gradle_module_prefix("/git/shop/", "/git/shop"), "");
+    assert_eq!(gradle_module_prefix("/git/shop", "/git/shop2/api"), "");
+    assert_eq!(gradle_module_prefix("C:\\git\\shop", "C:\\git\\shop\\services\\auth"), ":services:auth");
 }
 
 #[test]

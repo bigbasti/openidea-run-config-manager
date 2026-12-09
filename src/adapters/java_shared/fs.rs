@@ -184,7 +184,7 @@ pub fn find_maven_root(fs: &Fs, start: &str) -> String {
     cur
 }
 
-/// `gradleModulePrefix`: `:api` for `/git/dds2/api` under the root `/git/dds2`, `""` for the root
+/// `gradleModulePrefix`: `:api` for `/git/shop/api` under the root `/git/shop`, `""` for the root
 /// itself or a path outside it. Either separator is accepted (the TS code knew only `/`).
 pub fn gradle_module_prefix(root: &str, project: &str) -> String {
     let norm = |s: &str| s.replace('\\', "/").trim_end_matches('/').to_string();

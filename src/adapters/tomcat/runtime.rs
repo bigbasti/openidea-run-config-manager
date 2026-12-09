@@ -112,21 +112,8 @@ impl Plan {
             Build::None => {}
             Build::Gradle { program, root, walk_up } => {
                 o.push("# Build the artifact (runBuildIfNeeded).".into());
-                match root {
-                    Some(r) => o.push(format!("root={}", q(r))),
-                    None if *walk_up => {
-                        // findGradleRoot: the first folder upwards (at most 10) with a settings file or wrapper.
-                        o.push("root=$proj; d=$proj; i=0".into());
-                        o.push("while [ \"$i\" -lt 10 ]; do".into());
-                        o.push("  if [ -e \"$d/settings.gradle\" ] || [ -e \"$d/settings.gradle.kts\" ] || [ -e \"$d/gradlew\" ]; then root=$d; break; fi".into());
-                        o.push("  up=$(dirname -- \"$d\"); [ \"$up\" = \"$d\" ] && break; d=$up; i=$((i+1))".into());
-                        o.push("done".into());
-                    }
-                    None => o.push("root=$proj".into()),
-                }
-                // gradleModulePrefix: `:api` for <root>/api.
-                o.push("task=war; r=${root%/}; m=${proj%/}".into());
-                o.push("case \"$m\" in \"$r\"/*) task=\":$(printf '%s' \"${m#\"$r\"/}\" | tr -s '/' ':'):war\" ;; esac".into());
+                o.extend(sh_root_and_prefix(root.as_ref(), *walk_up));
+                o.push("task=${prefix:+$prefix:}war".into());
                 let prog = program.render_arg(p);
                 o.push(format!("printf 'Building: %s --console=plain %s (cwd %s)\\n' {prog} \"$task\" \"$root\""));
                 o.push(format!("(cd \"$root\" && exec {prog} --console=plain \"$task\"); status=$?"));
@@ -244,33 +231,8 @@ impl Plan {
             Build::None => {}
             Build::Gradle { program, root, walk_up } => {
                 o.push("# Build the artifact (runBuildIfNeeded).".into());
-                match root {
-                    Some(r) => o.push(format!("$root = {}", q(r))),
-                    None if *walk_up => {
-                        o.extend(
-                            [
-                                "$root = $proj; $d = $proj",
-                                "for ($i = 0; $i -lt 10; $i++) {",
-                                "  if ((Test-Path -LiteralPath (Join-Path $d 'settings.gradle')) -or (Test-Path -LiteralPath (Join-Path $d 'settings.gradle.kts')) -or (Test-Path -LiteralPath (Join-Path $d 'gradlew'))) { $root = $d; break }",
-                                "  $up = Split-Path -Parent $d",
-                                "  if (-not $up -or $up -eq $d) { break }",
-                                "  $d = $up",
-                                "}",
-                            ]
-                            .map(String::from),
-                        );
-                    }
-                    None => o.push("$root = $proj".into()),
-                }
-                o.extend(
-                    [
-                        "$task = 'war'; $r = $root.TrimEnd('\\', '/'); $m = $proj.TrimEnd('\\', '/')",
-                        "if ($m.Length -gt $r.Length -and ($m[$r.Length] -eq [char]'\\' -or $m[$r.Length] -eq [char]'/') -and $m.StartsWith($r, [StringComparison]::OrdinalIgnoreCase)) {",
-                        "  $task = ':' + (($m.Substring($r.Length + 1) -split '[\\\\/]' | Where-Object { $_ }) -join ':') + ':war'",
-                        "}",
-                    ]
-                    .map(String::from),
-                );
+                o.extend(ps_root_and_prefix(root.as_ref(), *walk_up));
+                o.push("$task = if ($prefix) { $prefix + ':war' } else { 'war' }".into());
                 run_build(&mut o, "$root", program, "--console=plain $task", "--console=plain \" + $task + \"");
             }
             Build::Maven { program } => {
@@ -369,6 +331,89 @@ impl Plan {
         o.push("exit $LASTEXITCODE".into());
         let mut text = o.join("\r\n");
         text.push_str("\r\n");
+        text
+    }
+}
+
+/// `findGradleRoot` + `gradleModulePrefix` in sh: sets `root` (the given one; else, for the
+/// wrapper, the first folder upwards from `$proj`, at most 10, with a settings file or wrapper; else
+/// `$proj`) and `prefix` (`:api` for `<root>/api`, empty for the root itself).
+fn sh_root_and_prefix(root: Option<&Word>, walk_up: bool) -> Vec<String> {
+    let mut o: Vec<String> = Vec::new();
+    match root {
+        Some(r) => o.push(format!("root={}", r.render(Platform::Mac))),
+        None if walk_up => o.extend(
+            [
+                "root=$proj; d=$proj; i=0",
+                "while [ \"$i\" -lt 10 ]; do",
+                "  if [ -e \"$d/settings.gradle\" ] || [ -e \"$d/settings.gradle.kts\" ] || [ -e \"$d/gradlew\" ]; then root=$d; break; fi",
+                "  up=$(dirname -- \"$d\"); [ \"$up\" = \"$d\" ] && break; d=$up; i=$((i+1))",
+                "done",
+            ]
+            .map(String::from),
+        ),
+        None => o.push("root=$proj".into()),
+    }
+    o.push("prefix=; r=${root%/}; m=${proj%/}".into());
+    o.push("case \"$m\" in \"$r\"/*) prefix=\":$(printf '%s' \"${m#\"$r\"/}\" | tr -s '/' ':')\" ;; esac".into());
+    o
+}
+
+/// [`sh_root_and_prefix`] in PowerShell (`$root`, `$prefix`).
+fn ps_root_and_prefix(root: Option<&Word>, walk_up: bool) -> Vec<String> {
+    let mut o: Vec<String> = Vec::new();
+    match root {
+        Some(r) => o.push(format!("$root = {}", r.render(Platform::Windows))),
+        None if walk_up => o.extend(
+            [
+                "$root = $proj; $d = $proj",
+                "for ($i = 0; $i -lt 10; $i++) {",
+                "  if ((Test-Path -LiteralPath (Join-Path $d 'settings.gradle')) -or (Test-Path -LiteralPath (Join-Path $d 'settings.gradle.kts')) -or (Test-Path -LiteralPath (Join-Path $d 'gradlew'))) { $root = $d; break }",
+                "  $up = Split-Path -Parent $d",
+                "  if (-not $up -or $up -eq $d) { break }",
+                "  $d = $up",
+                "}",
+            ]
+            .map(String::from),
+        ),
+        None => o.push("$root = $proj".into()),
+    }
+    o.extend(
+        [
+            "$prefix = ''; $r = $root.TrimEnd('\\', '/'); $m = $proj.TrimEnd('\\', '/')",
+            "if ($m.Length -gt $r.Length -and ($m[$r.Length] -eq [char]'\\' -or $m[$r.Length] -eq [char]'/') -and $m.StartsWith($r, [StringComparison]::OrdinalIgnoreCase)) {",
+            "  $prefix = ':' + (($m.Substring($r.Length + 1) -split '[\\\\/]' | Where-Object { $_ }) -join ':')",
+            "}",
+        ]
+        .map(String::from),
+    );
+    o
+}
+
+/// The "Rebuild on save" watcher when the Gradle root has to be found first (wrapper, blank build
+/// root): the same walk-up as the build, then `gradle -t --console=plain [<prefix>:]classes
+/// [<prefix>:]processResources` in that root.
+pub fn watch_helper(project_dir: &Word, program: &Word, p: Platform) -> String {
+    if p.is_windows() {
+        let mut o = vec!["# Tomcat rebuild watcher (generated by Run Configuration Manager; rewritten on every run)".to_string()];
+        o.push(format!("$proj = {}", project_dir.render(p)));
+        o.extend(ps_root_and_prefix(None, true));
+        o.push("$classes = if ($prefix) { $prefix + ':classes' } else { 'classes' }".into());
+        o.push("$resources = if ($prefix) { $prefix + ':processResources' } else { 'processResources' }".into());
+        o.push("Set-Location -LiteralPath $root".into());
+        o.push(format!("& {} -t --console=plain $classes $resources", program.render_arg(p)));
+        o.push("exit $LASTEXITCODE".into());
+        let mut text = o.join("\r\n");
+        text.push_str("\r\n");
+        text
+    } else {
+        let mut o = vec!["#!/bin/sh".to_string(), "# Tomcat rebuild watcher (generated by Run Configuration Manager; rewritten on every run)".to_string()];
+        o.push(format!("proj={}", project_dir.render(p)));
+        o.extend(sh_root_and_prefix(None, true));
+        o.push("cd \"$root\" || exit 1".into());
+        o.push(format!("exec {} -t --console=plain \"${{prefix:+$prefix:}}classes\" \"${{prefix:+$prefix:}}processResources\"", program.render_arg(p)));
+        let mut text = o.join("\n");
+        text.push('\n');
         text
     }
 }

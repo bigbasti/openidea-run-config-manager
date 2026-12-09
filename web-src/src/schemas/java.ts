@@ -74,7 +74,7 @@ export function javaSchema(context: Record<string, unknown>): FormSchema {
         label: 'Custom command',
         required: true,
         rows: 2,
-        placeholder: ':systemtest:systemtestDev --tests "de.telit.pkg.*Test"',
+        placeholder: ':systemtest:systemtestDev --tests "com.example.pkg.*Test"',
         help:
           'Free-form command tail appended to the build-tool binary.\n\n' +
           'Use this for ad-hoc invocations that don\'t fit the standard main-class / program-args split — e.g. running a specific Gradle test task with `--tests` filters. Quoted arguments are preserved.\n\n' +
@@ -82,7 +82,7 @@ export function javaSchema(context: Record<string, unknown>): FormSchema {
         examples: [
           ':api:test --tests "com.example.*IT"',
           'clean build -x test',
-          ':systemtest:systemtestDev --tests "de.telit.zebra.systemtest.exceptionbearbeitung.tests.*.intf.*"',
+          ':systemtest:systemtestDev --tests "com.example.systemtest.tests.*.intf.*"',
         ],
         inspectable: true,
         dependsOn: { key: 'typeOptions.launchMode', equals: ['maven-custom', 'gradle-custom'] },

@@ -502,7 +502,7 @@ Useful for diagnosing crashes — the typical case where stopping a config blank
       "examples": [
         ":api:test --tests "com.example.*IT"",
         "clean build -x test",
-        ":systemtest:systemtestDev --tests "de.telit.zebra.systemtest.exceptionbearbeitung.tests.*.intf.*"",
+        ":systemtest:systemtestDev --tests "com.example.systemtest.tests.*.intf.*"",
       ],
       "help": "Free-form command tail appended to the build-tool binary.
 
@@ -513,7 +513,7 @@ Use this for ad-hoc invocations that don't fit the standard main-class / program
       "key": "typeOptions.customArgs",
       "kind": "textarea",
       "label": "Custom command",
-      "placeholder": ":systemtest:systemtestDev --tests "de.telit.pkg.*Test"",
+      "placeholder": ":systemtest:systemtestDev --tests "com.example.pkg.*Test"",
       "required": true,
       "rows": 2,
     },
@@ -1806,7 +1806,7 @@ Useful for diagnosing crashes — the typical case where stopping a config blank
   "common": [
     {
       "examples": [
-        "Zebra on Tomcat",
+        "Demo on Tomcat",
         "Backend (Tomcat)",
       ],
       "help": "Display name shown in the sidebar.",
@@ -2028,8 +2028,8 @@ Pick **Custom…** to point to a WAR anywhere on disk.",
       "label": "Artifact to deploy",
       "options": [
         {
-          "label": "api-26.07.00.93.war (war)",
-          "value": "/ws/zebra/api/build/libs/api-26.07.00.93.war",
+          "label": "api-1.4.2.war (war)",
+          "value": "/ws/demo/api/build/libs/api-1.4.2.war",
         },
       ],
       "placeholder": "/git/…/build/libs/app.war",
@@ -2057,7 +2057,7 @@ Pick **Custom…** to point to a WAR anywhere on disk.",
       "examples": [
         "/",
         "/api",
-        "/zebra",
+        "/demo",
       ],
       "help": "Path under which Tomcat mounts the webapp. "/" = root context.",
       "key": "typeOptions.applicationContext",

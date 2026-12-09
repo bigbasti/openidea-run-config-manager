@@ -113,13 +113,13 @@ fn program_and_vm_args_are_not_passed() {
     assert_eq!(s.args, lits(&["--console=plain", "dropAll"]));
 }
 
-/// The one Gradle Task entry of the user's large multi-module project (`.vscode/run.json` of the
-/// repository the port was written for), verbatim: it must launch as the TS extension launched it.
+/// A real-world Gradle Task entry of a large multi-module project (`.vscode/run.json`, paths and
+/// names anonymised): it must launch as the TS extension launched it.
 #[test]
 fn a_real_configuration_launches() {
-    let c = RunConfig::from_value(json!({"id": "90d7e1b0-a3ac-4bc9-a994-24db36c17e33", "name": "Clear Checksums", "projectPath": "", "workspaceFolder": "zebra",
+    let c = RunConfig::from_value(json!({"id": "90d7e1b0-a3ac-4bc9-a994-24db36c17e33", "name": "Clear Checksums", "projectPath": "", "workspaceFolder": "demo",
         "env": {}, "closeTerminalOnExit": true, "programArgs": "", "vmArgs": "", "type": "gradle-task",
-        "typeOptions": {"task": "data:clearChecksums", "gradleCommand": "./gradlew", "jdkPath": "/Users/Sebastian-Gross/.sdkman/candidates/java/current",
+        "typeOptions": {"task": "data:clearChecksums", "gradleCommand": "./gradlew", "jdkPath": "/Users/u/.sdkman/candidates/java/current",
             "gradlePath": "/opt/gradle/gradle-7.6.2", "buildRoot": "", "colorOutput": true}})).unwrap();
     assert!(GradleTask.validate(&c).is_empty());
     let s = launch(&c);
@@ -128,9 +128,9 @@ fn a_real_configuration_launches() {
     let script = crate::launch::render_script(&s, "Clear Checksums", Platform::Mac);
     assert_eq!(
         script,
-        "#!/bin/sh\n# Clear Checksums\ncd '/ws' || exit 1\nexport JAVA_HOME='/Users/Sebastian-Gross/.sdkman/candidates/java/current'\n\
+        "#!/bin/sh\n# Clear Checksums\ncd '/ws' || exit 1\nexport JAVA_HOME='/Users/u/.sdkman/candidates/java/current'\n\
          export FORCE_COLOR='1'\nexport CLICOLOR_FORCE='1'\n\
-         export PATH='/Users/Sebastian-Gross/.sdkman/candidates/java/current/bin':\"$PATH\"\nexec './gradlew' '--console=plain' 'data:clearChecksums'\n"
+         export PATH='/Users/u/.sdkman/candidates/java/current/bin':\"$PATH\"\nexec './gradlew' '--console=plain' 'data:clearChecksums'\n"
     );
 }
 

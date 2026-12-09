@@ -3,11 +3,11 @@
   "configurations": [
     {
       "id": "0c8a5952-8fa6-4085-9237-1018f0708ee7",
-      "name": "ZEBRA Api",
+      "name": "Demo Api",
       "projectPath": "api",
-      "workspaceFolder": "zebra",
+      "workspaceFolder": "demo",
       "env": {
-        "JWT_SECRET": "<redacted>"
+        "API_TOKEN": "<redacted>"
       },
       "closeTerminalOnExit": true,
       "programArgs": "",
@@ -20,16 +20,16 @@
       ],
       "type": "tomcat",
       "typeOptions": {
-        "tomcatHome": "/Users/Sebastian-Gross/.rcm/tomcats/apache-tomcat-11.0.22",
-        "jdkPath": "/Users/Sebastian-Gross/.sdkman/candidates/java/current",
+        "tomcatHome": "/Users/u/.rcm/tomcats/apache-tomcat-11.0.22",
+        "jdkPath": "/Users/u/.sdkman/candidates/java/current",
         "httpPort": 8181,
         "buildProjectPath": "",
-        "buildRoot": "/Users/Sebastian-Gross/git/zebra",
+        "buildRoot": "/Users/u/git/demo",
         "buildTool": "gradle",
         "gradleCommand": "./gradlew",
         "gradlePath": "/opt/gradle/gradle-8.14.3",
         "mavenPath": "/opt/maven/apache-maven-3.9.11",
-        "artifactPath": "/Users/Sebastian-Gross/git/zebra/api/build/libs/api-26.07.00.93.war",
+        "artifactPath": "/Users/u/git/demo/api/build/libs/api-1.4.2.war",
         "artifactKind": "war",
         "applicationContext": "/",
         "profiles": "dev",

@@ -203,6 +203,27 @@ pub fn launch_in(cfg: &RunConfig, ctx: &LaunchCtx, plugin_dir: &str) -> Result<L
     Ok(LaunchSpec { cwd: Word::lit(&base), env, path_prepend, program, args, files, on_exit: None })
 }
 
+/// `watch_launch` with the plugin directory given. The watcher runs in the folder the build runs
+/// in: the build root when set, the project with system Gradle, else (wrapper) the Gradle root the
+/// build's helper finds by walking up, found the same way by a watcher helper script.
+pub fn watch_in(cfg: &RunConfig, ctx: &LaunchCtx, plugin_dir: &str) -> Option<LaunchSpec> {
+    let o = opts(cfg);
+    if !o.rebuild_on_save || o.build_tool != "gradle" {
+        return None;
+    }
+    let p = ctx.platform;
+    let project_dir = build_project_dir(cfg, &o, &ctx.root, p);
+    let vars = VarCtx { workspace_folder: ctx.root.clone(), cwd: project_dir.clone(), platform: p };
+    if !o.build_root.trim().is_empty() || o.gradle_command != WRAPPER {
+        return Some(gradle_watch(&o.gradle_command, &o.gradle_path, &o.jdk_path, &o.build_root, &project_dir, &vars));
+    }
+    let helper = helper_path(plugin_dir, ctx).replace("_tomcat.", "_tomcat-watch.");
+    let text = runtime::watch_helper(&Word::lit(&project_dir), &gradle_program(&o.gradle_command, &o.gradle_path, &vars), p);
+    let (env, path_prepend) = java_env(&o.jdk_path, &vars);
+    let (program, args) = if p.is_windows() { (Word::lit(&helper), vec![]) } else { (Word::lit("sh"), vec![Word::lit(&helper)]) };
+    Some(LaunchSpec { cwd: Word::lit(&project_dir), env, path_prepend, program, args, files: vec![(helper, text)], on_exit: None })
+}
+
 impl Adapter for Tomcat {
     fn kind(&self) -> &'static str {
         "tomcat"
@@ -321,14 +342,8 @@ impl Adapter for Tomcat {
     /// "Rebuild on save" (Gradle only): `gradle -t :<module>:classes :<module>:processResources` in
     /// the build root, as for Spring Boot.
     fn watch_launch(&self, cfg: &RunConfig, ctx: &LaunchCtx) -> Option<LaunchSpec> {
-        let o = opts(cfg);
-        if !o.rebuild_on_save || o.build_tool != "gradle" {
-            return None;
-        }
-        let p = ctx.platform;
-        let project_dir = build_project_dir(cfg, &o, &ctx.root, p);
-        let vars = VarCtx { workspace_folder: ctx.root.clone(), cwd: project_dir.clone(), platform: p };
-        Some(gradle_watch(&o.gradle_command, &o.gradle_path, &o.jdk_path, &o.build_root, &project_dir, &vars))
+        let dir = host::fs::plugin_dir().ok()?;
+        watch_in(cfg, ctx, &dir)
     }
 
     fn editor_actions(&self) -> Option<&dyn EditorActions> {

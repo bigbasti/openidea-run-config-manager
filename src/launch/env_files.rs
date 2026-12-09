@@ -1,7 +1,7 @@
 //! Where a configuration's env files live and how their text is read.
 //!
 //! Relative paths resolve against the workspace root (as `EnvFileLoader.ts`), `..` included. A file
-//! inside the project is read through the project. A file outside it (`../../.env.zebra`), or one
+//! inside the project is read through the project. A file outside it (`../../.env.demo`), or one
 //! whose path needs `${userHome}` / `${env:X}`, needs a shell probe: that happens only when a run
 //! starts and in the editor ([`read_fresh`]), never while the IDE lists configurations or the tree
 //! is drawn. The text read then is cached in storage (`envcache/<fnv>`), and the listing's script
@@ -221,40 +221,40 @@ mod tests {
     #[test]
     fn normalize_applies_dot_dot() {
         let m = Platform::Mac;
-        assert_eq!(normalize(m, "/w/zebra/app/../../.env.zebra"), "/w/.env.zebra");
+        assert_eq!(normalize(m, "/w/demo/app/../../.env.demo"), "/w/.env.demo");
         assert_eq!(normalize(m, "/w/./a//b/"), "/w/a/b");
         assert_eq!(normalize(m, "/w/../../x"), "/x");
         assert_eq!(normalize(m, "a/../../b"), "../b");
         let w = Platform::Windows;
-        assert_eq!(normalize(w, "C:\\w\\zebra\\app\\..\\..\\.env.zebra"), "C:\\w\\.env.zebra");
+        assert_eq!(normalize(w, "C:\\w\\demo\\app\\..\\..\\.env.demo"), "C:\\w\\.env.demo");
         assert_eq!(normalize(w, "C:/w/../../x"), "C:\\x");
         assert_eq!(normalize(w, "\\\\srv\\share\\a\\..\\b"), "\\\\srv\\share\\b");
     }
 
     #[test]
     fn locate_inside_outside_and_expand() {
-        let m = ctx("/w/zebra/app", Platform::Mac);
-        assert_eq!(locate("../../.env.zebra", &m, "/w/zebra/app"), EnvLoc::Outside("/w/.env.zebra".into()));
-        assert_eq!(locate("../.env.zebra", &m, "/w/zebra/app"), EnvLoc::Outside("/w/zebra/.env.zebra".into()));
-        assert_eq!(locate("sub/../.env", &m, "/w/zebra/app"), EnvLoc::Inside(".env".into()));
-        assert_eq!(locate("/w/zebra/app/x.env", &m, "/w/zebra/app"), EnvLoc::Inside("x.env".into()));
-        assert_eq!(locate("${workspaceFolder}/../y.env", &m, "/w/zebra/app"), EnvLoc::Outside("/w/zebra/y.env".into()));
-        assert_eq!(locate("${userHome}/.env", &m, "/w/zebra/app"), EnvLoc::Expand);
-        assert_eq!(locate("${env:CONF}/.env", &m, "/w/zebra/app"), EnvLoc::Expand);
-        let w = ctx("C:\\w\\zebra\\app", Platform::Windows);
-        assert_eq!(locate("..\\..\\.env.zebra", &w, "C:\\w\\zebra\\app"), EnvLoc::Outside("C:\\w\\.env.zebra".into()));
-        assert_eq!(locate("../../.env.zebra", &w, "C:\\w\\zebra\\app"), EnvLoc::Outside("C:\\w\\.env.zebra".into()));
-        assert_eq!(locate("c:/W/zebra/app/sub/x.env", &w, "C:\\w\\zebra\\app"), EnvLoc::Inside("sub/x.env".into()));
+        let m = ctx("/w/demo/app", Platform::Mac);
+        assert_eq!(locate("../../.env.demo", &m, "/w/demo/app"), EnvLoc::Outside("/w/.env.demo".into()));
+        assert_eq!(locate("../.env.demo", &m, "/w/demo/app"), EnvLoc::Outside("/w/demo/.env.demo".into()));
+        assert_eq!(locate("sub/../.env", &m, "/w/demo/app"), EnvLoc::Inside(".env".into()));
+        assert_eq!(locate("/w/demo/app/x.env", &m, "/w/demo/app"), EnvLoc::Inside("x.env".into()));
+        assert_eq!(locate("${workspaceFolder}/../y.env", &m, "/w/demo/app"), EnvLoc::Outside("/w/demo/y.env".into()));
+        assert_eq!(locate("${userHome}/.env", &m, "/w/demo/app"), EnvLoc::Expand);
+        assert_eq!(locate("${env:CONF}/.env", &m, "/w/demo/app"), EnvLoc::Expand);
+        let w = ctx("C:\\w\\demo\\app", Platform::Windows);
+        assert_eq!(locate("..\\..\\.env.demo", &w, "C:\\w\\demo\\app"), EnvLoc::Outside("C:\\w\\.env.demo".into()));
+        assert_eq!(locate("../../.env.demo", &w, "C:\\w\\demo\\app"), EnvLoc::Outside("C:\\w\\.env.demo".into()));
+        assert_eq!(locate("c:/W/demo/app/sub/x.env", &w, "C:\\w\\demo\\app"), EnvLoc::Inside("sub/x.env".into()));
     }
 
     /// A project at `root` with one custom-command configuration `a` reading `env_files`; the
     /// platform shell answers `env` with `HOME=/home/u` and `cat`/`Get-Content` with the file text.
-    fn zebra(root: &str, p: Platform, env_files: &[&str]) -> (MockHost, Project, Rc<RefCell<Vec<String>>>) {
+    fn demo(root: &str, p: Platform, env_files: &[&str]) -> (MockHost, Project, Rc<RefCell<Vec<String>>>) {
         let host = MockHost::install().with_capabilities(&["process:sh", "process:powershell", "project.read", "project.write", "events", "storage"]);
         host.set_project_root(Some(root));
         caps::set(&["process:sh".to_string(), "process:powershell".to_string()]);
         set_for_test(p);
-        let cfg = json!({"id":"a","name":"Zebra","type":"custom-command","projectPath":"","workspaceFolder":"app","env":{},"programArgs":"","vmArgs":"",
+        let cfg = json!({"id":"a","name":"Demo","type":"custom-command","projectPath":"","workspaceFolder":"app","env":{},"programArgs":"","vmArgs":"",
             "envFiles": env_files, "typeOptions":{"command":"env","cwd":"","shell":"default","interactive":false}});
         host.add_file(".vscode/run.json", &json!({"version":"1.1.0","configurations":[cfg]}).to_string());
         let scripts = Rc::new(RefCell::new(Vec::new()));
@@ -264,8 +264,8 @@ mod tests {
             seen.borrow_mut().push(script.clone());
             let stdout = if script == "env" || script.starts_with("Get-ChildItem env:") {
                 "HOME=/home/u\nUSERPROFILE=C:\\Users\\u\n"
-            } else if script.contains(".env.zebra") || script.contains("/home/u/.env") || script.contains("C:\\Users\\u\\.env") {
-                "ZEBRA=stripes\n"
+            } else if script.contains(".env.demo") || script.contains("/home/u/.env") || script.contains("C:\\Users\\u\\.env") {
+                "DEMO=on\n"
             } else {
                 return Ok(ProcessOutput { status: Some(1), stdout: String::new(), stderr: "no such file".into() });
             };
@@ -285,69 +285,69 @@ mod tests {
 
     #[test]
     fn outside_env_file_is_read_at_start_and_cached_for_the_listing() {
-        let root = "/w/zebra/app";
-        let (host, project, scripts) = zebra(root, Platform::Mac, &["../../.env.zebra"]);
+        let root = "/w/demo/app";
+        let (host, project, scripts) = demo(root, Platform::Mac, &["../../.env.demo"]);
         calls::reset();
         let listed = execution_list(&project);
         crate::view::push_tree(&project);
         assert_eq!(calls::count("run_command"), 0, "listing and tree never probe");
-        assert!(!script(root, Platform::Mac).contains("ZEBRA"));
-        assert!(logs(&host).iter().any(|m| m.contains("../../.env.zebra") && m.contains(NOT_READ_YET)), "{:?}", logs(&host));
+        assert!(!script(root, Platform::Mac).contains("DEMO"));
+        assert!(logs(&host).iter().any(|m| m.contains("../../.env.demo") && m.contains(NOT_READ_YET)), "{:?}", logs(&host));
         host.set_execution_configurations(listed);
 
         controller::start(&project, "a").unwrap();
-        assert_eq!(*scripts.borrow(), ["cat -- '/w/.env.zebra'"]);
-        assert!(script(root, Platform::Mac).contains("export ZEBRA='stripes'"), "{}", script(root, Platform::Mac));
+        assert_eq!(*scripts.borrow(), ["cat -- '/w/.env.demo'"]);
+        assert!(script(root, Platform::Mac).contains("export DEMO='on'"), "{}", script(root, Platform::Mac));
         assert!(host.tasks().iter().any(|t| t.title.contains("env files") && t.ended));
 
         calls::reset();
         execution_list(&project);
         assert_eq!(calls::count("run_command"), 0);
-        assert!(script(root, Platform::Mac).contains("export ZEBRA='stripes'"), "the listing uses the cache");
+        assert!(script(root, Platform::Mac).contains("export DEMO='on'"), "the listing uses the cache");
     }
 
     #[test]
     fn outside_env_file_on_windows() {
-        let root = "C:\\w\\zebra\\app";
-        let (host, project, scripts) = zebra(root, Platform::Windows, &["..\\..\\.env.zebra"]);
+        let root = "C:\\w\\demo\\app";
+        let (host, project, scripts) = demo(root, Platform::Windows, &["..\\..\\.env.demo"]);
         host.set_execution_configurations(execution_list(&project));
         controller::start(&project, "a").unwrap();
-        assert_eq!(*scripts.borrow(), ["Get-Content -Raw -LiteralPath 'C:\\w\\.env.zebra' -ErrorAction Stop"]);
-        assert!(script(root, Platform::Windows).contains("$env:ZEBRA = 'stripes'"));
+        assert_eq!(*scripts.borrow(), ["Get-Content -Raw -LiteralPath 'C:\\w\\.env.demo' -ErrorAction Stop"]);
+        assert!(script(root, Platform::Windows).contains("$env:DEMO = 'on'"));
         calls::reset();
         execution_list(&project);
         assert_eq!(calls::count("run_command"), 0);
-        assert!(script(root, Platform::Windows).contains("$env:ZEBRA = 'stripes'"));
+        assert!(script(root, Platform::Windows).contains("$env:DEMO = 'on'"));
     }
 
     #[test]
     fn user_home_env_file_is_expanded_at_start_only() {
-        for (p, root) in [(Platform::Mac, "/w/zebra/app"), (Platform::Windows, "C:\\w\\zebra\\app")] {
-            let (host, project, scripts) = zebra(root, p, &["${userHome}/.env"]);
+        for (p, root) in [(Platform::Mac, "/w/demo/app"), (Platform::Windows, "C:\\w\\demo\\app")] {
+            let (host, project, scripts) = demo(root, p, &["${userHome}/.env"]);
             calls::reset();
             host.set_execution_configurations(execution_list(&project));
             assert_eq!(calls::count("run_command"), 0);
-            assert!(!script(root, p).contains("ZEBRA"));
+            assert!(!script(root, p).contains("DEMO"));
             controller::start(&project, "a").unwrap();
             assert_eq!(scripts.borrow().len(), 2, "one env probe, one read: {:?}", scripts.borrow());
-            assert!(script(root, p).contains("ZEBRA"), "{p:?}");
+            assert!(script(root, p).contains("DEMO"), "{p:?}");
             calls::reset();
             execution_list(&project);
             assert_eq!(calls::count("run_command"), 0);
-            assert!(script(root, p).contains("ZEBRA"), "cached for the listing ({p:?})");
+            assert!(script(root, p).contains("DEMO"), "cached for the listing ({p:?})");
         }
     }
 
     #[test]
     fn a_vanished_outside_file_is_dropped_from_the_cache() {
-        let root = "/w/zebra/app";
-        let (_host, project, _) = zebra(root, Platform::Mac, &["../gone.env"]);
+        let root = "/w/demo/app";
+        let (_host, project, _) = demo(root, Platform::Mac, &["../gone.env"]);
         let vars = ctx(root, Platform::Mac);
-        let key = cache_key(root, "../gone.env", &EnvLoc::Outside("/w/zebra/gone.env".into()));
+        let key = cache_key(root, "../gone.env", &EnvLoc::Outside("/w/demo/gone.env".into()));
         host::storage::set(&key, "OLD=1\n").unwrap();
         assert_eq!(read_cached(&project, "../gone.env", &vars, root).unwrap(), "OLD=1\n");
         let err = read_fresh(&project, "../gone.env", &vars, root, &mut None).unwrap_err();
-        assert!(err.missing && err.detail.contains("/w/zebra/gone.env"), "{err:?}");
+        assert!(err.missing && err.detail.contains("/w/demo/gone.env"), "{err:?}");
         assert_eq!(read_cached(&project, "../gone.env", &vars, root).unwrap_err(), NOT_READ_YET);
     }
 }

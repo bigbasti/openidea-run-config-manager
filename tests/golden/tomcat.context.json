@@ -14,13 +14,13 @@
   "mavenInstalls": [],
   "artifacts": [
     {
-      "path": "/ws/zebra/api/build/libs/api-26.07.00.93.war",
+      "path": "/ws/demo/api/build/libs/api-1.4.2.war",
       "kind": "war",
-      "label": "api-26.07.00.93.war (war)",
+      "label": "api-1.4.2.war (war)",
       "mtime": 0
     }
   ],
-  "buildRoot": "/ws/zebra",
+  "buildRoot": "/ws/demo",
   "profiles": [
     "dev",
     "prod"

@@ -284,10 +284,10 @@ fn maven_custom_passes_the_raw_tail() {
 
 #[test]
 fn gradle_custom_preserves_quoted_values() {
-    let tail = ":systemtest:systemtestDev --tests \"de.telit.pkg.*Test\"";
+    let tail = ":systemtest:systemtestDev --tests \"com.example.pkg.*Test\"";
     let s = launch(&custom_cfg("gradle-custom", tail, json!({})));
     assert_eq!(s.program, Word::lit("./gradlew"));
-    assert_eq!(s.args, lits(&[":systemtest:systemtestDev", "--tests", "de.telit.pkg.*Test"]));
+    assert_eq!(s.args, lits(&[":systemtest:systemtestDev", "--tests", "com.example.pkg.*Test"]));
     let s = launch_on(&custom_cfg("gradle-custom", tail, json!({})), Platform::Windows);
     assert_eq!(s.program, Word::lit(".\\gradlew.bat"));
     let s = launch(&custom_cfg("gradle-custom", ":test", json!({"typeOptions": {"gradleCommand": "gradle", "gradlePath": "/opt/gradle"}})));

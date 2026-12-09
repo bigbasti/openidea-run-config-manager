@@ -127,7 +127,7 @@ fn deploy_names_follow_the_context() {
     for bad in ["/../etc", "/a/../../b", "a\\b", "/./x"] {
         assert!(runtime::deploy_name(bad).is_err(), "{bad}");
     }
-    assert!(helper_of(&launch(&to(json!({"applicationContext": "/zebra"})))).contains("name='zebra'"));
+    assert!(helper_of(&launch(&to(json!({"applicationContext": "/demo"})))).contains("name='demo'"));
     let _h = MockHost::install();
     assert!(Tomcat.launch(&to(json!({"applicationContext": "/../x"})), &ctx_for(Platform::Mac)).is_err());
 }
@@ -280,33 +280,77 @@ fn rebuild_on_save_watches_with_gradle() {
     assert!(Tomcat.watch_launch(&to(json!({"rebuildOnSave": true, "buildTool": "none"})), &ctx).is_none());
 }
 
-// ---- the user's real configuration ----
+#[test]
+fn watcher_finds_the_gradle_root_like_the_build() {
+    // Wrapper and no build root: the build walks up from the module, so the watcher must too.
+    let c = cfg(json!({"projectPath": "api", "typeOptions": {"rebuildOnSave": true}}));
+    for p in [Platform::Mac, Platform::Windows] {
+        let _h = MockHost::install();
+        let w = Tomcat.watch_launch(&c, &ctx_for(p)).expect("watcher");
+        let (path, text) = &w.files[0];
+        assert!(path.ends_with(&format!("rcm-x_tomcat-watch.{}", p.script_ext())), "{path}");
+        let build = launch_on(&c, p);
+        let walk = if p.is_windows() { "Test-Path -LiteralPath (Join-Path $d 'settings.gradle')" } else { "[ -e \"$d/settings.gradle\" ]" };
+        assert!(text.contains(walk) && helper_of(&build).contains(walk), "{text}");
+        if p.is_windows() {
+            assert!(text.contains("Set-Location -LiteralPath $root") && text.contains("& '.\\gradlew.bat' -t --console=plain $classes $resources"), "{text}");
+            assert_eq!((w.program.clone(), w.args.is_empty()), (Word::lit(path), true));
+        } else {
+            assert!(text.contains("cd \"$root\" || exit 1"), "{text}");
+            assert_eq!((w.program.clone(), w.args.clone()), (Word::lit("sh"), vec![Word::lit(path)]));
+        }
+    }
+    // System Gradle builds in the project itself: no walk-up, plain gradle_watch.
+    let sys = cfg(json!({"projectPath": "api", "typeOptions": {"rebuildOnSave": true, "gradleCommand": "gradle"}}));
+    let w = Tomcat.watch_launch(&sys, &ctx_for(Platform::Mac)).unwrap();
+    assert!(w.files.is_empty());
+    assert_eq!((w.cwd, w.program), (Word::lit("/ws/api"), Word::lit("gradle")));
+}
 
-fn zebra() -> RunConfig {
-    let file: Value = serde_json::from_str(include_str!("../../../tests/fixtures/tomcat/zebra-run.json")).unwrap();
+#[test]
+fn watcher_helper_really_runs_gradle_in_the_walked_up_root() {
+    let sb = Sandbox::new("watch");
+    sb.tomcat_and_project(0);
+    let _h = MockHost::install();
+    let ctx = LaunchCtx { ide_id: "rcm-x".into(), root: sb.path("ws"), workspace_folder_name: "ws".into(), platform: Platform::Mac };
+    let plugin = sb.path("plugin");
+    std::fs::create_dir_all(&plugin).unwrap();
+    let c = real(&sb, json!({"artifactPath": sb.path("ws/api/build/libs/api-2.war"), "rebuildOnSave": true}));
+    let spec = watch_in(&c, &ctx, &plugin).expect("watcher");
+    let path = sb.path("plugin/watch.sh");
+    std::fs::write(&path, render_script(&spec, "w", Platform::Mac)).unwrap();
+    let out = std::process::Command::new("/bin/sh").arg(&path).stdin(std::process::Stdio::null()).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(sb.read("gradle.rec"), format!("args=-t --console=plain :api:classes :api:processResources\ncwd={}\n", sb.path("ws")));
+}
+
+// ---- a real-world configuration (anonymised) ----
+
+fn demo() -> RunConfig {
+    let file: Value = serde_json::from_str(include_str!("../../../tests/fixtures/tomcat/demo-run.json")).unwrap();
     RunConfig::from_value(file["configurations"][0].clone()).unwrap()
 }
 
 #[test]
-fn zebra_config_renders_a_sensible_script() {
+fn demo_config_renders_a_sensible_script() {
     let _h = MockHost::install();
-    let root = "/Users/Sebastian-Gross/git/zebra";
-    let ctx = LaunchCtx { ide_id: "rcm-0c8a5952-8fa6-4085-9237-1018f0708ee7".into(), root: root.into(), workspace_folder_name: "zebra".into(), platform: Platform::Mac };
-    let c = zebra();
+    let root = "/Users/u/git/demo";
+    let ctx = LaunchCtx { ide_id: "rcm-0c8a5952-8fa6-4085-9237-1018f0708ee7".into(), root: root.into(), workspace_folder_name: "demo".into(), platform: Platform::Mac };
+    let c = demo();
     assert!(Tomcat.validate(&c).is_empty(), "{:?}", Tomcat.validate(&c));
     let s = Tomcat.launch(&c, &ctx).unwrap();
     let base = format!("{}/tomcat-{}-rcm-0c8a5952-8fa6-4085-9237-1018f0708ee7", plugin_dir(), fnv1a64_hex(root));
-    assert_eq!(env_of(&s, "CATALINA_HOME"), Some("'/Users/Sebastian-Gross/.rcm/tomcats/apache-tomcat-11.0.22'".into()));
-    assert_eq!(env_of(&s, "JAVA_HOME"), Some("'/Users/Sebastian-Gross/.sdkman/candidates/java/current'".into()));
+    assert_eq!(env_of(&s, "CATALINA_HOME"), Some("'/Users/u/.rcm/tomcats/apache-tomcat-11.0.22'".into()));
+    assert_eq!(env_of(&s, "JAVA_HOME"), Some("'/Users/u/.sdkman/candidates/java/current'".into()));
     assert_eq!(env_of(&s, "CATALINA_OPTS"), Some("'-Dliquibase.duplicateFileMode=WARN -Dspring.profiles.active=dev -Dspring.output.ansi.enabled=ALWAYS'".into()));
-    assert_eq!(s.path_prepend, vec![Word::lit("/Users/Sebastian-Gross/.sdkman/candidates/java/current/bin")]);
+    assert_eq!(s.path_prepend, vec![Word::lit("/Users/u/.sdkman/candidates/java/current/bin")]);
     let xml = &s.files.iter().find(|(f, _)| *f == format!("{base}/conf/server.xml")).unwrap().1;
     assert!(xml.contains(r#"<Connector port="8181""#));
     let h = helper_of(&s);
     for part in [
-        "proj='/Users/Sebastian-Gross/git/zebra/api'",
-        "root='/Users/Sebastian-Gross/git/zebra'",
-        "artifact='/Users/Sebastian-Gross/git/zebra/api/build/libs/api-26.07.00.93.war'",
+        "proj='/Users/u/git/demo/api'",
+        "root='/Users/u/git/demo'",
+        "artifact='/Users/u/git/demo/api/build/libs/api-1.4.2.war'",
         "kind='war'",
         "name='ROOT'",
         "exec './gradlew' --console=plain \"$task\"",
@@ -319,11 +363,11 @@ fn zebra_config_renders_a_sensible_script() {
     assert!(script.contains("export CATALINA_BASE="));
     assert!(script.trim_end().ends_with(&format!("exec 'sh' '{}/launch-{}-rcm-0c8a5952-8fa6-4085-9237-1018f0708ee7_tomcat.sh'", plugin_dir(), fnv1a64_hex(root))));
     // The secret of the config's env is not the adapter's business: no env entry of its own.
-    assert!(env_of(&s, "JWT_SECRET").is_none());
+    assert!(env_of(&s, "API_TOKEN").is_none());
     // Windows renders too (same config, other platform).
     let wctx = LaunchCtx { platform: Platform::Windows, ..ctx };
     let w = Tomcat.launch(&c, &wctx).unwrap();
-    assert!(helper_of(&w).contains("$root = '/Users/Sebastian-Gross/git/zebra'"));
+    assert!(helper_of(&w).contains("$root = '/Users/u/git/demo'"));
     assert!(Tomcat.watch_launch(&c, &wctx).is_none(), "rebuildOnSave is off");
 }
 
