@@ -476,6 +476,9 @@ fn auto_create(project: &Project) -> Result<(), String> {
     if let Some(why) = &scan.stopped {
         notify(NotificationLevel::Warning, why);
     }
+    if !scan.unusable.is_empty() {
+        notify(NotificationLevel::Info, &format!("Recognised but not offered (add them by hand):\n{}", scan.unusable.join("\n")));
+    }
     if scan.found.is_empty() {
         let mut body = "Auto-create found no recognised modules under the chosen folder.".to_string();
         if !scan.skipped.is_empty() {

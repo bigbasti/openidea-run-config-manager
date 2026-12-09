@@ -28,10 +28,15 @@ macOS, Linux, Windows.
 
 Command **Run Configurations: Auto-Create from Project** (also the sparkle button of the tool
 window). It asks for a folder inside the project, scans that folder and its direct child folders
-(hidden folders and `node_modules`, `target`, `build`, `out`, `dist`, `.gradle` skipped) inside a
+(hidden folders and `node_modules`, `target`, `build`, `out`, `dist`, `bin`, `.gradle` skipped) inside a
 progress task, and lists what it found; only the entries you tick are written. A folder is claimed
 by the first matching type: Spring Boot, Quarkus, Tomcat (only when a built WAR or exploded app
-exists), Java, npm. Folders that already have a configuration of the same type and path are skipped.
+exists), Java, npm. Folders that already have a configuration of the same type and path are skipped; a recognised
+project whose configuration would not validate (a Java project without a main class, a Tomcat
+project without an installation) is reported but not offered. New configurations are named like the
+VS Code extension does (`<Folder> API`, `Quarkus`, `Tomcat`, `Java`, `Web`). Without the process
+capability the child folders come from the project index (folders holding a package.json, pom.xml or
+Gradle build file).
 The scan never runs while the tree is listed; it stops starting new folders after 45 s, after 150
 folders or when cancelled, and says so.
 
@@ -115,12 +120,13 @@ Requirements: Rust with the `wasm32-wasip2` target and the `openidea-plugin` CLI
 
 Required: `project.read`, `project.write`, `events`, `storage`. Optional: `process:sh` (macOS/Linux)
 or `process:powershell` (Windows) to run configurations, `run.output` (readiness detection),
-`build.read` (SDK lists). No `ide.commands`: user decision 2026-12-09 (revised): plugin-triggered reload deadlocks the host (the IDE refresh re-enters the busy plugin), so no `ide.commands`; not-yet-listed configs get a reload hint and a terminal fallback. OpenIDEA lists
-configurations from `.vscode/run.json` when it reloads its run configurations; when you start one it
-has not loaded yet, run **Reload Run Configurations** (Find Action) and start it again, or press
-**Run in Terminal** in the notification (also in the tree's context menu) to run it in a Terminal tab now.
+`build.read` (JDK / Maven / Gradle lists). The plugin does not request `ide.commands`, so it cannot
+make the IDE reload its run configurations itself.
 
-IDE check status: Verified 2026-12-09 on OpenIDEA 0.1.59 (macOS): linked plugin appears after Settings › Plugins › gear › Rescan Plugins; the right-stripe icon opens an empty Run Configurations window; optional `process:powershell` is accepted on macOS without blocking (no executable resolved), `process:sh` resolves to /bin/sh.
+OpenIDEA lists configurations from `.vscode/run.json` when it reloads its run configurations. When
+you start one it has not loaded yet, run **Reload Run Configurations** (Find Action) and start it
+again, or press **Run in Terminal** in the notification (also in the tree's context menu) to run it
+in a Terminal tab now.
 
 ## Packaging
 

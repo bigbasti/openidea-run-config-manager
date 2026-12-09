@@ -30,7 +30,7 @@ optional = ["process:sh", "process:powershell", "run.output", "build.read"]
 "process:sh" = "Runs your run configurations and probes installed tools on macOS/Linux."
 "process:powershell" = "Runs your run configurations and probes installed tools on Windows."
 "run.output" = "Shows the output of runs started from the tree."
-"build.read" = "Reads build-tool metadata to auto-create run configurations."
+"build.read" = "Lists installed JDKs, Maven and Gradle for the editor."
 
 [[contributes.views]]
 id = "configs"

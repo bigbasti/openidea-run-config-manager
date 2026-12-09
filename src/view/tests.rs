@@ -973,7 +973,7 @@ fn auto_create_inserts_only_picked() {
     send(&host, json!({"cmd":"toolbar","id":"auto-create"}));
     let configs = file(&project).configs().0;
     assert_eq!(configs.iter().map(|c| c.project_path().to_string()).collect::<Vec<_>>(), ["b"]);
-    assert_eq!(configs[0].name(), "B npm / Node.js");
+    assert_eq!(configs[0].name(), "B Web");
     assert!(host.notifications().iter().any(|n| n.body.contains("Created 1")), "{:?}", host.notifications());
     assert_eq!(keys(&last_tree(&host)).len(), 1);
 }

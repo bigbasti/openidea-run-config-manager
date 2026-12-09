@@ -11,7 +11,7 @@ use openidea_plugin::{host, FileKind, Project};
 use serde_json::{json, Value};
 
 use crate::adapters::{self, Adapter, Detection};
-use crate::editor::bridge::{derive_name, overlay, root_name};
+use crate::editor::bridge::{overlay, root_name};
 use crate::store::{ConfigStore, Loaded};
 
 /// Types in the order they claim a folder: Spring Boot before Quarkus (a hybrid project picks
@@ -27,7 +27,7 @@ pub const BUDGET: Duration = Duration::from_secs(45);
 pub const MAX_FOLDERS: usize = 150;
 
 /// Folders never scanned (build output and tool state), besides hidden ones.
-const SKIP: [&str; 9] = ["node_modules", "target", "build", "out", ".gradle", ".idea", ".vscode", ".git", "dist"];
+const SKIP: [&str; 10] = ["node_modules", "target", "build", "out", ".gradle", ".idea", ".vscode", ".git", "dist", "bin"];
 
 /// What a scan found.
 #[derive(Debug, Default)]
@@ -36,6 +36,9 @@ pub struct Scan {
     pub found: Vec<Value>,
     /// `<path> (<type>, already exists)`.
     pub skipped: Vec<String>,
+    /// `<path> (<type>: <what is missing>)`: recognised, but the configuration would not validate
+    /// (e.g. a Java project without a main class); add those by hand.
+    pub unusable: Vec<String>,
     pub scanned: usize,
     pub total: usize,
     /// Why the scan ended early, in words for the user.
@@ -58,12 +61,34 @@ fn existing(project: &Project) -> Vec<(String, String)> {
     }
 }
 
+/// Names of the direct child folders of `base` that hold a marker file, from the project index.
+fn marker_children(project: &Project, base: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for marker in ["package.json", "pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"] {
+        let glob = if base.is_empty() { format!("*/{marker}") } else { format!("{base}/*/{marker}") };
+        for abs in project.find_files(&glob, 500).unwrap_or_default() {
+            let Some(rel) = crate::editor::relative_to_root(crate::util::platform::current(), &project.root().unwrap_or_default(), &abs) else { continue };
+            let below = if base.is_empty() { rel.as_str() } else { rel.strip_prefix(&format!("{base}/")).unwrap_or("") };
+            if let Some((dir, file)) = below.split_once('/') {
+                if file == marker && !names.iter().any(|n| n == dir) {
+                    names.push(dir.to_string());
+                }
+            }
+        }
+    }
+    names
+}
+
 /// The folder itself, then its direct child directories (hidden and build-output ones skipped).
 fn candidates(project: &Project, base: &str) -> Vec<String> {
     let mut out = vec![base.to_string()];
     let root = project.root().unwrap_or_default();
     let abs = crate::util::platform::current().join(&root, base);
     let mut names = crate::probe::list_dir(project, &abs);
+    if names.is_empty() {
+        // No shell (process capability denied): direct children that hold a build marker.
+        names = marker_children(project, base);
+    }
     names.sort();
     for name in names {
         if name.starts_with('.') || SKIP.contains(&name.as_str()) {
@@ -86,7 +111,9 @@ fn recognised(kind: &str, project: &Project, rel: &str, d: &Detection) -> bool {
             !adapters::tomcat::detect::find_tomcat_artifacts(&fs, &fs.abs(rel)).is_empty()
         }
         "npm" => adapters::npm::package_json::read_package_json_info(project, rel).is_some(),
-        _ => !(d.context == json!({}) && d.pending.is_empty()),
+        // Spring Boot, Quarkus, Java: a real detection has a context. Java answers a framework
+        // folder (Spring / Quarkus / Tomcat markers) with an empty context and pending fields only.
+        _ => d.context != json!({}),
     }
 }
 
@@ -101,12 +128,31 @@ fn detect_folder(project: &Project, rel: &str) -> Option<(&'static dyn Adapter, 
     None
 }
 
+/// `deriveConfigName` of `src/extension.ts` (auto-create only): the folder's basename, capitalised,
+/// then a suffix per type. The project root's name stands in for the root folder.
+pub fn derive_config_name(root: &str, rel: &str, kind: &str) -> String {
+    let base = rel.rsplit('/').find(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| root_name(root));
+    let base = if base.is_empty() { "app".to_string() } else { base };
+    let suffix = match kind {
+        "spring-boot" => "API",
+        "quarkus" => "Quarkus",
+        "tomcat" => "Tomcat",
+        "java" => "Java",
+        "custom-command" => "Script",
+        "docker" => "Container",
+        _ => "Web",
+    };
+    let mut cs = base.chars();
+    let pretty: String = cs.next().map(|c| c.to_uppercase().chain(cs).collect()).unwrap_or_default();
+    format!("{pretty} {suffix}")
+}
+
 /// The new configuration for a recognised folder.
 fn build(root: &str, rel: &str, adapter: &dyn Adapter, defaults: &Value) -> Value {
     let base = json!({"env": {}, "programArgs": "", "vmArgs": ""});
     let top = json!({
         "id": uuid::Uuid::new_v4().to_string(),
-        "name": derive_name(root, rel, adapter.label()),
+        "name": derive_config_name(root, rel, adapter.kind()),
         "type": adapter.kind(),
         "projectPath": rel,
         "workspaceFolder": root_name(root),
@@ -153,7 +199,28 @@ pub fn scan(project: &Project, base: &str, budget: Duration, task: &host::Task) 
             out.skipped.push(format!("{at} ({}, already exists)", adapter.kind()));
             continue;
         }
-        out.found.push(build(&root, rel, adapter, &detection.defaults));
+        let mut cfg = build(&root, rel, adapter, &detection.defaults);
+        if adapter.kind() == "tomcat" {
+            // `detect` leaves the artifact and the installation to the slow probe; a scan fills
+            // them like the TS detect did (first artifact, first installation).
+            let fs = adapters::java_shared::fs::Fs::new(project);
+            if let Some(a) = adapters::tomcat::detect::find_tomcat_artifacts(&fs, &fs.abs(rel)).first() {
+                cfg["typeOptions"]["artifactPath"] = json!(a.path);
+                cfg["typeOptions"]["artifactKind"] = json!(a.kind);
+            }
+        }
+        if adapter.kind() == "tomcat" && cfg["typeOptions"]["tomcatHome"].as_str().is_none_or(str::is_empty) {
+            let env = crate::probe::env(project);
+            if let Some(home) = adapters::tomcat::detect::detect_tomcat_installs(project, &env, crate::util::platform::current()).first() {
+                cfg["typeOptions"]["tomcatHome"] = json!(home);
+            }
+        }
+        let errors = crate::model::RunConfig::from_value(cfg.clone()).map(|c| adapter.validate(&c)).unwrap_or_default();
+        if let Some(e) = errors.first() {
+            out.unusable.push(format!("{at} ({}: {})", adapter.kind(), e.message));
+            continue;
+        }
+        out.found.push(cfg);
     }
     out
 }
