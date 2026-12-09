@@ -5,10 +5,11 @@ use std::collections::HashSet;
 use crate::model::RunConfig;
 
 const PREFIX: &str = "rcm-";
-const MAX_SANITIZED: usize = 56;
-const MAX_ID: usize = 64;
+const MAX_SANITIZED: usize = 50;
+/// Longest ide id: its `.watch` run id (+6) must stay within the IDE's 64.
+const MAX_ID: usize = 58;
 
-/// Underscores become `-` too (the brief's test expects `ABC_1` and `abc-1` to collide).
+/// Lowercase; every char outside `[a-z0-9.-]` (underscore included) becomes `-`; at most 50 chars.
 fn sanitize(id: &str) -> String {
     id.chars()
         .flat_map(char::to_lowercase)
@@ -63,7 +64,19 @@ mod tests {
         let ide: Vec<&str> = ids.iter().map(|(_, i)| i.as_str()).collect();
         assert_eq!(ide[0], "rcm-abc-1");
         assert_eq!(ide[1], "rcm-abc-1-2");
-        assert_eq!(ide[2], format!("rcm-{}", "a".repeat(56)));
+        assert_eq!(ide[2], format!("rcm-{}", "a".repeat(50)));
+    }
+
+    #[test]
+    fn watch_id_of_longest_ide_id_is_valid() {
+        let cfgs: Vec<RunConfig> = (0..1100).map(|_| cfg(&"a".repeat(70))).collect();
+        let re = regex::Regex::new(r"^[a-z0-9][a-z0-9._-]*$").unwrap();
+        let mut seen = std::collections::HashSet::new();
+        for (_, ide) in ide_ids(&cfgs) {
+            let watch = format!("{ide}.watch");
+            assert!(watch.len() <= 64 && re.is_match(&watch), "{watch}");
+            assert!(seen.insert(ide));
+        }
     }
 
     #[test]
@@ -71,7 +84,7 @@ mod tests {
         let ids = ide_ids(&[cfg("Ünï cödé/x"), cfg("x.watch"), cfg("x")]);
         for (_, i) in &ids {
             assert!(i.len() <= 64 && i.starts_with("rcm-"));
-            assert!(i.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-')), "{i}");
+            assert!(i.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-')), "{i}");
         }
         assert_eq!(ids[1].1, "rcm-x.watch");
         assert_ne!(ids[2].1, "rcm-x");

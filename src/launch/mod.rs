@@ -45,6 +45,15 @@ pub fn render_script(spec: &LaunchSpec, title: &str, p: Platform) -> String {
     if p.is_windows() {
         out.push(format!("\u{feff}# {title}"));
         out.push("$PSNativeCommandArgumentPassing = 'Legacy'".into());
+        for (path, content) in &spec.files {
+            let dir = path.rsplit_once(['/', '\\']).map_or(".", |(d, _)| d);
+            out.push(format!("New-Item -ItemType Directory -Force -Path {} | Out-Null", Word::lit(dir).render(p)));
+            out.push(format!(
+                "[System.IO.File]::WriteAllText({}, {}, (New-Object System.Text.UTF8Encoding $false))",
+                Word::lit(path).render(p),
+                Word::lit(content).render(p)
+            ));
+        }
         out.push(format!("Set-Location -LiteralPath {}", spec.cwd.render(p)));
         for (k, v) in env {
             out.push(format!("$env:{k} = {}", v.render(p)));
@@ -72,6 +81,11 @@ pub fn render_script(spec: &LaunchSpec, title: &str, p: Platform) -> String {
     } else {
         out.push("#!/bin/sh".into());
         out.push(format!("# {title}"));
+        for (path, content) in &spec.files {
+            let dir = path.rsplit_once('/').map_or(".", |(d, _)| if d.is_empty() { "/" } else { d });
+            out.push(format!("mkdir -p {}", Word::lit(dir).render(p)));
+            out.push(format!("printf '%s' {} > {}", Word::lit(content).render(p), Word::lit(path).render(p)));
+        }
         out.push(format!("cd {} || exit 1", spec.cwd.render(p)));
         for (k, v) in env {
             out.push(format!("export {k}={}", v.render(p)));

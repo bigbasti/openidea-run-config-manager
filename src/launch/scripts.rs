@@ -18,20 +18,13 @@ use crate::util::shell::Word;
 use crate::vars::{VarCtx, resolve};
 
 const MAX_NAME: usize = 128;
-const MAX_IDE_ID: usize = 64;
 
 fn log(level: openidea_plugin::LogLevel, msg: &str) {
     host::log(level, msg);
 }
 
-/// `<plugin_dir>/launch/<fnv1a64 of root>/<ide_id>.<sh|ps1>`.
+/// `<plugin_dir>/launch-<fnv1a64 of root>-<ide_id>.<sh|ps1>` (the SDK cannot create directories).
 pub fn script_path(root: &str, ide_id: &str, p: Platform) -> Result<String, Error> {
-    let dir = host::fs::plugin_dir()?;
-    let sep = if dir.contains('\\') { '\\' } else { '/' };
-    Ok(format!("{dir}{sep}launch{sep}{}{sep}{ide_id}.{}", fnv1a64_hex(root), p.script_ext()))
-}
-
-fn flat_script_path(root: &str, ide_id: &str, p: Platform) -> Result<String, Error> {
     let dir = host::fs::plugin_dir()?;
     let sep = if dir.contains('\\') { '\\' } else { '/' };
     Ok(format!("{dir}{sep}launch-{}-{ide_id}.{}", fnv1a64_hex(root), p.script_ext()))
@@ -73,33 +66,15 @@ fn write_with(project: &Project, cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx,
         adapter.launch(cfg, ctx)?
     };
     let spec = LaunchSpec { env: env_for(cfg, project, spec.env.clone()), ..spec };
-    let dir = host::fs::plugin_dir().map_err(|e| e.to_string())?;
-    for (path, content) in &spec.files {
-        if !path.starts_with(&dir) {
-            return Err(format!("{path} is outside the plugin directory"));
-        }
-        host::fs::write_file(path, content).map_err(|e| format!("{path}: {e}"))?;
-    }
     let id = if watch { format!("{ide_id}.watch") } else { ide_id.to_string() };
     let text = render_script(&spec, cfg.name(), ctx.platform);
-    let write = |path: &str| {
-        if ctx.platform.is_windows() {
-            host::fs::write_bytes(path, text.as_bytes())
-        } else {
-            host::fs::write_file(path, &text)
-        }
-    };
     let path = script_path(&ctx.root, &id, ctx.platform).map_err(|e| e.to_string())?;
-    // The SDK cannot create directories: when `launch/<hash>/` does not exist, the script goes
-    // directly into the plugin directory instead.
-    let path = match write(&path) {
-        Ok(()) => path,
-        Err(first) => {
-            let flat = flat_script_path(&ctx.root, &id, ctx.platform).map_err(|e| e.to_string())?;
-            write(&flat).map_err(|e| format!("{path}: {first}; {flat}: {e}"))?;
-            flat
-        }
-    };
+    if ctx.platform.is_windows() {
+        host::fs::write_bytes(&path, text.as_bytes())
+    } else {
+        host::fs::write_file(&path, &text)
+    }
+    .map_err(|e| format!("{path}: {e}"))?;
     Ok(path)
 }
 
@@ -166,7 +141,7 @@ pub fn execution_list(project: &Project) -> Vec<PluginExecutionConfiguration> {
         }
         let watch_id = format!("{ide_id}.watch");
         let has_watch = adapters::adapter(cfg.kind()).is_some_and(|a| a.watch_launch(cfg, &ctx).is_some());
-        if has_watch && watch_id.len() <= MAX_IDE_ID {
+        if has_watch {
             match write_with(project, cfg, &ide_id, &ctx, true) {
                 Ok(path) => out.push(entry(&watch_id, ide_name(cfg.name(), " (watch)"), &path, p)),
                 Err(e) => log(openidea_plugin::LogLevel::Warn, &format!("watch of {} skipped: {e}", cfg.id())),
@@ -365,33 +340,48 @@ mod tests {
     }
 
     #[test]
-    fn nested_directory_is_used_when_it_exists() {
-        let (h, p) = setup();
-        put(&h, vec![cc("a", "ls")]);
-        set_for_test(Platform::Mac);
-        h.add_external_file(&format!("{}/launch/{}/keep", host::fs::plugin_dir().unwrap(), fnv1a64_hex("/p")), "");
-        let path = execution_list(&p)[0].launch.config.args[0].clone();
-        assert_eq!(path, script_path("/p", "rcm-a", Platform::Mac).unwrap());
-    }
-
-    #[test]
-    fn flat_fallback_without_directory() {
-        let (h, p) = setup();
-        put(&h, vec![cc("a", "ls")]);
-        set_for_test(Platform::Mac);
-        let path = execution_list(&p)[0].launch.config.args[0].clone();
-        assert_eq!(path, format!("{}/launch-{}-rcm-a.sh", host::fs::plugin_dir().unwrap(), fnv1a64_hex("/p")));
-    }
-
-    #[test]
     fn script_paths_live_in_plugin_dir() {
         let (_h, _p) = setup();
-        let path = script_path("/p", "rcm-a", Platform::Mac).unwrap();
         let dir = host::fs::plugin_dir().unwrap();
-        assert!(path.starts_with(&dir));
-        assert!(path.contains(&format!("/launch/{}/", fnv1a64_hex("/p"))));
-        assert!(path.ends_with("/rcm-a.sh"));
-        assert!(script_path("/p", "rcm-a", Platform::Windows).unwrap().ends_with("/rcm-a.ps1"));
+        let path = script_path("/p", "rcm-a", Platform::Mac).unwrap();
+        assert_eq!(path, format!("{dir}/launch-{}-rcm-a.sh", fnv1a64_hex("/p")));
+        assert!(script_path("/p", "rcm-a", Platform::Windows).unwrap().ends_with("-rcm-a.ps1"));
+    }
+
+    fn files_spec() -> LaunchSpec {
+        let mut s = spec();
+        s.files = vec![("/w/a b/conf/x.xml".into(), "it's $HOME \"q\"\nline2\n".into())];
+        s
+    }
+
+    #[test]
+    fn files_are_written_by_the_unix_script() {
+        let t = render_script(&files_spec(), "T", Platform::Mac);
+        pos(&t, &["mkdir -p '/w/a b/conf'", "printf '%s' ", "> '/w/a b/conf/x.xml'", "cd '/p'"]);
+        let dir = std::env::temp_dir().join(format!("rcm-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = dir.to_string_lossy().to_string();
+        let mut s = files_spec();
+        s.files = vec![(format!("{root}/a b/conf/x.xml"), "it's $HOME \"q\"\nline2\n".into())];
+        let t = render_script(&s, "T", Platform::Mac);
+        let lines: Vec<&str> = t.split("cd '/p'").next().unwrap().lines().skip(2).collect();
+        let st = std::process::Command::new("/bin/sh").arg("-c").arg(lines.join("\n")).status().unwrap();
+        assert!(st.success());
+        assert_eq!(std::fs::read(dir.join("a b/conf/x.xml")).unwrap(), "it's $HOME \"q\"\nline2\n".as_bytes());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn files_are_written_by_the_windows_script() {
+        let mut s = files_spec();
+        s.files = vec![("C:\\w\\conf\\x.xml".into(), "it's".into())];
+        let t = render_script(&s, "T", Platform::Windows);
+        pos(&t, &[
+            "New-Item -ItemType Directory -Force -Path 'C:\\w\\conf' | Out-Null",
+            "[System.IO.File]::WriteAllText('C:\\w\\conf\\x.xml', 'it''s', (New-Object System.Text.UTF8Encoding $false))",
+            "Set-Location",
+        ]);
     }
 
     #[test]
