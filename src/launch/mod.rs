@@ -1,0 +1,99 @@
+//! Launch specifications and their rendering into platform shell scripts.
+
+use crate::util::platform::Platform;
+use crate::util::shell::Word;
+
+pub mod ids;
+pub mod scripts;
+
+pub struct LaunchCtx {
+    pub root: String,
+    pub workspace_folder_name: String,
+    pub platform: Platform,
+}
+
+pub struct LaunchSpec {
+    pub cwd: Word,
+    pub env: Vec<(String, Word)>,
+    pub path_prepend: Vec<Word>,
+    pub program: Word,
+    pub args: Vec<Word>,
+    /// Absolute paths under `plugin_dir` and their contents, written before the script.
+    pub files: Vec<(String, String)>,
+    /// Runs when the run ends or is stopped (e.g. `docker stop`).
+    pub on_exit: Option<(Word, Vec<Word>)>,
+}
+
+fn valid_env_name(n: &str) -> bool {
+    let mut cs = n.chars();
+    matches!(cs.next(), Some(c) if c.is_ascii_alphabetic() || c == '_') && cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn command_line(program: &Word, args: &[Word], p: Platform) -> String {
+    let mut parts = vec![program.render_arg(p)];
+    parts.extend(args.iter().map(|a| a.render_arg(p)));
+    parts.join(" ")
+}
+
+/// Renders the launch script. NUL characters never reach the file; the title is one line.
+pub fn render_script(spec: &LaunchSpec, title: &str, p: Platform) -> String {
+    let title: String = title.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let env: Vec<&(String, Word)> = spec.env.iter().filter(|(k, _)| valid_env_name(k)).collect();
+    let mut out: Vec<String> = Vec::new();
+    let main = command_line(&spec.program, &spec.args, p);
+    let exit = spec.on_exit.as_ref().map(|(prog, args)| command_line(prog, args, p));
+    if p.is_windows() {
+        out.push(format!("\u{feff}# {title}"));
+        out.push("$PSNativeCommandArgumentPassing = 'Legacy'".into());
+        out.push(format!("Set-Location -LiteralPath {}", spec.cwd.render(p)));
+        for (k, v) in env {
+            out.push(format!("$env:{k} = {}", v.render(p)));
+        }
+        if !spec.path_prepend.is_empty() {
+            let mut parts: Vec<String> = spec.path_prepend.iter().map(|w| w.render(p)).collect();
+            parts.push("$env:PATH".into());
+            out.push(format!("$env:PATH = {}", parts.join(" + ';' + ")));
+        }
+        match exit {
+            None => {
+                out.push(format!("& {main}"));
+                out.push("exit $LASTEXITCODE".into());
+            }
+            Some(exit) => {
+                out.push("try {".into());
+                out.push(format!("  & {main}"));
+                out.push("  $code = $LASTEXITCODE".into());
+                out.push("} finally {".into());
+                out.push(format!("  & {exit}"));
+                out.push("}".into());
+                out.push("exit $code".into());
+            }
+        }
+    } else {
+        out.push("#!/bin/sh".into());
+        out.push(format!("# {title}"));
+        out.push(format!("cd {} || exit 1", spec.cwd.render(p)));
+        for (k, v) in env {
+            out.push(format!("export {k}={}", v.render(p)));
+        }
+        if !spec.path_prepend.is_empty() {
+            let mut parts: Vec<String> = spec.path_prepend.iter().map(|w| w.render(p)).collect();
+            parts.push("\"$PATH\"".into());
+            out.push(format!("export PATH={}", parts.join(":")));
+        }
+        match exit {
+            None => out.push(format!("exec {main}")),
+            Some(exit) => {
+                out.push(format!("{main} & child=$!"));
+                out.push(format!("trap 'kill \"$child\" 2>/dev/null; {}' TERM INT HUP", exit.replace('\'', "'\\''")));
+                out.push("wait \"$child\"; status=$?".into());
+                out.push(exit);
+                out.push("exit $status".into());
+            }
+        }
+    }
+    let mut text = out.join("\n");
+    text.push('\n');
+    text.retain(|c| c != '\0');
+    text
+}

@@ -2,9 +2,12 @@
 
 use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
 use openidea_plugin::{
-    register_plugin, Error, ExecutionConfigurations, Invocation, Plugin, PluginExecutionConfiguration,
+    register_plugin, Context, Error, ExecutionConfigurations, Invocation, Plugin, PluginExecutionConfiguration,
 };
 
+pub mod adapters;
+pub mod caps;
+pub mod launch;
 pub mod model;
 pub mod envfile;
 pub mod store;
@@ -15,6 +18,11 @@ pub mod vars;
 pub struct Main;
 
 impl Plugin for Main {
+    fn activate(&mut self, ctx: &Context) -> Result<(), Error> {
+        caps::set(&ctx.capabilities);
+        Ok(())
+    }
+
     fn run_command(&mut self, _command: &str, _ctx: &Invocation, _input: Option<&str>) -> Result<Option<String>, Error> {
         Ok(None)
     }
@@ -31,8 +39,14 @@ impl Views for Main {
 }
 
 impl ExecutionConfigurations for Main {
-    fn execution_configurations(&mut self, _project_root: &str) -> Vec<PluginExecutionConfiguration> {
-        Vec::new()
+    fn execution_configurations(&mut self, project_root: &str) -> Vec<PluginExecutionConfiguration> {
+        let project = openidea_plugin::host::projects()
+            .ok()
+            .and_then(|ps| ps.into_iter().find(|p| p.root().is_ok_and(|r| r == project_root)));
+        match project {
+            Some(p) => launch::scripts::execution_list(&p),
+            None => Vec::new(),
+        }
     }
 }
 
