@@ -1,0 +1,23 @@
+{
+  "buildTool": "gradle",
+  "gradleCommand": "./gradlew",
+  "jdks": [
+    {
+      "path": "/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home",
+      "version": "21.0.2"
+    }
+  ],
+  "gradleInstalls": [
+    "/Users/u/.gradle/wrapper/dists/gradle-8.5-bin/abc/gradle-8.5"
+  ],
+  "mavenInstalls": [
+    "/opt/homebrew/opt/maven/libexec"
+  ],
+  "buildRoot": "/ws/demo",
+  "profiles": [
+    "dev",
+    "prod",
+    "staging",
+    "test"
+  ]
+}

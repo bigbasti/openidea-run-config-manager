@@ -10,6 +10,7 @@ pub mod custom_command;
 pub mod java;
 pub mod java_shared;
 pub mod npm;
+pub mod quarkus;
 pub mod spring_boot;
 
 /// `DetectionResult` of `RuntimeAdapter.ts`.
@@ -62,7 +63,7 @@ pub trait Adapter: Sync {
     }
 }
 
-static REGISTRY: [&dyn Adapter; 4] = [&custom_command::CustomCommand, &npm::Npm, &spring_boot::SpringBoot, &java::Java];
+static REGISTRY: [&dyn Adapter; 5] = [&custom_command::CustomCommand, &npm::Npm, &spring_boot::SpringBoot, &java::Java, &quarkus::Quarkus];
 
 pub fn registry() -> &'static [&'static dyn Adapter] {
     &REGISTRY

@@ -73,13 +73,13 @@ export function buildCommandPreview(cfg: RunConfig, workspaceFolderPath?: string
     base = `${optsPrefix}${home}/bin/catalina.sh run  # deploy ${to.artifactPath || '<artifact>'} → ${ctx} on :${to.httpPort}`;
   } else if (cfg.type === 'quarkus') {
     const to = cfg.typeOptions;
-    const port = typeof to.debugPort === 'number' && to.debugPort > 0 ? to.debugPort : 5005;
+    // No `-Ddebug=<port>`: debugging is not part of the IDE port, so the launch passes none.
     const prof = to.profile?.trim() ? ` -Dquarkus.profile=${to.profile.trim()}` : '';
     if (to.launchMode === 'gradle') {
       const task = moduleTask('quarkusDev', cfg, workspaceFolderPath);
-      base = `${to.gradleCommand} --console=plain ${task}${prof} -Ddebug=${port}`;
+      base = `${to.gradleCommand} --console=plain ${task}${prof}`;
     } else {
-      base = `mvn quarkus:dev${prof} -Ddebug=${port}`;
+      base = `mvn quarkus:dev${prof}`;
     }
   } else if (cfg.type === 'java') {
     const to = cfg.typeOptions;

@@ -131,6 +131,23 @@ impl<'a> Fs<'a> {
     }
 }
 
+const MAX_DEPTH: usize = 10;
+
+/// The `resources` directories under `folder` (relative, `/`) with the files directly inside them.
+pub fn resources_dirs(fs: &Fs, folder: &str) -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
+    let mut dirs: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> = std::collections::BTreeMap::new();
+    for rel in fs.find(folder, "**/resources/*", 20_000) {
+        let segs: Vec<&str> = rel.split('/').collect();
+        // The walk stops at the first `resources` directory and scans only its direct children.
+        let Some(i) = segs.iter().position(|s| *s == "resources") else { continue };
+        if i + 2 != segs.len() || i > MAX_DEPTH || segs[..i].iter().any(|s| EXCLUDE_DIRS.contains(s)) {
+            continue;
+        }
+        dirs.entry(segs[..=i].join("/")).or_default().insert(segs[i + 1].to_string());
+    }
+    dirs
+}
+
 fn re(s: &str) -> Regex {
     Regex::new(s).expect("valid regex")
 }

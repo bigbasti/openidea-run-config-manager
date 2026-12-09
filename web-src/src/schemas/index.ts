@@ -6,6 +6,7 @@ import type { FormSchema } from '../shared/formSchema';
 import { customCommandSchema } from './custom-command';
 import { javaSchema } from './java';
 import { npmSchema } from './npm';
+import { quarkusSchema } from './quarkus';
 import { springBootSchema } from './spring-boot';
 
 export type SchemaFn = (context: Record<string, unknown>) => FormSchema;
@@ -14,6 +15,7 @@ const SCHEMAS: Partial<Record<RunConfigType, SchemaFn>> = {
   'custom-command': customCommandSchema,
   java: javaSchema,
   npm: npmSchema,
+  quarkus: quarkusSchema,
   'spring-boot': springBootSchema,
 };
 
