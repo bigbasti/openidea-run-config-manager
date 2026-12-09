@@ -1,0 +1,3 @@
+#!/bin/sh
+# Gradle wrapper stand-in for tests.
+exec gradle "$@"

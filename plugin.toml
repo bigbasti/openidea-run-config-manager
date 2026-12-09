@@ -87,6 +87,12 @@ category = "Run Configurations"
 hidden = true
 
 [[contributes.commands]]
+id = "gradle-config-cache-fix"
+title = "Run Configurations: Add --no-configuration-cache"
+category = "Run Configurations"
+hidden = true
+
+[[contributes.commands]]
 id = "permissions"
 title = "Run Configurations: Open Permissions"
 category = "Run Configurations"

@@ -170,6 +170,180 @@ Leave **off** for scripts that just print output — they get the prettifier plu
 }
 `;
 
+exports[`golden detection contexts > 'gradle-task' > the form built from the context matches the snapshot 1`] = `
+{
+  "advanced": [
+    {
+      "help": "Load environment variables from one or more \`.env\` files. Files are loaded fresh on every run, so editing a file takes effect without re-saving the config.
+
+Files are loaded **top-to-bottom** — when two files declare the same key, the later file wins. The "Environment variables" table below has the highest priority and overrides any values from \`.env\` files.
+
+**Merge order at launch:**
+- process env
+- \`.env\` files (top to bottom)
+- the table below
+- adapter overrides
+
+A missing file is highlighted in orange and skipped at run time (the launch continues).
+
+**Supported syntax:** \`KEY=value\`, \`# comments\`, single/double quotes, and a leading \`export \`. Inline \`\${OTHER}\` expansion is intentionally NOT supported — keep values literal.",
+      "key": "envFiles",
+      "kind": "envFileList",
+      "label": ".env files",
+    },
+    {
+      "examples": [
+        "DB_URL=\${DB_URL}",
+        "GRADLE_OPTS=-Xmx2g",
+      ],
+      "help": "Merged on top of inherited env. Supports \`\${VAR}\` and \`\${env:VAR}\` (environment variables), \`\${workspaceFolder}\`, \`\${userHome}\`, and \`\${cwd}\` / \`\${projectPath}\`. Unresolved variables expand to an empty string at launch.",
+      "key": "env",
+      "kind": "kv",
+      "label": "Environment variables",
+    },
+    {
+      "help": "Configurations that must be started before this one.
+
+The runner walks the list **in order** — each dependency is started and waited on until it reaches a running state, then the delay (in seconds) elapses, then the next step runs.
+
+Recursive: a dependency with its own dependencies triggers them first. Cycles are detected at run time.",
+      "key": "dependsOn",
+      "kind": "dependencyList",
+      "label": "Depends on",
+      "options": [],
+    },
+    {
+      "help": "When **enabled** (default), the integrated terminal closes automatically once the process exits — either naturally or via the Stop button.
+
+When **disabled**, the terminal lingers after the process ends so you can scroll back through the logs; press any key to dismiss it.
+
+Useful for diagnosing crashes — the typical case where stopping a config blanked out the terminal before you could read the error.",
+      "inlineLabel": true,
+      "key": "closeTerminalOnExit",
+      "kind": "boolean",
+      "label": "Close terminal as soon as process ends",
+    },
+  ],
+  "common": [
+    {
+      "examples": [
+        "Drop schema",
+        "Systemtest",
+      ],
+      "help": "Display name shown in the sidebar. Purely cosmetic.",
+      "key": "name",
+      "kind": "text",
+      "label": "Name",
+      "placeholder": "My Gradle Task",
+      "required": true,
+    },
+    {
+      "examples": [
+        "",
+        "backend",
+        "systemtest",
+      ],
+      "help": "Path to the Gradle project root, relative to the workspace folder.",
+      "key": "projectPath",
+      "kind": "folderPath",
+      "label": "Project path",
+      "relativeTo": "workspaceFolder",
+      "validateBuildPath": "gradle",
+    },
+  ],
+  "typeSpecific": [
+    {
+      "action": {
+        "busyLabel": "Loading…",
+        "id": "loadTasks",
+        "label": "Load tasks from Gradle",
+      },
+      "examples": [
+        "dropAll",
+        "clean build",
+        ":api:test --tests "com.example.*IT"",
+      ],
+      "help": "Gradle task name. Click "Load tasks from Gradle" to discover available tasks (may take up to a minute on a cold daemon); in the meantime type any task name, including module-scoped ones like \`:api:test\` and flags like \`--tests "pkg.*"\`.",
+      "inspectable": true,
+      "key": "typeOptions.task",
+      "kind": "selectOrCustom",
+      "label": "Task",
+      "options": [],
+      "placeholder": "dropAll",
+      "required": true,
+    },
+    {
+      "help": "Which gradle binary to invoke. Use the wrapper when possible for version reproducibility.",
+      "key": "typeOptions.gradleCommand",
+      "kind": "select",
+      "label": "Gradle command",
+      "options": [
+        {
+          "label": "./gradlew (wrapper)",
+          "value": "./gradlew",
+        },
+        {
+          "label": "gradle (system)",
+          "value": "gradle",
+        },
+      ],
+    },
+    {
+      "dependsOn": {
+        "equals": "gradle",
+        "key": "typeOptions.gradleCommand",
+      },
+      "examples": [
+        "/opt/gradle/gradle-8.5",
+        "/usr/share/gradle",
+      ],
+      "help": "Gradle install directory. Used only when "Gradle command" is "gradle" (system). Leave blank to use \`gradle\` from PATH.",
+      "key": "typeOptions.gradlePath",
+      "kind": "selectOrCustom",
+      "label": "Gradle installation",
+      "options": [
+        {
+          "label": "/Users/u/.gradle/wrapper/dists/gradle-8.5-bin/abc/gradle-8.5",
+          "value": "/Users/u/.gradle/wrapper/dists/gradle-8.5-bin/abc/gradle-8.5",
+        },
+      ],
+      "placeholder": "/opt/gradle/gradle-8.5",
+    },
+    {
+      "help": "Absolute path to the Gradle project root. Detected: /ws/demo. Override only if auto-detection picked wrong.",
+      "key": "typeOptions.buildRoot",
+      "kind": "text",
+      "label": "Build root",
+      "placeholder": "(auto-detected)",
+    },
+    {
+      "examples": [
+        "/usr/lib/jvm/jdk-21",
+        "/opt/jdk-17",
+      ],
+      "help": "Java installation. Sets JAVA_HOME for the task. Leave blank to use the build tool's default.",
+      "key": "typeOptions.jdkPath",
+      "kind": "selectOrCustom",
+      "label": "JDK",
+      "options": [
+        {
+          "label": "/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home — Java 21.0.2",
+          "value": "/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home",
+        },
+      ],
+      "placeholder": "/path/to/jdk",
+    },
+    {
+      "help": "Sets FORCE_COLOR=1 / CLICOLOR_FORCE=1. Note that \`--console=plain\` (needed for the integrated terminal) still strips some Gradle-native colors; this mostly affects output from tools the task forks.",
+      "inlineLabel": true,
+      "key": "typeOptions.colorOutput",
+      "kind": "boolean",
+      "label": "Colored log output",
+    },
+  ],
+}
+`;
+
 exports[`golden detection contexts > 'java' > the form built from the context matches the snapshot 1`] = `
 {
   "advanced": [
@@ -525,6 +699,160 @@ Use this for ad-hoc invocations that don't fit the standard main-class / program
     },
     {
       "help": "Sets \`FORCE_COLOR=1\` / \`CLICOLOR_FORCE=1\` so libraries that auto-detect TTY don't strip ANSI codes in the integrated terminal.",
+      "inlineLabel": true,
+      "key": "typeOptions.colorOutput",
+      "kind": "boolean",
+      "label": "Colored log output",
+    },
+  ],
+}
+`;
+
+exports[`golden detection contexts > 'maven-goal' > the form built from the context matches the snapshot 1`] = `
+{
+  "advanced": [
+    {
+      "help": "Load environment variables from one or more \`.env\` files. Files are loaded fresh on every run, so editing a file takes effect without re-saving the config.
+
+Files are loaded **top-to-bottom** — when two files declare the same key, the later file wins. The "Environment variables" table below has the highest priority and overrides any values from \`.env\` files.
+
+**Merge order at launch:**
+- process env
+- \`.env\` files (top to bottom)
+- the table below
+- adapter overrides
+
+A missing file is highlighted in orange and skipped at run time (the launch continues).
+
+**Supported syntax:** \`KEY=value\`, \`# comments\`, single/double quotes, and a leading \`export \`. Inline \`\${OTHER}\` expansion is intentionally NOT supported — keep values literal.",
+      "key": "envFiles",
+      "kind": "envFileList",
+      "label": ".env files",
+    },
+    {
+      "examples": [
+        "MAVEN_OPTS=-Xmx2g",
+        "DB_URL=\${DB_URL}",
+      ],
+      "help": "Merged on top of inherited env. Supports \`\${VAR}\` and \`\${env:VAR}\` (environment variables), \`\${workspaceFolder}\`, \`\${userHome}\`, and \`\${cwd}\` / \`\${projectPath}\`. Unresolved variables expand to an empty string at launch.",
+      "key": "env",
+      "kind": "kv",
+      "label": "Environment variables",
+    },
+    {
+      "help": "Configurations that must be started before this one.
+
+The runner walks the list **in order** — each dependency is started and waited on until it reaches a running state, then the delay (in seconds) elapses, then the next step runs.
+
+Recursive: a dependency with its own dependencies triggers them first. Cycles are detected at run time.",
+      "key": "dependsOn",
+      "kind": "dependencyList",
+      "label": "Depends on",
+      "options": [],
+    },
+    {
+      "help": "When **enabled** (default), the integrated terminal closes automatically once the process exits — either naturally or via the Stop button.
+
+When **disabled**, the terminal lingers after the process ends so you can scroll back through the logs; press any key to dismiss it.
+
+Useful for diagnosing crashes — the typical case where stopping a config blanked out the terminal before you could read the error.",
+      "inlineLabel": true,
+      "key": "closeTerminalOnExit",
+      "kind": "boolean",
+      "label": "Close terminal as soon as process ends",
+    },
+  ],
+  "common": [
+    {
+      "examples": [
+        "Clean install",
+        "Liquibase drop",
+      ],
+      "help": "Display name shown in the sidebar. Purely cosmetic.",
+      "key": "name",
+      "kind": "text",
+      "label": "Name",
+      "placeholder": "My Maven Goal",
+      "required": true,
+    },
+    {
+      "examples": [
+        "",
+        "backend",
+        "services/api",
+      ],
+      "help": "Path to the Maven project root, relative to the workspace folder.",
+      "key": "projectPath",
+      "kind": "folderPath",
+      "label": "Project path",
+      "relativeTo": "workspaceFolder",
+      "validateBuildPath": "maven",
+    },
+  ],
+  "typeSpecific": [
+    {
+      "action": {
+        "busyLabel": "Loading…",
+        "id": "loadGoals",
+        "label": "Load phases & plugin goals",
+      },
+      "examples": [
+        "clean install",
+        "clean verify -Pprod",
+        "liquibase:dropAll -Dliquibase.url=jdbc:h2:mem:test",
+      ],
+      "help": "Maven lifecycle phase or plugin goal. Click "Load phases & plugin goals" to enumerate what your pom's plugins expose. Typical values: \`clean install\`, \`verify -Pprod\`, \`liquibase:dropAll\`.",
+      "inspectable": true,
+      "key": "typeOptions.goal",
+      "kind": "selectOrCustom",
+      "label": "Goal / phase",
+      "options": [],
+      "placeholder": "clean install",
+      "required": true,
+    },
+    {
+      "examples": [
+        "/opt/maven/apache-maven-3.9.6",
+        "/usr/share/maven",
+      ],
+      "help": "Maven install directory. Leave blank to use \`mvn\` from PATH.",
+      "key": "typeOptions.mavenPath",
+      "kind": "selectOrCustom",
+      "label": "Maven installation",
+      "options": [
+        {
+          "label": "/opt/homebrew/opt/maven/libexec",
+          "value": "/opt/homebrew/opt/maven/libexec",
+        },
+      ],
+      "placeholder": "/opt/maven/apache-maven-3.9.6",
+    },
+    {
+      "help": "Absolute path to the Maven project root (reactor root for multi-module). Detected: /ws/demo.",
+      "key": "typeOptions.buildRoot",
+      "kind": "text",
+      "label": "Build root",
+      "placeholder": "(auto-detected)",
+    },
+    {
+      "examples": [
+        "/usr/lib/jvm/jdk-21",
+        "/opt/jdk-17",
+      ],
+      "help": "Java installation. Sets JAVA_HOME for mvn.",
+      "key": "typeOptions.jdkPath",
+      "kind": "selectOrCustom",
+      "label": "JDK",
+      "options": [
+        {
+          "label": "/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home — Java 21.0.2",
+          "value": "/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home",
+        },
+      ],
+      "placeholder": "/path/to/jdk",
+    },
+    {
+      "help": "Sets FORCE_COLOR=1 / CLICOLOR_FORCE=1 so libraries that auto-detect TTY don't strip ANSI codes.",
       "inlineLabel": true,
       "key": "typeOptions.colorOutput",
       "kind": "boolean",

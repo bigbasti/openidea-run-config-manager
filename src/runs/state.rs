@@ -56,6 +56,9 @@ pub struct RunRecord {
     /// The phase before Stop, restored when no exit comes in time.
     #[serde(default)]
     pub before_stop: Option<RunPhase>,
+    /// The Gradle configuration cache hint was shown for this run (`runs::config_cache`).
+    #[serde(default)]
+    pub config_cache_offered: bool,
 }
 
 /// Longest carried-over partial line.
@@ -78,6 +81,7 @@ impl RunRecord {
             terminal: false,
             instance_id: instance_id(),
             before_stop: None,
+            config_cache_offered: false,
         }
     }
 

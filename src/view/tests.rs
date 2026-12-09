@@ -694,6 +694,14 @@ fn start_listing_and_tree_never_probe_or_run_ide_actions() {
             "typeOptions":{"launchMode":mode,"buildTool":mode,"gradleCommand":"./gradlew","profile":"dev","jdkPath":"/opt/jdk","module":"",
             "gradlePath":"","mavenPath":"","buildRoot":"/p","debugPort":5005,"colorOutput":true}})
     };
+    let mg = |id: &str| {
+        json!({"id":id,"name":id,"type":"maven-goal","projectPath":"api","workspaceFolder":"p","env":{},"programArgs":"","vmArgs":"",
+            "typeOptions":{"goal":"clean install -Pprod","jdkPath":"/opt/jdk","mavenPath":"/opt/maven","buildRoot":"/p","colorOutput":true}})
+    };
+    let gt = |id: &str, cmd: &str| {
+        json!({"id":id,"name":id,"type":"gradle-task","projectPath":"api","workspaceFolder":"p","env":{},"programArgs":"","vmArgs":"",
+            "typeOptions":{"task":"data:clearChecksums --tests \"a.*\"","gradleCommand":cmd,"jdkPath":"/opt/jdk","gradlePath":"/opt/gradle","buildRoot":"/p","colorOutput":true}})
+    };
     let (host, project, reloads) = unlisted_host(Platform::Mac);
     // Env files outside the project and with `${userHome}`: read only by a start.
     let mut a = cc("a", None);
@@ -703,22 +711,23 @@ fn start_listing_and_tree_never_probe_or_run_ide_actions() {
         Ok(openidea_plugin::ProcessOutput { status: Some(0), stdout: if env { "HOME=/home/u\n".into() } else { "X=1\n".into() }, stderr: String::new() })
     });
     let file = json!({"version":"1.1.0","configurations":[sb("m","maven","maven"), sb("g","gradle","gradle"), sb("j","java-main","maven"), a,
-        jv("jm","maven","maven"), jv("jg","gradle","gradle"), jv("jj","java-main","maven"), jv("jx","maven-custom","maven"), jv("jy","gradle-custom","gradle"), qk("qm","maven"), qk("qg","gradle")]});
+        jv("jm","maven","maven"), jv("jg","gradle","gradle"), jv("jj","java-main","maven"), jv("jx","maven-custom","maven"), jv("jy","gradle-custom","gradle"), qk("qm","maven"), qk("qg","gradle"),
+        mg("mg"), gt("gw", "./gradlew"), gt("gs", "gradle")]});
     host.add_file(".vscode/run.json", &serde_json::to_string_pretty(&file).unwrap());
     host.add_file("api/pom.xml", "<project/>");
     crate::util::calls::reset();
     let listed = crate::launch::scripts::execution_list(&project);
-    assert_eq!(listed.iter().filter(|c| !c.launch.config.id.ends_with(".watch")).count(), 11);
+    assert_eq!(listed.iter().filter(|c| !c.launch.config.id.ends_with(".watch")).count(), 14);
     assert_eq!(listed.iter().filter(|c| c.launch.config.id.ends_with(".watch")).count(), 2, "only Spring Boot watches");
     crate::view::push_tree(&project);
     assert_eq!(crate::util::calls::count("run_command"), 0, "listing and tree with outside env files");
     assert!(host.process_runs().is_empty());
     action(&host, "run", "cfg:m");
     host.set_execution_configurations(listed);
-    for id in ["g", "j", "a", "jm", "jg", "jj", "jx", "jy", "qm", "qg"] {
+    for id in ["g", "j", "a", "jm", "jg", "jj", "jx", "jy", "qm", "qg", "mg", "gw", "gs"] {
         action(&host, "run", &format!("cfg:{id}"));
     }
-    assert_eq!(host.configuration_runs().iter().filter(|r| !r.1.ends_with(".watch")).count(), 10);
+    assert_eq!(host.configuration_runs().iter().filter(|r| !r.1.ends_with(".watch")).count(), 13);
     // Only the start of `a` probes: its outside env file, the shell environment, the home env file.
     assert_eq!(crate::util::calls::count("run_command"), 3);
     for call in ["start", "find_files", "sdks"] {

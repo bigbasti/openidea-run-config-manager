@@ -1,0 +1,82 @@
+
+------------------------------------------------------------
+Tasks runnable from root project 'gp'
+------------------------------------------------------------
+
+Build tasks
+-----------
+assemble - Assembles the outputs of this project.
+api:assemble - Assembles the outputs of this project.
+build - Assembles and tests this project.
+api:build - Assembles and tests this project.
+api:buildDependents - Assembles and tests this project and all projects that depend on it.
+api:buildNeeded - Assembles and tests this project and all projects it depends on.
+api:classes - Assembles main classes.
+clean - Deletes the build directory.
+api:clean - Deletes the build directory.
+api:jar - Assembles a jar archive containing the classes of the 'main' feature.
+api:testClasses - Assembles test classes.
+
+Build Setup tasks
+-----------------
+init - Initializes a new Gradle build.
+updateDaemonJvm - Generates or updates the Gradle Daemon JVM criteria.
+wrapper - Generates Gradle wrapper files.
+
+Documentation tasks
+-------------------
+api:javadoc - Generates Javadoc API documentation for the 'main' feature.
+
+Help tasks
+----------
+artifactTransforms - Displays the Artifact Transforms that can be executed in root project 'gp'.
+api:artifactTransforms - Displays the Artifact Transforms that can be executed in project ':api'.
+buildEnvironment - Displays all buildscript dependencies declared in root project 'gp'.
+api:buildEnvironment - Displays all buildscript dependencies declared in project ':api'.
+dependencies - Displays all dependencies declared in root project 'gp'.
+api:dependencies - Displays all dependencies declared in project ':api'.
+dependencyInsight - Displays the insight into a specific dependency in root project 'gp'.
+api:dependencyInsight - Displays the insight into a specific dependency in project ':api'.
+help - Displays a help message.
+api:help - Displays a help message.
+javaToolchains - Displays the detected java toolchains.
+api:javaToolchains - Displays the detected java toolchains.
+outgoingVariants - Displays the outgoing variants of root project 'gp'.
+api:outgoingVariants - Displays the outgoing variants of project ':api'.
+projects - Displays the sub-projects of root project 'gp'.
+api:projects - Displays the sub-projects of project ':api'.
+properties - Displays the properties of root project 'gp'.
+api:properties - Displays the properties of project ':api'.
+resolvableConfigurations - Displays the configurations that can be resolved in root project 'gp'.
+api:resolvableConfigurations - Displays the configurations that can be resolved in project ':api'.
+tasks - Displays the tasks runnable from root project 'gp' (some of the displayed tasks may belong to subprojects).
+api:tasks - Displays the tasks runnable from project ':api'.
+
+Liquibase tasks
+---------------
+api:dropAll - Drop all database objects.
+
+Verification tasks
+------------------
+check - Runs all checks.
+api:check - Runs all checks.
+api:test - Runs the test suite.
+
+Other tasks
+-----------
+api:compileJava - Compiles main Java source.
+api:compileTestJava - Compiles test Java source.
+components - Displays the components produced by root project 'gp'. [deprecated]
+api:components - Displays the components produced by project ':api'. [deprecated]
+dependentComponents - Displays the dependent components of components in root project 'gp'. [deprecated]
+api:dependentComponents - Displays the dependent components of components in project ':api'. [deprecated]
+model - Displays the configuration model of root project 'gp'. [deprecated]
+api:model - Displays the configuration model of project ':api'. [deprecated]
+prepareKotlinBuildScriptModel
+api:processResources - Processes main resources.
+api:processTestResources - Processes test resources.
+
+Rules
+-----
+Pattern: clean<TaskName>: Cleans the output files of a task.
+Pattern: build<ConfigurationName>: Assembles the artifacts of a configuration.

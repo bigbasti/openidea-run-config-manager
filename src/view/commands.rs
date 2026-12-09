@@ -183,6 +183,12 @@ pub fn run_command(command: &str, ctx: &Invocation, input: Option<&str>) -> Resu
             push_tree(&project);
             Ok(None)
         }
+        crate::runs::config_cache::FIX_COMMAND => {
+            if let Some(id) = input.map(str::trim).filter(|id| !id.is_empty()) {
+                crate::runs::config_cache::apply(&project, id);
+            }
+            Ok(None)
+        }
         other => Err(Error::NotFound(format!("command {other}"))),
     }
 }

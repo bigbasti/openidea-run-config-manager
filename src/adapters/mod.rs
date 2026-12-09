@@ -7,8 +7,10 @@ use crate::launch::{LaunchCtx, LaunchSpec};
 use crate::model::RunConfig;
 
 pub mod custom_command;
+pub mod gradle_task;
 pub mod java;
 pub mod java_shared;
+pub mod maven_goal;
 pub mod npm;
 pub mod quarkus;
 pub mod spring_boot;
@@ -63,7 +65,15 @@ pub trait Adapter: Sync {
     }
 }
 
-static REGISTRY: [&dyn Adapter; 5] = [&custom_command::CustomCommand, &npm::Npm, &spring_boot::SpringBoot, &java::Java, &quarkus::Quarkus];
+static REGISTRY: [&dyn Adapter; 7] = [
+    &custom_command::CustomCommand,
+    &npm::Npm,
+    &spring_boot::SpringBoot,
+    &java::Java,
+    &quarkus::Quarkus,
+    &maven_goal::MavenGoal,
+    &gradle_task::GradleTask,
+];
 
 pub fn registry() -> &'static [&'static dyn Adapter] {
     &REGISTRY

@@ -3,6 +3,7 @@
 use openidea_plugin::host::Command;
 use openidea_plugin::{Error, Event, EventKind, LogLevel, Project, RunOutputEvent, RunStartOptions, host};
 
+use super::config_cache;
 use super::ready;
 use super::unlisted;
 use super::state::{self, RunPhase, RunRecord, RunState, TAIL_MAX, now_ms};
@@ -422,7 +423,7 @@ pub fn on_event(event: &Event) {
 
 /// The record a `run-output` chunk belongs to: by host run id (the op id, as far as known), else by
 /// IDE config id. `<ide-id>.watch` output never matches a record's IDE id.
-fn locate_output(run_id: &str, config: Option<&str>) -> Option<(RunState, String)> {
+fn locate_output(run_id: &str, config: Option<&str>) -> Option<(Project, RunState, String)> {
     for p in host::projects().ok()? {
         let st = RunState::load(&p.root().ok()?);
         let hit = st
@@ -435,7 +436,7 @@ fn locate_output(run_id: &str, config: Option<&str>) -> Option<(RunState, String
             })
             .map(|r| r.config_id.clone());
         if let Some(id) = hit {
-            return Some((st, id));
+            return Some((p, st, id));
         }
     }
     None
@@ -455,7 +456,7 @@ fn run_output(e: &RunOutputEvent) {
     if e.text.is_empty() {
         return;
     }
-    let Some((mut st, cfg_id)) = locate_output(&e.run_id, e.config_id.as_deref()) else { return };
+    let Some((project, mut st, cfg_id)) = locate_output(&e.run_id, e.config_id.as_deref()) else { return };
     let Some(rec) = st.get_mut(&cfg_id) else { return };
     if rec.is_detached() && rec.op_id == e.run_id {
         heal(rec, &e.run_id);
@@ -484,10 +485,18 @@ fn run_output(e: &RunOutputEvent) {
             rec.exit_status = None;
         }
     }
+    // The Gradle configuration cache hint: once per run, whatever else this chunk signals.
+    let offer = !rec.config_cache_offered && config_cache::applies_to(&rec.kind) && config_cache::matches(&text);
+    if offer {
+        rec.config_cache_offered = true;
+    }
     // A consumed match must not fire again from the carried-over line.
     rec.tail = if matched.is_some() { String::new() } else { partial_line(&text) };
     if *rec != before {
         st.save();
+    }
+    if offer {
+        config_cache::offer(&project, &cfg_id);
     }
 }
 

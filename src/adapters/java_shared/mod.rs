@@ -15,6 +15,7 @@ use crate::vars::{resolve, split_args, VarCtx};
 pub mod build_path;
 pub mod build_tools;
 pub mod classpath;
+pub mod discover;
 pub mod fs;
 pub mod jdks;
 pub mod main_classes;
@@ -171,10 +172,9 @@ pub fn literal(w: &Word) -> Option<String> {
 
 // ---- detection streaming ----
 
-/// The slow probes both adapters stream: JDK paths, then their versions, then Gradle / Maven installs.
-pub fn stream_installs(project: &Project, jdk_field: &str, gradle_field: &str, maven_field: &str, emit: &mut dyn FnMut(StreamingPatch)) {
-    let env = probe::env(project);
-    let found = jdks::detect_jdks(project, &env);
+/// The JDK probes: paths first, then their versions (the `resolved` field is the JDK dropdown).
+fn stream_jdks(project: &Project, env: &[(String, String)], jdk_field: &str, emit: &mut dyn FnMut(StreamingPatch)) {
+    let found = jdks::detect_jdks(project, env);
     emit(StreamingPatch {
         context_patch: json!({"jdks": found.iter().map(jdks::JdkInfo::path_only).collect::<Vec<_>>()}),
         defaults_patch: found.first().map(|j| json!({"typeOptions": {"jdkPath": j.path}})),
@@ -186,12 +186,36 @@ pub fn stream_installs(project: &Project, jdk_field: &str, gradle_field: &str, m
         let enriched: Vec<Value> = jdks::probe_versions(project, &found).iter().map(jdks::JdkInfo::to_json).collect();
         emit(StreamingPatch { context_patch: json!({"jdks": enriched}), defaults_patch: None, resolved: vec![jdk_field.into()] });
     }
+}
+
+/// The slow probes both adapters stream: JDK paths, then their versions, then Gradle / Maven installs.
+pub fn stream_installs(project: &Project, jdk_field: &str, gradle_field: &str, maven_field: &str, emit: &mut dyn FnMut(StreamingPatch)) {
+    let env = probe::env(project);
+    stream_jdks(project, &env, jdk_field, emit);
     let bt = build_tools::detect_build_tools(project, &env);
     let first = |v: &[String]| v.first().cloned().unwrap_or_default();
     emit(StreamingPatch {
         context_patch: json!({"gradleInstalls": bt.gradle_installs, "mavenInstalls": bt.maven_installs}),
         defaults_patch: Some(json!({"typeOptions": {"gradlePath": first(&bt.gradle_installs), "mavenPath": first(&bt.maven_installs)}})),
         resolved: vec![gradle_field.into(), maven_field.into()],
+    });
+}
+
+/// The slow probes of an adapter that drives one build tool (`maven-goal`, `gradle-task`): the JDKs,
+/// then only the installs of `tool` (`mavenInstalls` / `mavenPath` or `gradleInstalls` / `gradlePath`).
+pub fn stream_tool_installs(project: &Project, tool: fs::BuildTool, jdk_field: &str, tool_field: &str, emit: &mut dyn FnMut(StreamingPatch)) {
+    let env = probe::env(project);
+    stream_jdks(project, &env, jdk_field, emit);
+    let bt = build_tools::detect_build_tools(project, &env);
+    let (context_key, path_key, installs) = match tool {
+        fs::BuildTool::Maven => ("mavenInstalls", "mavenPath", bt.maven_installs),
+        fs::BuildTool::Gradle => ("gradleInstalls", "gradlePath", bt.gradle_installs),
+    };
+    let first = installs.first().cloned().unwrap_or_default();
+    emit(StreamingPatch {
+        context_patch: json!({ context_key: installs }),
+        defaults_patch: Some(json!({"typeOptions": { path_key: first }})),
+        resolved: vec![tool_field.into()],
     });
 }
 
@@ -207,7 +231,7 @@ pub fn not_open_reply() -> Vec<Value> {
 }
 
 /// The form's values as a configuration (a cleared name or id does not stop the recompute).
-fn config_of(msg: &Value, kind: &str) -> Result<RunConfig, String> {
+pub fn config_of(msg: &Value, kind: &str) -> Result<RunConfig, String> {
     let mut v = msg.get("config").cloned().filter(Value::is_object).ok_or("no configuration in the message")?;
     for (k, fallback) in [("id", "editor"), ("name", "configuration"), ("type", kind)] {
         if v.get(k).and_then(Value::as_str).is_none_or(str::is_empty) {

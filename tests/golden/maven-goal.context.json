@@ -1,0 +1,13 @@
+{
+  "jdks": [
+    {
+      "path": "/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home",
+      "version": "21.0.2"
+    }
+  ],
+  "mavenInstalls": [
+    "/opt/homebrew/opt/maven/libexec"
+  ],
+  "buildRoot": "/ws/demo",
+  "loadedGoals": []
+}

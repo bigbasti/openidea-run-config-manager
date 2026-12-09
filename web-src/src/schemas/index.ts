@@ -4,7 +4,9 @@
 import type { RunConfigType } from '../shared/types';
 import type { FormSchema } from '../shared/formSchema';
 import { customCommandSchema } from './custom-command';
+import { gradleTaskSchema } from './gradle-task';
 import { javaSchema } from './java';
+import { mavenGoalSchema } from './maven-goal';
 import { npmSchema } from './npm';
 import { quarkusSchema } from './quarkus';
 import { springBootSchema } from './spring-boot';
@@ -13,7 +15,9 @@ export type SchemaFn = (context: Record<string, unknown>) => FormSchema;
 
 const SCHEMAS: Partial<Record<RunConfigType, SchemaFn>> = {
   'custom-command': customCommandSchema,
+  'gradle-task': gradleTaskSchema,
   java: javaSchema,
+  'maven-goal': mavenGoalSchema,
   npm: npmSchema,
   quarkus: quarkusSchema,
   'spring-boot': springBootSchema,

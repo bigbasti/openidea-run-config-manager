@@ -1,5 +1,6 @@
 //! Starting, stopping and tracking runs of configurations, with run state that survives idle reclaim.
 
+pub mod config_cache;
 pub mod controller;
 pub mod orchestrator;
 pub mod ready;
