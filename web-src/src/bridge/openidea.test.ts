@@ -55,13 +55,30 @@ describe("openidea bridge (editor)", () => {
     expect(data.pending).toEqual(["typeOptions.x"]);
   });
 
-  it("unknown_kind_becomes_an_error", () => {
+  it("unknown_kind_on_init_is_reported_and_closes", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     getVsCodeApi();
     deliver({ cmd: "init", mode: "create", kind: "docker", context: {}, config: {} });
-    expect(received).toEqual([{ cmd: "error", message: 'No form for configuration type "docker" yet.' }]);
-    expect(logged).toHaveBeenCalled();
+    expect(received).toEqual([]);
+    expect(posted).toHaveBeenCalledWith(JSON.stringify({ cmd: "pageError", message: 'No form for configuration type "docker" yet.' }));
+    expect(close).toHaveBeenCalledTimes(1);
     logged.mockRestore();
+  });
+
+  it("unknown_kind_on_schema_update_becomes_a_form_error", () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    getVsCodeApi();
+    deliver({ cmd: "schemaUpdate", kind: "docker", context: {}, pending: [] });
+    expect(received).toEqual([{ cmd: "error", message: 'No form for configuration type "docker" yet.' }]);
+    expect(close).not.toHaveBeenCalled();
+    logged.mockRestore();
+  });
+
+  it("close_closes_dialog", () => {
+    getVsCodeApi();
+    deliver({ cmd: "close" });
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(received).toEqual([]);
   });
 
   it("saved_closes_dialog", () => {

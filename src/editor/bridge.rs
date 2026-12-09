@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use openidea_plugin::{host, FileDialog, LogLevel, Project};
+use openidea_plugin::{host, FileDialog, LogLevel, NotificationLevel, Project};
 use serde_json::{json, Map, Value};
 
 use super::session::{EditorSession, Mode};
@@ -26,6 +26,13 @@ pub fn post(msg: Value) {
 
 fn post_error(message: &str) {
     post(json!({"cmd": "error", "message": message}));
+}
+
+/// A failure before `init`: the form shows nothing but "Loading…" until it has a schema, so the
+/// user is told by a notification and the dialog is closed (`close` → `openidea.dialog.close()`).
+fn fail_before_init(message: &str) {
+    host::notify(NotificationLevel::Error, "Run Configurations", message);
+    post(json!({"cmd": "close"}));
 }
 
 fn field_errors(errors: &[FieldError]) -> Value {
@@ -129,7 +136,7 @@ fn initial_config(project: &Project, s: &mut EditorSession, adapter: &dyn Adapte
 /// `ready`: detection, then `init` (and the errors of a repaired entry), then the slow detection.
 pub fn send_init(project: &Project, s: &mut EditorSession) {
     let Some(adapter) = adapters::adapter(&s.kind) else {
-        post_error(&adapters::unsupported_message(&s.kind));
+        fail_before_init(&adapters::unsupported_message(&s.kind));
         return;
     };
     let detection = {
@@ -142,7 +149,7 @@ pub fn send_init(project: &Project, s: &mut EditorSession) {
     let (config, shown) = match initial_config(project, s, adapter, &detection.defaults) {
         Ok(r) => r,
         Err(e) => {
-            post_error(&e);
+            fail_before_init(&e);
             return;
         }
     };
@@ -279,8 +286,12 @@ fn picked_path(root: &str, picked: String) -> String {
 
 fn pick_folder(project: &Project) -> Result<(), String> {
     let root = project.root().map_err(|e| e.to_string())?;
-    if let Some(dir) = host::pick_directory("Project folder", Some(&root)).map_err(|e| e.to_string())? {
-        post(json!({"cmd": "folderPicked", "path": picked_path(&root, dir)}));
+    let Some(dir) = host::pick_directory("Project folder", Some(&root)).map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    match relative_to_root(platform::current(), &root, &dir) {
+        Some(path) => post(json!({"cmd": "folderPicked", "path": path})),
+        None => post_error(&format!("The project folder must be inside the project ({root}).")),
     }
     Ok(())
 }
@@ -411,10 +422,16 @@ fn test_variables(project: &Project, msg: &Value) -> Result<(), String> {
 /// Handles one message of the dialog page.
 pub fn on_message(project: &Project, msg: &Value) {
     let cmd = msg.get("cmd").and_then(Value::as_str).unwrap_or("");
+    if cmd == "pageError" {
+        // The page could not build its form (see `toInbound` in `bridge/openidea.ts`); it closes itself.
+        let message = msg.get("message").and_then(Value::as_str).unwrap_or("The configuration editor failed.");
+        host::notify(NotificationLevel::Error, "Run Configurations", message);
+        return;
+    }
     let session = EditorSession::load();
     let Some(mut s) = session else {
         if cmd == "ready" {
-            post_error("Nothing to edit: open the dialog with Add Configuration or Edit.");
+            fail_before_init("Nothing to edit: open the dialog with Add Configuration or Edit.");
         }
         return;
     };

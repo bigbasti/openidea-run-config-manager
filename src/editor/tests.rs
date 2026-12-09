@@ -279,7 +279,32 @@ fn pick_folder_returns_root_relative_path() {
     assert_eq!(last(&host, "folderPicked")["path"], "");
     host.answer_next_prompt(Some(&["/opt/x"]));
     page(&host, json!({"cmd":"pickEnvFile"}));
-    assert_eq!(last(&host, "envFilePicked")["path"], "/opt/x", "outside the root stays absolute");
+    assert_eq!(last(&host, "envFilePicked")["path"], "/opt/x", "env files outside the root stay absolute");
+}
+
+#[test]
+fn pick_folder_outside_project_rejected() {
+    let (host, _p) = setup(None);
+    add(&host, "custom-command", None);
+    host.answer_next_prompt(Some(&["/opt/x"]));
+    page(&host, json!({"cmd":"pickFolder"}));
+    assert!(dialog_messages(&host).iter().all(|m| m["cmd"] != "folderPicked"));
+    assert_eq!(last(&host, "error")["message"], "The project folder must be inside the project (/p).");
+}
+
+#[test]
+fn pick_folder_outside_windows_root_rejected() {
+    let (host, _p) = setup(None);
+    host.set_project_root(Some("C:\\work"));
+    platform::set_for_test(Platform::Windows);
+    add(&host, "custom-command", None);
+    host.answer_next_prompt(Some(&["C:\\Work\\api"]));
+    page(&host, json!({"cmd":"pickFolder"}));
+    assert_eq!(last(&host, "folderPicked")["path"], "api");
+    host.answer_next_prompt(Some(&["D:\\other"]));
+    page(&host, json!({"cmd":"pickFolder"}));
+    assert_eq!(last(&host, "error")["message"], "The project folder must be inside the project (C:\\work).");
+    assert_eq!(dialog_messages(&host).iter().filter(|m| m["cmd"] == "folderPicked").count(), 1);
 }
 
 #[test]
@@ -343,7 +368,29 @@ fn closed_clears_session() {
 fn ready_without_session_reports_error() {
     let (host, _p) = setup(None);
     page(&host, json!({"cmd":"ready"}));
-    assert!(last(&host, "error")["message"].as_str().unwrap().contains("Nothing to edit"));
+    assert_eq!(last(&host, "close"), json!({"cmd":"close"}));
+    assert!(errors(&host)[0].contains("Nothing to edit"), "{:?}", errors(&host));
+    assert_eq!(host.notifications()[0].title, "Run Configurations");
+}
+
+#[test]
+fn edit_of_vanished_config_notifies_and_closes() {
+    let (host, project) = setup(Some(vec![cc("a")]));
+    tree(&host, json!({"cmd":"action","action":"edit","key":"cfg:a"}));
+    host.add_file(".vscode/run.json", "{\"version\":\"1.1.0\",\"configurations\":[]}");
+    let _ = project;
+    page(&host, json!({"cmd":"ready"}));
+    assert!(dialog_messages(&host).iter().all(|m| m["cmd"] != "init"));
+    assert_eq!(last(&host, "close"), json!({"cmd":"close"}));
+    assert_eq!(errors(&host), ["Configuration not found: a"]);
+}
+
+#[test]
+fn page_error_before_init_is_notified() {
+    let (host, _p) = setup(None);
+    add(&host, "custom-command", None);
+    page(&host, json!({"cmd":"pageError","message":"No form for configuration type \"docker\" yet."}));
+    assert_eq!(errors(&host), ["No form for configuration type \"docker\" yet."]);
 }
 
 #[test]

@@ -74,7 +74,10 @@ function closeDialog(): void {
 
 /**
  * A message of the plugin, as the form expects it: `init` / `schemaUpdate` carry the adapter's
- * `kind` and detection `context`, and the page builds the form (`schemaFor`) here.
+ * `kind` and detection `context`, and the page builds the form (`schemaFor`) here. `undefined`:
+ * nothing to dispatch. Without a form after `init` the page would only show "Loading…", so that
+ * failure is reported to the plugin (`pageError`, shown as a notification) and the dialog closes;
+ * a later `schemaUpdate` failure shows in the form's error banner.
  */
 function toInbound(msg: Record<string, unknown>): unknown {
   if (msg.cmd !== "init" && msg.cmd !== "schemaUpdate") return msg;
@@ -83,14 +86,20 @@ function toInbound(msg: Record<string, unknown>): unknown {
     return { ...msg, schema: schemaFor(msg.kind as RunConfigType, context) };
   } catch (e) {
     console.error("[run-config-manager] form schema:", e);
-    return { cmd: "error", message: e instanceof Error ? e.message : String(e) };
+    const message = e instanceof Error ? e.message : String(e);
+    if (msg.cmd === "init") {
+      post({ cmd: "pageError", message });
+      closeDialog();
+      return undefined;
+    }
+    return { cmd: "error", message };
   }
 }
 
 /**
  * The webview API of the editor page: `postMessage` sends JSON text to the plugin (`cancel` also
  * closes the dialog); the plugin's messages arrive as window `message` events, `saved` closing
- * the dialog first. State lives in memory.
+ * the dialog first and `close` only closing it. State lives in memory.
  */
 export function getVsCodeApi(): VsCodeApi {
   if (!api) {
@@ -106,8 +115,11 @@ export function getVsCodeApi(): VsCodeApi {
       },
     };
     onMessage((msg) => {
+      // `close`: the plugin gives up before `init` (it has notified the user).
+      if (msg.cmd === "close") return closeDialog();
       if (msg.cmd === "saved") closeDialog();
-      window.dispatchEvent(new MessageEvent("message", { data: toInbound(msg) }));
+      const data = toInbound(msg);
+      if (data !== undefined) window.dispatchEvent(new MessageEvent("message", { data }));
     });
   }
   return api;
