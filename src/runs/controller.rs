@@ -1,11 +1,14 @@
 //! Starts and stops runs through the host and reacts to run events.
 
-use openidea_plugin::{Error, Event, EventKind, LogLevel, Project, RunStartOptions, host};
+use openidea_plugin::{Error, Event, EventKind, LogLevel, Project, RunOutputEvent, RunStartOptions, host};
 
-use super::state::{self, RunPhase, RunRecord, RunState, now_ms};
+use super::ready;
+use super::state::{self, RunPhase, RunRecord, RunState, TAIL_MAX, now_ms};
 use crate::caps;
 use crate::launch::scripts::write_script;
+use crate::adapters;
 use crate::launch::{LaunchCtx, ids};
+use crate::model::RunConfig;
 use crate::store::{ConfigStore, Loaded};
 use crate::util::platform;
 
@@ -43,7 +46,9 @@ pub fn start(project: &Project, config_id: &str) -> Result<String, String> {
         .ok_or_else(|| format!("unknown configuration {config_id}"))?;
     let cfg = configs.iter().find(|c| c.id() == config_id).ok_or_else(|| format!("unknown configuration {config_id}"))?;
 
-    st.upsert(RunRecord::new(config_id, &ide_id, RunPhase::Preparing));
+    let mut rec = RunRecord::new(config_id, &ide_id, RunPhase::Preparing);
+    rec.kind = cfg.kind().to_string();
+    st.upsert(rec);
     st.save();
     let ctx = LaunchCtx {
         workspace_folder_name: root.rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or("").to_string(),
@@ -65,6 +70,7 @@ pub fn start(project: &Project, config_id: &str) -> Result<String, String> {
             }
             st.save();
             arm_heartbeat();
+            start_watcher(cfg, &ide_id, &ctx, &mut st);
             Ok(op)
         }
         Err(e) => {
@@ -72,6 +78,26 @@ pub fn start(project: &Project, config_id: &str) -> Result<String, String> {
             st.save();
             Err(e)
         }
+    }
+}
+
+/// Starts the `<ide-id>.watch` run next to the main run when the adapter has a watch launch.
+fn start_watcher(cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx, st: &mut RunState) {
+    let Some(adapter) = adapters::adapter(cfg.kind()) else { return };
+    if adapter.watch_launch(cfg, ctx).is_none() {
+        return;
+    }
+    let watch_id = format!("{ide_id}.watch");
+    let started = write_script(cfg, ide_id, ctx, true)
+        .and_then(|_| host::start_run_with_options(&watch_id, &[], &RunStartOptions { debug: false, output_mode: None }).map_err(|e| e.to_string()));
+    match started {
+        Ok(op) => {
+            if let Some(r) = st.get_mut(cfg.id()) {
+                r.watch_op_id = Some(op);
+            }
+            st.save();
+        }
+        Err(e) => log(LogLevel::Warn, &format!("watcher of {} not started: {e}", cfg.id())),
     }
 }
 
@@ -172,7 +198,77 @@ pub fn on_event(event: &Event) {
             Some(e) => run_exited(&e.id, &e.config, e.status, e.killed),
             None => log(LogLevel::Warn, "ignoring malformed run-exited event"),
         },
+        Event::Other { kind, data } if kind == "run-output" => match serde_json::from_str::<RunOutputEvent>(data) {
+            Ok(e) => run_output(&e),
+            Err(_) => log(LogLevel::Warn, "ignoring malformed run-output event"),
+        },
         _ => {}
+    }
+}
+
+/// The record a `run-output` chunk belongs to: by host run id (the op id, as far as known), else by
+/// IDE config id. `<ide-id>.watch` output never matches a record's IDE id.
+fn locate_output(run_id: &str, config: Option<&str>) -> Option<(RunState, String)> {
+    for p in host::projects().ok()? {
+        let st = RunState::load(&p.root().ok()?);
+        let hit = st
+            .records
+            .iter()
+            .find(|r| !run_id.is_empty() && (r.op_id == run_id || r.run_id.as_deref() == Some(run_id)))
+            .or_else(|| {
+                let c = config?;
+                st.records.iter().find(|r| !r.op_id.is_empty() && ide_matches(c, &r.ide_id))
+            })
+            .map(|r| r.config_id.clone());
+        if let Some(id) = hit {
+            return Some((st, id));
+        }
+    }
+    None
+}
+
+/// Keeps at most `TAIL_MAX` bytes of the text after the last newline.
+fn partial_line(text: &str) -> String {
+    let line = text.rsplit('\n').next().unwrap_or("");
+    let mut from = line.len().saturating_sub(TAIL_MAX);
+    while !line.is_char_boundary(from) {
+        from += 1;
+    }
+    line[from..].to_string()
+}
+
+fn run_output(e: &RunOutputEvent) {
+    if e.text.is_empty() {
+        return;
+    }
+    let Some((mut st, cfg_id)) = locate_output(&e.run_id, e.config_id.as_deref()) else { return };
+    let Some(rec) = st.get_mut(&cfg_id) else { return };
+    if !matches!(rec.phase, RunPhase::Starting | RunPhase::Running | RunPhase::Rebuilding | RunPhase::Failed) {
+        return;
+    }
+    let text = format!("{}{}", rec.tail, e.text);
+    // Failure beats ready beats rebuild, as in the VS Code extension.
+    let phase = rec.phase;
+    let matched = if phase != RunPhase::Failed && ready::signals(&text, &ready::failure_for(&rec.kind)) {
+        Some(RunPhase::Failed)
+    } else if ready::signals(&text, &ready::ready_for(&rec.kind)) {
+        Some(RunPhase::Running)
+    } else if matches!(phase, RunPhase::Running | RunPhase::Failed) && ready::signals(&text, &ready::rebuild_for(&rec.kind)) {
+        Some(RunPhase::Rebuilding)
+    } else {
+        None
+    };
+    let before = rec.clone();
+    if let Some(p) = matched {
+        rec.phase = p;
+        if p != RunPhase::Failed {
+            rec.exit_status = None;
+        }
+    }
+    // A consumed match must not fire again from the carried-over line.
+    rec.tail = if matched.is_some() { String::new() } else { partial_line(&text) };
+    if *rec != before {
+        st.save();
     }
 }
 
@@ -183,7 +279,7 @@ fn run_started(id: &str, config: &str) {
     }
     if let Some(r) = st.get_mut(&cfg_id) {
         r.run_id = Some(id.to_string());
-        // With run.output the output tracker (later task) decides when it is running.
+        // With run.output the output scan decides when it is running.
         if r.phase == RunPhase::Starting && !caps::granted("run.output") {
             r.phase = RunPhase::Running;
         }
@@ -235,7 +331,11 @@ fn heartbeat() {
 
 /// Activation: subscribe to run events and drop records of a previous IDE session.
 pub fn on_activate() {
-    for k in [EventKind::RunStarted, EventKind::RunExited, EventKind::Scheduled] {
+    let mut kinds = vec![EventKind::RunStarted, EventKind::RunExited, EventKind::Scheduled];
+    if caps::granted("run.output") {
+        kinds.push(EventKind::RunOutput);
+    }
+    for k in kinds {
         if let Err(e) = host::subscribe(k) {
             log(LogLevel::Warn, &format!("subscribe {k:?}: {e}"));
         }
@@ -485,5 +585,169 @@ mod tests {
         let rec = RunState::load(ROOT).get("a").cloned().unwrap();
         assert_eq!((rec.op_id.as_str(), rec.phase, rec.watch_op_id), (op.as_str(), RunPhase::Starting, None));
         assert_eq!(_h.configuration_runs().len(), 1);
+    }
+
+    fn output(run: &str, cfg: &str, text: &str) -> Event {
+        ev("run-output", json!({"runId":run,"configId":cfg,"stream":"stdout","text":text}))
+    }
+
+    /// A record of kind `npm` that the host reported started, as if launched with `run.output`.
+    fn tracked(phase: RunPhase) -> (MockHost, Project) {
+        let (host, project) = setup();
+        caps::set(&["process:sh".to_string(), "run.output".to_string()]);
+        let mut st = RunState::load(ROOT);
+        let mut rec = RunRecord::new("a", "rcm-a", phase);
+        rec.op_id = "op1".into();
+        rec.kind = "npm".into();
+        st.upsert(rec);
+        st.save();
+        (host, project)
+    }
+
+    fn phase() -> RunPhase {
+        RunState::load(ROOT).get("a").unwrap().phase
+    }
+
+    #[test]
+    fn ready_output_marks_running_by_config_or_run_id() {
+        let (_h, _p) = tracked(RunPhase::Starting);
+        on_event(&output("run-9", "rcm-a", "compiling\n"));
+        assert_eq!(phase(), RunPhase::Starting);
+        on_event(&output("run-9", "plugin:x:rcm-a", "ready in 300 ms\n"));
+        assert_eq!(phase(), RunPhase::Running);
+        let mut st = RunState::load(ROOT);
+        st.get_mut("a").unwrap().phase = RunPhase::Starting;
+        st.save();
+        on_event(&output("op1", "other", "ready in 3 ms"));
+        assert_eq!(phase(), RunPhase::Running);
+    }
+
+    #[test]
+    fn failure_output_marks_failed_and_beats_ready() {
+        let (_h, _p) = tracked(RunPhase::Starting);
+        on_event(&output("run-9", "rcm-a", "npm ERR! boom\nready in 3 ms\n"));
+        assert_eq!(phase(), RunPhase::Failed);
+    }
+
+    #[test]
+    fn rebuild_cycle() {
+        let (_h, _p) = tracked(RunPhase::Starting);
+        on_event(&output("r", "rcm-a", "Compiling...\n"));
+        assert_eq!(phase(), RunPhase::Starting, "no rebuild before the first ready");
+        on_event(&output("r", "rcm-a", "Compiled successfully\n"));
+        assert_eq!(phase(), RunPhase::Running);
+        on_event(&output("r", "rcm-a", "[vite] page reload x\n"));
+        assert_eq!(phase(), RunPhase::Rebuilding);
+        on_event(&output("r", "rcm-a", "Compiled successfully\n"));
+        assert_eq!(phase(), RunPhase::Running);
+    }
+
+    #[test]
+    fn ready_match_split_across_chunks() {
+        let (_h, _p) = tracked(RunPhase::Starting);
+        on_event(&output("r", "rcm-a", "noise\nVITE v5  rea"));
+        assert_eq!(phase(), RunPhase::Starting);
+        assert_eq!(RunState::load(ROOT).get("a").unwrap().tail, "VITE v5  rea");
+        on_event(&output("r", "rcm-a", "dy in 324 ms\n"));
+        assert_eq!(phase(), RunPhase::Running);
+        assert_eq!(RunState::load(ROOT).get("a").unwrap().tail, "");
+    }
+
+    #[test]
+    fn tail_is_capped_and_char_safe() {
+        let (_h, _p) = tracked(RunPhase::Starting);
+        on_event(&output("r", "rcm-a", &"é".repeat(5000)));
+        let tail = RunState::load(ROOT).get("a").unwrap().tail.clone();
+        assert!(tail.len() <= state::TAIL_MAX && tail.len() > state::TAIL_MAX - 4);
+        assert!(tail.chars().all(|c| c == 'é'));
+    }
+
+    #[test]
+    fn output_of_unknown_or_watch_runs_is_ignored() {
+        let (_h, _p) = tracked(RunPhase::Starting);
+        on_event(&output("zz", "rcm-a.watch", "ready in 3 ms\n"));
+        on_event(&output("zz", "rcm-b", "ready in 3 ms\n"));
+        on_event(&Event::Other { kind: "run-output".into(), data: "{".into() });
+        assert_eq!(phase(), RunPhase::Starting);
+    }
+
+    #[test]
+    fn without_run_output_capability_running_on_start() {
+        let host = MockHost::install().with_capabilities(&["process:sh", "project.read", "project.write", "events", "storage"]);
+        host.set_project_root(Some(ROOT));
+        caps::set(&["process:sh".to_string()]);
+        let text = json!({"version":"1.1.0","configurations":[{"id":"a","name":"a","type":"custom-command","projectPath":"","workspaceFolder":"p","env":{},"programArgs":"","vmArgs":"","typeOptions":{"command":"echo","cwd":"","shell":"default","interactive":false}}]}).to_string();
+        host.add_file(".vscode/run.json", &text);
+        let project = host.invocation().project().expect("project");
+        host.set_execution_configurations(execution_list(&project));
+        let op = start(&project, "a").unwrap();
+        on_activate();
+        assert!(!host.subscriptions().contains(&EventKind::RunOutput));
+        on_event(&ev("run-started", json!({"id":op,"config":"rcm-a","debug":false})));
+        assert_eq!(phase(), RunPhase::Running);
+    }
+
+    #[test]
+    fn run_output_subscribed_only_with_capability() {
+        let host = MockHost::install().with_capabilities(&["process:sh", "events", "storage", "run.output"]);
+        caps::set(&["process:sh".to_string(), "run.output".to_string()]);
+        on_activate();
+        assert!(host.subscriptions().contains(&EventKind::RunOutput));
+    }
+
+    struct Watching;
+    impl adapters::Adapter for Watching {
+        fn kind(&self) -> &'static str {
+            "custom-command"
+        }
+        fn label(&self) -> &'static str {
+            "t"
+        }
+        fn icon(&self) -> &'static str {
+            "t"
+        }
+        fn detect(&self, _p: &Project, _f: &str) -> adapters::Detection {
+            unreachable!()
+        }
+        fn launch(&self, _c: &RunConfig, _x: &LaunchCtx) -> Result<crate::launch::LaunchSpec, String> {
+            Ok(spec("main"))
+        }
+        fn watch_launch(&self, _c: &RunConfig, _x: &LaunchCtx) -> Option<crate::launch::LaunchSpec> {
+            Some(spec("watch"))
+        }
+    }
+
+    fn spec(prog: &str) -> crate::launch::LaunchSpec {
+        use crate::util::shell::Word;
+        crate::launch::LaunchSpec {
+            cwd: Word::lit("/p"),
+            env: vec![],
+            path_prepend: vec![],
+            program: Word::lit(prog),
+            args: vec![],
+            files: vec![],
+            on_exit: None,
+        }
+    }
+
+    #[test]
+    fn watch_side_run_started_and_stopped() {
+        static W: Watching = Watching;
+        adapters::register_for_test(&W);
+        let (host, project) = setup();
+        let op = start(&project, "a").unwrap();
+        let runs = host.configuration_runs();
+        assert_eq!(runs.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(), ["rcm-a", "rcm-a.watch"]);
+        let rec = RunState::load(ROOT).get("a").cloned().unwrap();
+        assert_eq!(rec.watch_op_id.as_deref(), Some(runs[1].0.as_str()));
+        stop(&project, "a").unwrap();
+        assert_eq!(host.stopped_runs(), vec![runs[1].0.clone(), op.clone()]);
+        on_event(&exited(&op, "rcm-a", 0, true));
+        assert!(RunState::load(ROOT).records.is_empty());
+        // The exit of the main run also stops a watch that is still alive.
+        let op2 = start(&project, "a").unwrap();
+        let w2 = RunState::load(ROOT).get("a").unwrap().watch_op_id.clone().unwrap();
+        on_event(&exited(&op2, "rcm-a", 0, false));
+        assert!(host.stopped_runs().contains(&w2));
     }
 }

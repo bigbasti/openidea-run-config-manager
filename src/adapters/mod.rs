@@ -55,6 +55,21 @@ pub fn registry() -> &'static [&'static dyn Adapter] {
     &REGISTRY
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_ADAPTERS: std::cell::RefCell<Vec<&'static dyn Adapter>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Test hook: `a` takes precedence over the registry entry of the same kind on this thread.
+#[cfg(test)]
+pub fn register_for_test(a: &'static dyn Adapter) {
+    TEST_ADAPTERS.with(|t| t.borrow_mut().push(a));
+}
+
 pub fn adapter(kind: &str) -> Option<&'static dyn Adapter> {
+    #[cfg(test)]
+    if let Some(a) = TEST_ADAPTERS.with(|t| t.borrow().iter().rev().copied().find(|a| a.kind() == kind)) {
+        return Some(a);
+    }
     registry().iter().copied().find(|a| a.kind() == kind)
 }

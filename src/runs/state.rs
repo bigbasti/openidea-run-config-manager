@@ -35,7 +35,16 @@ pub struct RunRecord {
     /// Exit status of a `Failed` record (shown as "exited with <code>").
     #[serde(default)]
     pub exit_status: Option<i32>,
+    /// Configuration type, selects the output patterns.
+    #[serde(default)]
+    pub kind: String,
+    /// Last partial output line (at most `TAIL_MAX` bytes), so a pattern split across chunks matches.
+    #[serde(default)]
+    pub tail: String,
 }
+
+/// Longest carried-over partial line.
+pub const TAIL_MAX: usize = 4096;
 
 impl RunRecord {
     pub fn new(config_id: &str, ide_id: &str, phase: RunPhase) -> Self {
@@ -49,6 +58,8 @@ impl RunRecord {
             watch_op_id: None,
             restart_pending: false,
             exit_status: None,
+            kind: String::new(),
+            tail: String::new(),
         }
     }
 }

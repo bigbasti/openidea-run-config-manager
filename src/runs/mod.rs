@@ -1,6 +1,7 @@
 //! Starting, stopping and tracking runs of configurations, with run state that survives idle reclaim.
 
 pub mod controller;
+pub mod ready;
 pub mod state;
 
 pub use controller::{on_activate, on_event, restart, start, stop};
