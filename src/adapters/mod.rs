@@ -104,3 +104,14 @@ pub fn unsupported_message(kind: &str) -> String {
 pub fn is_unsupported(error: &str) -> bool {
     error.ends_with(UNSUPPORTED_SUFFIX) && error.contains(UNSUPPORTED_PREFIX)
 }
+
+#[cfg(test)]
+mod golden_coverage {
+    #[test]
+    fn every_registered_adapter_has_a_golden_context() {
+        for a in super::registry() {
+            let path = format!("{}/tests/golden/{}.context.json", env!("CARGO_MANIFEST_DIR"), a.kind());
+            assert!(std::path::Path::new(&path).exists(), "missing golden context for {}: add `<type>_context_golden`", a.kind());
+        }
+    }
+}

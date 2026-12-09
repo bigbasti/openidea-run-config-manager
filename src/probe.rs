@@ -36,7 +36,7 @@ pub fn run(project: &Project, program: &str, args: &[&str]) -> Result<ProcessOut
 fn expand_home(project: &Project, path: &str) -> String {
     let rest = if let Some(r) = path.strip_prefix('~') {
         r
-    } else if path.len() >= 13 && path[..13].eq_ignore_ascii_case("%USERPROFILE%") {
+    } else if path.get(..13).is_some_and(|s| s.eq_ignore_ascii_case("%USERPROFILE%")) {
         &path[13..]
     } else {
         return path.to_string();
@@ -251,6 +251,65 @@ mod tests {
         assert!(matches!(run(&project, "java", &[]), Err(Error::Denied(_))));
         assert_eq!(tool_version(&project, "java", "-v"), None);
         assert_eq!(which(&project, "java"), None);
+    }
+
+    #[test]
+    fn non_ascii_paths_do_not_panic() {
+        let host = MockHost::install().with_capabilities(&["process:sh"]);
+        platform::set_for_test(Platform::Mac);
+        let seen = capture(&host, "sh", "x\n");
+        let project = host.invocation().project().unwrap();
+        assert_eq!(list_dir(&project, "/Users/\u{e9}\u{e9}\u{65e5}\u{672c}/x"), ["x"]);
+        assert_eq!(seen.borrow()[0][1], "ls -1A -- '/Users/\u{e9}\u{e9}\u{65e5}\u{672c}/x' 2>/dev/null");
+        list_dir(&project, "%USERPROFI\u{65e5}\u{672c}");
+    }
+
+    #[test]
+    fn windows_run_quotes_with_the_call_operator() {
+        let host = MockHost::install().with_capabilities(&["process:powershell"]);
+        platform::set_for_test(Platform::Windows);
+        let seen = capture(&host, "powershell", "");
+        let project = host.invocation().project().unwrap();
+        run(&project, "C:\\Program Files\\java.exe", &["-version"]).unwrap();
+        assert_eq!(seen.borrow()[0].last().unwrap(), "& 'C:\\Program Files\\java.exe' '-version'");
+    }
+
+    #[test]
+    fn windows_nonzero_exit_and_denied() {
+        let host = MockHost::install().with_capabilities(&["process:powershell"]);
+        platform::set_for_test(Platform::Windows);
+        host.on_process("powershell", |_, _| Ok(ProcessOutput { status: Some(1), stdout: String::new(), stderr: "java version 17\r\nx".into() }));
+        let project = host.invocation().project().unwrap();
+        assert_eq!(run(&project, "java", &["-version"]).unwrap().status, Some(1));
+        assert_eq!(tool_version(&project, "java", "-version").as_deref(), Some("java version 17"));
+        assert_eq!(which(&project, "java"), None);
+        assert_eq!(read_text(&project, "C:\\nope"), None);
+        let denied = MockHost::install().with_capabilities(&[]);
+        platform::set_for_test(Platform::Windows);
+        let project = denied.invocation().project().unwrap();
+        assert!(matches!(run(&project, "java", &[]), Err(Error::Denied(_))));
+        assert!(list_dir(&project, "C:\\x").is_empty());
+    }
+
+    #[test]
+    fn windows_home_relative_paths_are_expanded() {
+        let host = MockHost::install().with_capabilities(&["process:powershell"]);
+        platform::set_for_test(Platform::Windows);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let s = seen.clone();
+        host.on_process("powershell", move |args, _| {
+            let script = args.last().unwrap().clone();
+            s.borrow_mut().push(script.clone());
+            ok(if script.starts_with("Get-ChildItem env:") { "USERPROFILE=C:\\Users\\u\r\n" } else { "m2\r\n" })
+        });
+        let project = host.invocation().project().unwrap();
+        let want = "Get-ChildItem -Force -Name -LiteralPath 'C:\\Users\\u\\.m2' -ErrorAction SilentlyContinue";
+        assert_eq!(list_dir(&project, "~\\.m2"), ["m2"]);
+        assert_eq!(seen.borrow().last().unwrap(), want);
+        assert_eq!(list_dir(&project, "%userprofile%\\.m2"), ["m2"]);
+        assert_eq!(seen.borrow().last().unwrap(), want);
+        assert_eq!(list_dir(&project, "~x"), ["m2"]);
+        assert!(seen.borrow().last().unwrap().contains("'~x'"));
     }
 
     #[test]
