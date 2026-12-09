@@ -83,7 +83,7 @@ fn reattached(host: &MockHost, alive: Rc<RefCell<bool>>) -> Rc<RefCell<Vec<Strin
     let r = start_and_reload("a");
     pid_file(host, "rcm-a", 4242, START, &r.launch_nonce);
     let seen = answer(host, "sh", move |s| {
-        if s.contains("kill -TERM") {
+        if s.contains("kill -s TERM") {
             return if *alive.borrow() { "alive\n".into() } else { "gone\n".into() };
         }
         if *alive.borrow() { "k0=Wed Dec 9 10:00:00 2026\n".into() } else { "k0=\n".into() }
@@ -125,7 +125,7 @@ fn alive_with_the_same_start_time_is_reattached() {
     assert_eq!(after.control, Some(Control::Pid { main: Proc { pid: 4242, start: "Wed Dec 9 10:00:00 2026".into() }, watch: None }));
     assert_eq!(after.instance_id, state::instance_id());
     assert_eq!(seen.borrow().len(), 1, "one batched script");
-    assert!(seen.borrow()[0].contains("echo \"k0=$(ps -o lstart= -p 4242 2>/dev/null)\""), "{:?}", seen.borrow());
+    assert!(seen.borrow()[0].contains("echo \"k0=$(LC_ALL=C TZ=UTC0 ps -o lstart= -p 4242 2>/dev/null)\""), "{:?}", seen.borrow());
     assert!(host.tasks().iter().any(|t| t.title == "Re-attaching runs"), "inside a task");
     assert!(host.timers().contains_key(&poll_timer(ROOT)));
     // A run started by this instance is not detached by a later activation of the same instance.
@@ -241,9 +241,10 @@ fn stop_of_a_reattached_run_kills_the_group_then_kills_it_hard() {
     controller::stop(&project, "a").unwrap();
     let script = seen.borrow().last().cloned().unwrap();
     for part in [
-        "s=$(ps -o lstart= -p 4242 2>/dev/null); set -- $s; t0=0; if [ \"$*\" = 'Wed Dec 9 10:00:00 2026' ]; then t0=1; kill -TERM -- -4242 2>/dev/null || kill -TERM 4242 2>/dev/null; fi",
+        "t0=0; if s=$(LC_ALL=C TZ=UTC0 ps -o lstart= -p 4242 2>/dev/null); set -- $s; [ \"$*\" = 'Wed Dec 9 10:00:00 2026' ]; then t0=1; kill -s TERM -- -4242 2>/dev/null || kill -s TERM 4242 2>/dev/null; fi",
         "i=0; while [ $i -lt 50 ] && alive; do sleep 0.1; i=$((i+1)); done",
-        "kill -KILL -- -4242 2>/dev/null || kill -KILL 4242 2>/dev/null",
+        // KILL re-checks the start time first.
+        "if [ \"$t0\" = 1 ]; then if s=$(LC_ALL=C TZ=UTC0 ps -o lstart= -p 4242 2>/dev/null); set -- $s; [ \"$*\" = 'Wed Dec 9 10:00:00 2026' ]; then kill -s KILL -- -4242 2>/dev/null || kill -s KILL 4242 2>/dev/null;",
         "echo gone",
     ] {
         assert!(script.contains(part), "{part}\n---\n{script}");
@@ -257,14 +258,14 @@ fn stop_of_a_reattached_run_kills_the_group_then_kills_it_hard() {
 fn windows_kill_uses_taskkill_tree_then_force() {
     let s = kill_script(&[Proc { pid: 77, start: "2026-12-09T10:00:00.0000000+01:00".into() }], Platform::Windows);
     for part in [
-        "$p = Get-Process -Id 77 -ErrorAction SilentlyContinue; if ($p -and $p.StartTime.ToString('o') -eq '2026-12-09T10:00:00.0000000+01:00') { $t0 = $true; taskkill /PID 77 /T 2>&1 | Out-Null }",
+        "$p = Get-Process -Id 77 -ErrorAction SilentlyContinue; if ($p -and $p.StartTime.ToUniversalTime().ToString('o') -eq '2026-12-09T10:00:00.0000000+01:00') { $t0 = $true; taskkill /PID 77 /T 2>&1 | Out-Null }",
         "for ($i = 0; $i -lt 50 -and (Alive); $i++) { Start-Sleep -Milliseconds 100 }",
-        "taskkill /PID 77 /T /F",
+        "if ($p -and $p.StartTime.ToUniversalTime().ToString('o') -eq '2026-12-09T10:00:00.0000000+01:00') { taskkill /PID 77 /T /F 2>&1 | Out-Null }",
     ] {
         assert!(s.contains(part), "{part}\n---\n{s}");
     }
     let p = probe_script(&[Probe::Start(77), Probe::Docker("c1".into())], Platform::Windows);
-    assert!(p.contains("$p = Get-Process -Id 77 -ErrorAction SilentlyContinue; if ($p) { 'k0=' + $p.StartTime.ToString('o') } else { 'k0=' }"), "{p}");
+    assert!(p.contains("$p = Get-Process -Id 77 -ErrorAction SilentlyContinue; if ($p) { 'k0=' + $p.StartTime.ToUniversalTime().ToString('o') } else { 'k0=' }"), "{p}");
     assert!(p.contains("'k1=' + ((& 'docker' 'inspect'") && p.contains("{{.State.Running}}"), "{p}");
 }
 
@@ -289,6 +290,7 @@ fn a_process_that_survives_stop_is_stopping_until_the_poll_sees_it_end() {
     assert_eq!(rec("a").unwrap().phase, RunPhase::Stopping);
     *alive.borrow_mut() = false;
     fire(&host, &poll_timer(ROOT));
+    fire(&host, &poll_timer(ROOT)); // two misses in a row
     assert!(rec("a").is_none());
 }
 
@@ -331,6 +333,7 @@ fn restart_waits_for_the_poll_when_the_process_lingers() {
     assert_eq!(host.configuration_runs().len(), 1);
     *alive.borrow_mut() = false;
     fire(&host, &poll_timer(ROOT));
+    fire(&host, &poll_timer(ROOT)); // two misses in a row
     assert_eq!(host.configuration_runs().len(), 2, "started again");
     assert!(!rec("a").unwrap().is_reattached());
 }
@@ -340,16 +343,25 @@ fn the_poll_removes_ended_runs_and_keeps_live_ones() {
     let (host, _) = setup();
     let alive = Rc::new(RefCell::new(true));
     let seen = reattached(&host, alive.clone());
+    let tasks = host.tasks().len();
     fire(&host, &poll_timer(ROOT));
     assert!(rec("a").unwrap().is_reattached());
-    assert!(host.timers().contains_key(&poll_timer(ROOT)), "polls again");
-    assert!(host.tasks().iter().any(|t| t.title == "Checking re-attached runs"));
+    assert_eq!(host.timers().get(&poll_timer(ROOT)), Some(&10_000), "polls again in 10 s");
+    *alive.borrow_mut() = false;
+    // One miss (a transient `ps` failure, say) keeps tracking it.
+    fire(&host, &poll_timer(ROOT));
+    assert!(rec("a").unwrap().is_reattached(), "one miss is not an end");
+    *alive.borrow_mut() = true;
+    fire(&host, &poll_timer(ROOT));
     *alive.borrow_mut() = false;
     fire(&host, &poll_timer(ROOT));
-    assert!(rec("a").is_none());
+    assert!(rec("a").is_some(), "a hit in between resets the count");
+    fire(&host, &poll_timer(ROOT));
+    assert!(rec("a").is_none(), "two misses in a row: ended");
     assert!(host.notifications().is_empty(), "no Failed toast");
     assert!(!host.timers().contains_key(&poll_timer(ROOT)), "nothing left to poll");
-    assert_eq!(seen.borrow().len(), 3);
+    assert_eq!(seen.borrow().len(), 6, "one plain probe per poll");
+    assert_eq!(host.tasks().len(), tasks, "the periodic poll never opens a progress task");
 }
 
 #[test]
@@ -410,8 +422,7 @@ fn real_shell_reattaches_and_stops_a_live_process() {
     // A process group leader that init adopts (so it is reaped when it dies).
     let out = Command::new("/bin/sh").args(["-c", "set -m; sleep 30 >/dev/null 2>&1 & echo $!"]).process_group(0).output().unwrap();
     let pid: u32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
-    let ps = Command::new("ps").args(["-o", "lstart=", "-p", &pid.to_string()]).output().unwrap();
-    let start = String::from_utf8_lossy(&ps.stdout).trim().to_string();
+    let start = lstart_c(pid);
     assert!(!start.is_empty());
     let r = start_and_reload("a");
     pid_file(&host, "rcm-a", pid, &start, &r.launch_nonce);
@@ -455,4 +466,93 @@ fn a_reattached_dependency_counts_as_running_and_ready() {
     let started: Vec<String> = host.configuration_runs()[runs..].iter().map(|r| r.1.clone()).collect();
     assert_eq!(started, ["rcm-p"], "the re-attached dependency is not started again");
     assert!(rec("a").unwrap().is_reattached());
+}
+
+/// `ps -o lstart=` of `pid` as the plugin reads it (C locale, UTC).
+fn lstart_c(pid: u32) -> String {
+    let o = std::process::Command::new("ps").args(["-o", "lstart=", "-p", &pid.to_string()]).env("LC_ALL", "C").env("TZ", "UTC0").output().unwrap();
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+fn wait_until(mut f: impl FnMut() -> bool) -> bool {
+    for _ in 0..60 {
+        if f() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    false
+}
+
+fn pid_alive(pid: u32) -> bool {
+    std::process::Command::new("kill").args(["-0", &pid.to_string()]).stderr(std::process::Stdio::null()).status().unwrap().success()
+}
+
+/// A run whose own env sets `TZ` and `LC_ALL` records the start time the plugin's probe (in the
+/// IDE's env) reads back.
+#[test]
+fn real_start_time_does_not_depend_on_the_runs_tz_or_locale() {
+    use crate::launch::{render_launch, LaunchSpec, PidFile};
+    use std::process::{Command, Stdio};
+    let dir = std::env::temp_dir().join(format!("rcm-tz-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let pid_file = dir.join("launch-x-rcm-a_pid").to_string_lossy().to_string();
+    let spec = LaunchSpec {
+        cwd: Word::lit(&dir.to_string_lossy()),
+        env: vec![("TZ".into(), Word::lit("Pacific/Kiritimati")), ("LC_ALL".into(), Word::lit("de_DE.UTF-8")), ("LC_TIME".into(), Word::lit("de_DE.UTF-8"))],
+        path_prepend: vec![],
+        program: Word::lit("sleep"),
+        args: vec![Word::lit("30")],
+        files: vec![],
+        on_exit: None,
+    };
+    let script = dir.join("s.sh");
+    std::fs::write(&script, render_launch(&spec, "T", Platform::Mac, Some(&PidFile { path: pid_file.clone(), nonce: "n".into() }))).unwrap();
+    let mut child = Command::new("/bin/sh").arg(&script).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let mut info = None;
+    assert!(wait_until(|| {
+        info = std::fs::read_to_string(&pid_file).ok().and_then(|t| parse_pid_file(&t)).filter(|i| !i.start.is_empty());
+        info.is_some()
+    }));
+    let info = info.unwrap();
+    let probe = Command::new("/bin/sh").args(["-c", &probe_script(&[Probe::Start(info.pid)], Platform::Mac)]).output().unwrap();
+    let answers = parse_answers(&String::from_utf8_lossy(&probe.stdout));
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(answers.get(&0), Some(&info.start), "the run's TZ/LC_ALL must not change the recorded start time");
+}
+
+/// Stop ends the whole process group (a wrapper's children too), with dash and the default sh.
+#[test]
+fn real_group_kill_reaches_children_under_dash_and_sh() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let mut shells = vec!["/bin/sh"];
+    if std::path::Path::new("/bin/dash").exists() {
+        shells.push("/bin/dash");
+    } else {
+        eprintln!("notice: /bin/dash not present, group kill checked with /bin/sh only");
+    }
+    for shell in shells {
+        // A group leader (the launch script's shell) with a child (the program).
+        let mut leader = Command::new("/bin/sh").args(["-c", "sleep 300 & echo $!; wait"]).process_group(0).stdout(Stdio::piped()).spawn().unwrap();
+        let mut line = String::new();
+        BufReader::new(leader.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        let child: u32 = line.trim().parse().unwrap();
+        let pid = leader.id();
+        let start = lstart_c(pid);
+        // Reap the leader as soon as it dies (the host reaps its runs the same way).
+        let reaper = std::thread::spawn(move || leader.wait());
+        let out = Command::new(shell).args(["-c", &kill_script(&[Proc { pid, start }], Platform::Mac)]).output().unwrap();
+        let child_gone = wait_until(|| !pid_alive(child));
+        if !child_gone {
+            let _ = Command::new("kill").args(["-KILL", &child.to_string()]).status();
+            let _ = Command::new("kill").args(["-KILL", &pid.to_string()]).status();
+        }
+        let _ = reaper.join();
+        assert!(child_gone, "{shell}: the group's child survived; stderr: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "gone", "{shell}");
+    }
 }

@@ -33,7 +33,7 @@ use crate::util::shell::Word;
 pub const CHECK_PREFIX: &str = "reattach:";
 pub const POLL_PREFIX: &str = "reattach-poll:";
 const CHECK_AFTER_MS: u32 = 500;
-pub const POLL_EVERY_MS: u32 = 5_000;
+pub const POLL_EVERY_MS: u32 = 10_000;
 /// Cap of one liveness check (one batched script for the whole project).
 const CHECK_CAP_MS: u64 = 10_000;
 /// TERM, up to 5 s of waiting, KILL.
@@ -144,9 +144,9 @@ pub fn probe_script(probes: &[Probe], p: Platform) -> String {
     let mut out = Vec::new();
     for (i, pr) in probes.iter().enumerate() {
         out.push(match (pr, p.is_windows()) {
-            (Probe::Start(pid), false) => format!("echo \"k{i}=$(ps -o lstart= -p {pid} 2>/dev/null)\""),
+            (Probe::Start(pid), false) => format!("echo \"k{i}=$(LC_ALL=C TZ=UTC0 ps -o lstart= -p {pid} 2>/dev/null)\""),
             (Probe::Start(pid), true) => format!(
-                "$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; if ($p) {{ 'k{i}=' + $p.StartTime.ToString('o') }} else {{ 'k{i}=' }}"
+                "$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; if ($p) {{ 'k{i}=' + $p.StartTime.ToUniversalTime().ToString('o') }} else {{ 'k{i}=' }}"
             ),
             (Probe::Docker(id), false) => format!("echo \"k{i}=$({} 2>/dev/null)\"", docker_line(&["inspect", "-f", "{{.State.Running}}", id], p)),
             (Probe::Docker(id), true) => {
@@ -177,6 +177,18 @@ fn ask(project: &Project, probes: &[Probe], title: &str) -> Option<HashMap<usize
         Ok(out) => Some(parse_answers(&out.stdout)),
         Err(e) => {
             log(LogLevel::Warn, &format!("{title}: {e:?}"));
+            None
+        }
+    }
+}
+
+/// The exit poll's probe: one plain sub-second shell call (no progress task, so the status bar
+/// does not flash every 10 s), bounded by the host's call deadline.
+fn ask_quiet(project: &Project, probes: &[Probe]) -> Option<HashMap<usize, String>> {
+    match probe::run_script(project, &probe_script(probes, platform::current())) {
+        Ok(out) => Some(parse_answers(&out.stdout)),
+        Err(e) => {
+            log(LogLevel::Warn, &format!("checking re-attached runs: {e}"));
             None
         }
     }
@@ -282,6 +294,7 @@ pub fn check_now(project: &Project, root: &str) {
                 log(LogLevel::Info, &format!("re-attached {id} ({c:?})"));
                 r.phase = RunPhase::Running;
                 r.control = Some(c);
+                r.poll_misses = 0;
                 r.instance_id = me.clone();
                 r.before_stop = None;
             }
@@ -312,19 +325,30 @@ pub fn poll_now(project: &Project, root: &str) {
     if watched.is_empty() {
         return;
     }
-    let Some(answers) = ask(project, &probes, "Checking re-attached runs") else {
+    let Some(answers) = ask_quiet(project, &probes) else {
         schedule_poll(root);
         return;
     };
+    // A run ends after two misses in a row: one failed `ps`/`docker` call must not drop it.
     let mut ended = Vec::new();
+    let mut st = RunState::load(root);
+    let before = st.clone();
     for (id, c, at) in watched {
         let up = match &c {
             Control::Pid { main, .. } => alive(&answers, at, main),
             Control::Docker { .. } => running(&answers, at),
         };
-        if !up {
+        let Some(r) = st.get_mut(&id).filter(|r| r.control.as_ref() == Some(&c)) else { continue };
+        if up {
+            r.poll_misses = 0;
+        } else if r.poll_misses == 0 {
+            r.poll_misses = 1;
+        } else {
             ended.push((id, c));
         }
+    }
+    if st != before {
+        st.save();
     }
     if !ended.is_empty() {
         let mut st = RunState::load(root);
@@ -369,7 +393,7 @@ pub fn kill_script(procs: &[Proc], p: Platform) -> String {
     if p.is_windows() {
         for (i, pr) in procs.iter().enumerate() {
             out.push(format!(
-                "$t{i} = $false; $p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; if ($p -and $p.StartTime.ToString('o') -eq {start}) {{ $t{i} = $true; taskkill /PID {pid} /T 2>&1 | Out-Null }}",
+                "$t{i} = $false; $p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; if ($p -and $p.StartTime.ToUniversalTime().ToString('o') -eq {start}) {{ $t{i} = $true; taskkill /PID {pid} /T 2>&1 | Out-Null }}",
                 pid = pr.pid,
                 start = Word::lit(&normalize(&pr.start)).render(p)
             ));
@@ -378,27 +402,54 @@ pub fn kill_script(procs: &[Proc], p: Platform) -> String {
             procs.iter().enumerate().map(|(i, pr)| format!("($t{i} -and (Get-Process -Id {} -ErrorAction SilentlyContinue))", pr.pid)).collect();
         out.push(format!("function Alive {{ [bool]({}) }}", alive.join(" -or ")));
         out.push("for ($i = 0; $i -lt 50 -and (Alive); $i++) { Start-Sleep -Milliseconds 100 }".into());
-        let force: Vec<String> = procs.iter().enumerate().map(|(i, pr)| format!("if ($t{i}) {{ taskkill /PID {} /T /F 2>&1 | Out-Null }}", pr.pid)).collect();
+        let force: Vec<String> = procs.iter().enumerate().map(|(i, pr)| format!(
+                "if ($t{i}) {{ $p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; if ($p -and $p.StartTime.ToUniversalTime().ToString('o') -eq {start}) {{ taskkill /PID {pid} /T /F 2>&1 | Out-Null }} }}",
+                pid = pr.pid,
+                start = Word::lit(&normalize(&pr.start)).render(p)
+            )).collect();
         out.push(format!("if (Alive) {{ {}; Start-Sleep -Milliseconds 500 }}", force.join("; ")));
         out.push(format!("if ($t0 -and (Get-Process -Id {} -ErrorAction SilentlyContinue)) {{ 'alive' }} else {{ 'gone' }}", procs[0].pid));
     } else {
-        for (i, pr) in procs.iter().enumerate() {
-            out.push(format!(
-                "s=$(ps -o lstart= -p {pid} 2>/dev/null); set -- $s; t{i}=0; if [ \"$*\" = {start} ]; then t{i}=1; kill -TERM -- -{pid} 2>/dev/null || kill -TERM {pid} 2>/dev/null; fi",
+        // `kill -s SIG -- -<pgid>`: dash rejects `kill -TERM -- -<pgid>` ("Illegal number").
+        let same_start = |pr: &Proc| {
+            format!(
+                "s=$(LC_ALL=C TZ=UTC0 ps -o lstart= -p {pid} 2>/dev/null); set -- $s; [ \"$*\" = {start} ]",
                 pid = pr.pid,
                 start = Word::lit(&normalize(&pr.start)).render(p)
+            )
+        };
+        for (i, pr) in procs.iter().enumerate() {
+            out.push(format!(
+                "t{i}=0; if {check}; then t{i}=1; kill -s TERM -- -{pid} 2>/dev/null || kill -s TERM {pid} 2>/dev/null; fi",
+                check = same_start(pr),
+                pid = pr.pid
             ));
         }
-        let alive: Vec<String> = procs.iter().enumerate().map(|(i, pr)| format!("{{ [ \"$t{i}\" = 1 ] && kill -0 {} 2>/dev/null; }}", pr.pid)).collect();
+        // Alive while the process or its group (children of a leader that already exited) is.
+        let alive: Vec<String> = procs
+            .iter()
+            .enumerate()
+            .map(|(i, pr)| format!("{{ [ \"$t{i}\" = 1 ] && {{ kill -s 0 -- -{pid} 2>/dev/null || kill -s 0 {pid} 2>/dev/null; }}; }}", pid = pr.pid))
+            .collect();
         out.push(format!("alive() {{ {}; }}", alive.join(" || ")));
         out.push("i=0; while [ $i -lt 50 ] && alive; do sleep 0.1; i=$((i+1)); done".into());
+        // KILL only what is still ours: the process with its start time, or its surviving group.
         let force: Vec<String> = procs
             .iter()
             .enumerate()
-            .map(|(i, pr)| format!("if [ \"$t{i}\" = 1 ]; then kill -KILL -- -{pid} 2>/dev/null || kill -KILL {pid} 2>/dev/null; fi", pid = pr.pid))
+            .map(|(i, pr)| {
+                format!(
+                    "if [ \"$t{i}\" = 1 ]; then if {check}; then kill -s KILL -- -{pid} 2>/dev/null || kill -s KILL {pid} 2>/dev/null; elif kill -s 0 -- -{pid} 2>/dev/null; then kill -s KILL -- -{pid} 2>/dev/null; fi; fi",
+                    check = same_start(pr),
+                    pid = pr.pid
+                )
+            })
             .collect();
         out.push(format!("if alive; then {}; sleep 0.5; fi", force.join("; ")));
-        out.push(format!("if [ \"$t0\" = 1 ] && kill -0 {} 2>/dev/null; then echo alive; else echo gone; fi", procs[0].pid));
+        out.push(format!(
+            "if [ \"$t0\" = 1 ] && {{ kill -s 0 -- -{pid} 2>/dev/null || kill -s 0 {pid} 2>/dev/null; }}; then echo alive; else echo gone; fi",
+            pid = procs[0].pid
+        ));
     }
     out.join("\n")
 }

@@ -47,10 +47,11 @@ pub struct PidFile {
     pub nonce: String,
 }
 
-/// Unix: `var` is `$` (the shell itself, kept by `exec`) or `child` (the trap form's child).
+/// Unix: `var` is `$`, the script's shell: kept by `exec`, and in the trap form the wrapper that
+/// leads the process group (a group kill reaches the program, the trap still runs on-exit).
 fn pid_line_unix(var: &str, f: &PidFile, p: Platform) -> String {
     format!(
-        "{{ echo \"pid=${var}\"; echo \"start=$(ps -o lstart= -p \"${var}\" 2>/dev/null)\"; echo {}; }} > {} 2>/dev/null",
+        "{{ echo \"pid=${var}\"; echo \"start=$(LC_ALL=C TZ=UTC0 ps -o lstart= -p \"${var}\" 2>/dev/null)\"; echo {}; }} > {} 2>/dev/null",
         Word::lit(&format!("nonce={}", f.nonce)).render(p),
         Word::lit(&f.path).render(p)
     )
@@ -59,7 +60,7 @@ fn pid_line_unix(var: &str, f: &PidFile, p: Platform) -> String {
 /// PowerShell runs the program as its child, so the shell's own process (`$PID`) is the run's.
 fn pid_line_windows(f: &PidFile, p: Platform) -> String {
     format!(
-        "try {{ Set-Content -LiteralPath {} -Encoding Ascii -Value @(\"pid=$PID\", ('start=' + (Get-Process -Id $PID).StartTime.ToString('o')), {}) }} catch {{ }}",
+        "try {{ Set-Content -LiteralPath {} -Encoding Ascii -Value @(\"pid=$PID\", ('start=' + (Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o')), {}) }} catch {{ }}",
         Word::lit(&f.path).render(p),
         Word::lit(&format!("nonce={}", f.nonce)).render(p)
     )
@@ -147,7 +148,7 @@ pub fn render_launch(spec: &LaunchSpec, title: &str, p: Platform, pid: Option<&P
             Some(exit) => {
                 out.push(format!("{main} <&0 & child=$!"));
                 if let Some(f) = pid {
-                    out.push(pid_line_unix("child", f, p));
+                    out.push(pid_line_unix("$", f, p));
                 }
                 out.push(format!(
                     "trap 'kill \"$child\" 2>/dev/null; wait \"$child\"; {}; exit 143' TERM INT HUP",

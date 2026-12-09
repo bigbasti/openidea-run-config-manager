@@ -83,8 +83,8 @@ plugin checks each detached run in the background (one short shell call per proj
 - The process still runs with the same start time (a reused process id has another one): the row
   turns green with **Reattached**. Stop ends the process group (TERM, then KILL after 5 s; Windows
   `taskkill /T`, then `/F`), and Restart stops it and starts it again. The plugin checks such runs
-  every 5 s and clears the row when the process ends (its exit code is not known, so it never shows
-  as failed). The run's output stays in its Run tool window tab; the plugin no longer reads it.
+  every 10 s with one quick shell call and clears the row once two checks in a row miss the process
+  (its exit code is not known, so it never shows as failed). The run's output stays in its Run tool window tab; the plugin no longer reads it.
 - Docker: if the container still runs the row is simply green and Stop runs `docker stop`;
   otherwise the row is cleared.
 - The process is gone, or the pid file belongs to a later launch: the row is cleared.
@@ -92,7 +92,12 @@ plugin checks each detached run in the background (one short shell call per proj
 Limits: runs started before this version have no pid file and stay detached (Docker runs are still
 re-attached). A system without `ps` (Unix) records no start time, so its runs stay detached. When
 OpenIDEA still knows the run (after a crash restart), Stop goes through OpenIDEA as usual. The
-Windows variant is covered by tests only; it has not been checked on a real Windows machine yet.
+start time is read in the C locale and UTC, so a run's own `TZ`/`LANG` does not matter; on Linux it
+is derived from the boot time, so after a suspend or a clock step it can shift and a live run may
+not be re-attached (it is cleared instead). On Windows a console program usually ignores
+`taskkill /T` without `/F`, so Stop normally ends in the forced kill after 5 s, and an on-exit step
+(`finally`) of the launch script may not run. The Windows variant is covered by tests only; it has
+not been checked on a real Windows machine yet.
 
 ## Known limitations
 

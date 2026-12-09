@@ -541,15 +541,16 @@ mod tests {
         let u = render_launch(&spec(), "T", Platform::Mac, Some(&pid("/d/launch-x-rcm-a_pid")));
         pos(&u, &[
             "export B='2'",
-            "{ echo \"pid=$$\"; echo \"start=$(ps -o lstart= -p \"$$\" 2>/dev/null)\"; echo 'nonce=n1'; } > '/d/launch-x-rcm-a_pid' 2>/dev/null",
+            "{ echo \"pid=$$\"; echo \"start=$(LC_ALL=C TZ=UTC0 ps -o lstart= -p \"$$\" 2>/dev/null)\"; echo 'nonce=n1'; } > '/d/launch-x-rcm-a_pid' 2>/dev/null",
             "exec 'node' 'x.js'",
         ]);
-        // The trap form records the child (the shell stays to run the on-exit command).
+        // The trap form records the wrapper shell (the group leader: a group kill reaches the
+        // program too, and the wrapper's trap still runs the on-exit command).
         let mut s = spec();
         s.on_exit = Some((Word::lit("docker"), vec![Word::lit("stop"), Word::lit("c")]));
         let t = render_launch(&s, "T", Platform::Linux, Some(&pid("/d/p_pid")));
-        pos(&t, &["child=$!", "{ echo \"pid=$child\"; echo \"start=$(ps -o lstart= -p \"$child\" 2>/dev/null)\"; echo 'nonce=n1'; } > '/d/p_pid' 2>/dev/null", "trap "]);
-        assert!(!t.contains("pid=$$"));
+        pos(&t, &["child=$!", "{ echo \"pid=$$\"; echo \"start=$(LC_ALL=C TZ=UTC0 ps -o lstart= -p \"$$\" 2>/dev/null)\"; echo 'nonce=n1'; } > '/d/p_pid' 2>/dev/null", "trap "]);
+        assert!(!t.contains("pid=$child"));
         // Without a pid file nothing changes.
         assert_eq!(render_launch(&spec(), "T", Platform::Mac, None), render_script(&spec(), "T", Platform::Mac));
         assert!(!render_script(&spec(), "T", Platform::Mac).contains("_pid"));
@@ -557,7 +558,7 @@ mod tests {
 
     #[test]
     fn pid_file_is_written_before_the_program_windows() {
-        let line = "try { Set-Content -LiteralPath 'C:\\d\\launch-x-rcm-a_pid' -Encoding Ascii -Value @(\"pid=$PID\", ('start=' + (Get-Process -Id $PID).StartTime.ToString('o')), 'nonce=n1') } catch { }";
+        let line = "try { Set-Content -LiteralPath 'C:\\d\\launch-x-rcm-a_pid' -Encoding Ascii -Value @(\"pid=$PID\", ('start=' + (Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o')), 'nonce=n1') } catch { }";
         let w = render_launch(&spec(), "T", Platform::Windows, Some(&pid("C:\\d\\launch-x-rcm-a_pid")));
         pos(&w, &["$env:B = '2'", line, "& 'node' 'x.js'"]);
         let mut s = spec();
@@ -588,7 +589,7 @@ mod tests {
         s.cwd = Word::lit(&dir.to_string_lossy());
         s.env = vec![];
         s.program = Word::lit("/bin/sh");
-        s.args = vec![Word::lit("-c"), Word::lit("echo \"$$\"; ps -o lstart= -p \"$$\"")];
+        s.args = vec![Word::lit("-c"), Word::lit("echo \"$$\"; LC_ALL=C TZ=UTC0 ps -o lstart= -p \"$$\"")];
         let out = sh_out(&render_launch(&s, "T", Platform::Mac, Some(&pid(&pid_path))), &dir);
         let file = std::fs::read_to_string(&pid_path).unwrap();
         let mut lines = out.lines();
@@ -597,7 +598,8 @@ mod tests {
         assert!(!start.trim().is_empty(), "{file}");
         assert_eq!(start.split_whitespace().collect::<Vec<_>>(), lines.next().unwrap().split_whitespace().collect::<Vec<_>>());
         assert_eq!(field(&file, "nonce="), "n1");
-        // The trap form names the child, which is the program's process.
+        // The trap form names the wrapper shell: the program's parent.
+        s.args = vec![Word::lit("-c"), Word::lit("echo \"$PPID\"")];
         s.on_exit = Some((Word::lit("true"), vec![]));
         let out = sh_out(&render_launch(&s, "T", Platform::Mac, Some(&pid(&pid_path))), &dir);
         let file = std::fs::read_to_string(&pid_path).unwrap();
