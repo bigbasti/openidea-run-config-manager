@@ -10,6 +10,7 @@ use crate::model::run_file::RunFile;
 use crate::util::hash::fnv1a64_hex;
 
 const RUN_JSON: &str = ".vscode/run.json";
+const READ_ERROR: &str = "cannot read run.json";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Loaded {
@@ -34,7 +35,7 @@ impl ConfigStore {
     pub fn load(project: &Project) -> Loaded {
         match project.read_file(RUN_JSON) {
             Err(Error::NotFound(_)) => Loaded::Missing,
-            Err(e) => Loaded::Broken { error: format!("cannot read run.json: {e}"), last_good: last_good(project) },
+            Err(e) => Loaded::Broken { error: format!("{READ_ERROR}: {e}"), last_good: last_good(project) },
             Ok(text) => match RunFile::parse(&text) {
                 Ok(file) => {
                     let _ = storage::set(&cache_key(project), &file.to_text());
@@ -46,7 +47,10 @@ impl ConfigStore {
     }
 
     pub fn save(project: &Project, file: &RunFile) -> Result<(), Error> {
-        save_if_changed(project, file).map(|_| ())
+        save_if_changed(project, file)?;
+        // The file now holds exactly this content, so it is the newest good parse.
+        let _ = storage::set(&cache_key(project), &file.to_text());
+        Ok(())
     }
 
     /// Applies `f` to the current file (an empty one when missing) and saves.
@@ -55,11 +59,11 @@ impl ConfigStore {
         let mut file = match Self::load(project) {
             Loaded::Missing => RunFile::empty(),
             Loaded::Ok(file) => file,
+            Loaded::Broken { error, .. } if error.starts_with(READ_ERROR) => return Err(error),
             Loaded::Broken { error, .. } => return Err(format!("run.json has a syntax error: {error}")),
         };
         f(&mut file)?;
-        save_if_changed(project, &file).map_err(|e| format!("cannot write run.json: {e}"))?;
-        let _ = storage::set(&cache_key(project), &file.to_text());
+        Self::save(project, &file).map_err(|e| format!("cannot write run.json: {e}"))?;
         Ok(file)
     }
 }
@@ -117,35 +121,106 @@ mod tests {
         let _ = h;
     }
 
+    fn cfg(id: &str, cmd: &str) -> serde_json::Value {
+        json!({"id":id,"name":id,"type":"custom-command","projectPath":"","workspaceFolder":"ws","env":{},"programArgs":"","vmArgs":"","typeOptions":{"command":cmd,"cwd":"","shell":"default","interactive":false}})
+    }
+
+    fn file_of(ids: &[&str]) -> RunFile {
+        let mut f = RunFile::empty();
+        for id in ids {
+            f.insert_new(cfg(id, "ls"));
+        }
+        f
+    }
+
+    fn broken_last_good(p: &Project) -> Option<RunFile> {
+        match ConfigStore::load(p) {
+            Loaded::Broken { last_good, .. } => last_good,
+            other => panic!("expected Broken, got {other:?}"),
+        }
+    }
+
     #[test]
     fn syntax_error_keeps_last_good_and_never_writes() {
         let (h, p) = setup();
         h.add_file(".vscode/run.json", GOOD);
-        assert!(matches!(ConfigStore::load(&p), Loaded::Ok(_)));
+        let good = RunFile::parse(GOOD).unwrap();
+        assert_eq!(ConfigStore::load(&p), Loaded::Ok(good.clone()));
         h.add_file(".vscode/run.json", "{");
-        match ConfigStore::load(&p) {
-            Loaded::Broken { last_good: Some(f), .. } => assert_eq!(f.configs().0.len(), 1),
-            other => panic!("unexpected {other:?}"),
-        }
+        assert_eq!(broken_last_good(&p), Some(good));
         let err = ConfigStore::mutate(&p, |_| Ok(())).unwrap_err();
         assert!(err.starts_with("run.json has a syntax error: "), "{err}");
         assert_eq!(p.read_file(".vscode/run.json").unwrap(), "{");
     }
 
     #[test]
-    fn edit_keeps_untouched_config_bytes() {
+    fn last_good_tracks_newest_load() {
         let (h, p) = setup();
-        h.add_file(".vscode/run.json", GOOD);
+        let (v1, v2) = (file_of(&["a"]), file_of(&["a", "b"]));
+        h.add_file(".vscode/run.json", &v1.to_text());
+        ConfigStore::load(&p);
+        h.add_file(".vscode/run.json", &v2.to_text());
+        ConfigStore::load(&p);
+        h.add_file(".vscode/run.json", "{");
+        assert_eq!(broken_last_good(&p), Some(v2));
+    }
+
+    #[test]
+    fn mutate_updates_last_good() {
+        let (h, p) = setup();
+        h.add_file(".vscode/run.json", &file_of(&["a"]).to_text());
+        ConfigStore::load(&p);
         let out = ConfigStore::mutate(&p, |f| {
-            f.insert_new(json!({"id":"b","name":"B","type":"custom-command","projectPath":"","workspaceFolder":"ws","env":{},"programArgs":"","vmArgs":"","typeOptions":{"command":"pwd","cwd":"","shell":"default","interactive":false}}));
+            f.insert_new(cfg("b", "pwd"));
             Ok(())
         })
         .unwrap();
-        assert_eq!(out.configs().0.len(), 2);
-        let text = p.read_file(".vscode/run.json").unwrap();
-        assert!(text.contains("\"version\": \"1.0.0\""));
-        assert!(text.contains("\"x-unknown\": 1"));
-        assert!(text.contains("\"id\": \"a\""));
-        assert!(text.contains("\"id\": \"b\""));
+        h.add_file(".vscode/run.json", "{");
+        assert_eq!(broken_last_good(&p), Some(out));
+    }
+
+    #[test]
+    fn save_updates_last_good_even_when_unchanged() {
+        let (h, p) = setup();
+        let v1 = file_of(&["a"]);
+        ConfigStore::save(&p, &v1).unwrap();
+        h.add_file(".vscode/run.json", "{");
+        assert_eq!(broken_last_good(&p), Some(v1.clone()));
+        // No-op save (file already holds the text) must still record the cache.
+        h.add_file(".vscode/run.json", &v1.to_text());
+        let _ = h.storage();
+        storage::delete(&cache_key(&p)).unwrap();
+        ConfigStore::save(&p, &v1).unwrap();
+        h.add_file(".vscode/run.json", "{");
+        assert_eq!(broken_last_good(&p), Some(v1));
+    }
+
+    #[test]
+    fn edit_keeps_untouched_config_bytes() {
+        let (h, p) = setup();
+        let mut start = RunFile::empty();
+        let mut a = cfg("a", "ls");
+        a["x-unknown"] = json!({"k": [1, 2]});
+        start.insert_new(a);
+        start.insert_new(cfg("b", "ls"));
+        let before = start.to_text();
+        h.add_file(".vscode/run.json", &before);
+        let block = |t: &str, id: &str| {
+            let at = t.find(&format!("\"id\": \"{id}\"")).unwrap();
+            let from = t[..at].rfind("    {\n").unwrap();
+            let to = at + t[at..].find("\n    }").unwrap() + "\n    }".len();
+            t[from..to].to_string()
+        };
+        ConfigStore::mutate(&p, |f| {
+            let mut b = f.find("b").unwrap().to_value();
+            b["name"] = json!("renamed");
+            f.upsert(b).map(|_| ())
+        })
+        .unwrap();
+        let after = p.read_file(".vscode/run.json").unwrap();
+        assert_eq!(block(&after, "a"), block(&before, "a"));
+        assert!(after.contains("\"x-unknown\""));
+        assert!(after.contains("\"name\": \"renamed\""));
+        assert_ne!(block(&after, "b"), block(&before, "b"));
     }
 }
