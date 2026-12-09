@@ -1,7 +1,7 @@
 # OpenIDEA Run Configuration Manager — Port Design
 
 Date: 2026-12-09
-Source project: `/Users/Sebastian-Gross/git/run-config-manager` (VS Code extension v1.1.0)
+Source project: `/Users/u/git/run-config-manager` (VS Code extension v1.1.0)
 Target IDE: OpenIDEA 0.1.59, plugin API **1.22** (`/Applications/OpenIDEA.app`, data in
 `~/Library/Application Support/ai.l0ng.openidea`). Upstream: https://github.com/l0ng-ai/openidea
 (docs: `docs/en/plugins/**`, `plugins/README.md`, SDK: `sdk/rust/openidea-plugin`).

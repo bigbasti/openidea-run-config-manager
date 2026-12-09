@@ -8,11 +8,11 @@
 
 **Tech Stack:** Rust (edition 2024), `openidea-plugin` SDK tag `v0.1.59` (plugin API 1.22), `serde_json` (`preserve_order`), `regex`; web page: TypeScript, React 18, Vite, Vitest, pnpm.
 
-**Spec:** `docs/superpowers/specs/2026-12-09-openidea-port-design.md` (decisions D1–D6 are referenced below). Behavioural source of truth for every ported function: the VS Code extension at `/Users/Sebastian-Gross/git/run-config-manager` (`src/**`, its jest tests in `test/**`, run `npx jest test/<file>` there to see a case).
+**Spec:** `docs/superpowers/specs/2026-12-09-openidea-port-design.md` (decisions D1–D6 are referenced below). Behavioural source of truth for every ported function: the VS Code extension at `/Users/u/git/run-config-manager` (`src/**`, its jest tests in `test/**`, run `npx jest test/<file>` there to see a case).
 
 ## Global Constraints
 
-- Repository: `/Users/Sebastian-Gross/git/openidea-run-config-manager` (already `git init`ed, branch `main`, no remote).
+- Repository: `/Users/u/git/openidea-run-config-manager` (already `git init`ed, branch `main`, no remote).
 - Plugin id `bigbasti.run-config-manager`, name `Run Configuration Manager`, `engines.openidea = "^1.22"`, `wasm = "dist/plugin.wasm"`.
 - SDK dependency: `openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.59" }`.
 - Capabilities (D4): required `project.read`, `project.write`, `events`, `storage`; optional `process:sh`, `process:powershell`, `run.output`, `build.read` (no `ide.commands`: user decision 2026-12-09 (revised): plugin-triggered reload deadlocks the host (the IDE refresh re-enters the busy plugin), so no `ide.commands`; not-yet-listed configs get a reload hint and a terminal fallback.) No other capability may be added. Every probe of a tool goes through the typed helpers of `src/probe.rs`, which run the platform shell via `host::run_command` (the long classpath recompute runs via `host::start`, polled under a task, `src/proc.rs`).
@@ -355,7 +355,7 @@ Theme: `theme-bridge.css` (started in Task 8 for the tree) defines every `--vsco
 
 ### Adapter tasks (11–22): shared pattern
 
-Each adapter task ports one type from `/Users/Sebastian-Gross/git/run-config-manager/src/adapters/<type>/` and produces:
+Each adapter task ports one type from `/Users/u/git/run-config-manager/src/adapters/<type>/` and produces:
 
 1. `src/adapters/<type>/mod.rs` implementing `Adapter` (+ `EditorActions` when the TS editor handled type-specific messages), registered in `registry()`.
 2. `detect` / `detect_slow` returning `context` with **exactly** the keys and value shapes of the TS adapter's `detect()` / `detectStreaming()` (read the TS code; the context keys are the contract). File reads via `Project` inside the project; anything outside the project (JDK homes, `~/.m2`, `~/.gradle`, Tomcat homes, nvm/nvm-windows) via the typed `probe::*` helpers. Every `process.platform` branch of the TS code becomes a `Platform` branch (D8); tool file names come from `Platform::tool`, paths from `Platform::join`. Installed tools: `probe::sdks(project, kind)` first (requires `build.read`; when denied fall back to the PATH probe the TS code uses).

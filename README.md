@@ -11,8 +11,11 @@ compiled to a `wasm32-wasip2` plugin. Plugin id: `bigbasti.run-config-manager`.
   run.json, Refresh) and quick build actions (clean / build / test) for Maven, Gradle and npm projects.
 - A form-based **editor dialog** per type, with detection of what the project offers (scripts, main
   classes, profiles, installed JDKs / Node / Python / Go / Tomcat, ...), validation and a command preview.
-- **Dependencies** between configurations ("Depends on"), started first and awaited until ready
-  (port open or output pattern), with groups that run sequentially or in parallel.
+- **Dependencies** between configurations ("Depends on"), started first, each awaited until its
+  run has started (as in VS Code: ports are not probed and ready patterns are not waited for), then
+  its optional delay; groups run sequentially or in parallel. A chain that is still starting
+  survives a plugin reload; Stop on its root (or Stop All) cancels it, and its queued rows have a
+  Stop action.
 - **Auto-create from project**: scans a folder and its direct sub-folders for modules the adapters
   recognise and offers them in a multi-select list (see below).
 - Environment from `env`, `.env`-style files (`envFiles`) and `${...}` variables.
@@ -51,7 +54,7 @@ Required:
 | `project.read` | Reads `.vscode/run.json` and detects project types (package.json, pom.xml, build files, ...). |
 | `project.write` | Saves your configurations to `.vscode/run.json`. |
 | `events` | Reacts to file changes and run start/exit/output to keep the tree live. |
-| `storage` | Remembers per-project UI state (collapsed groups) and run records. |
+| `storage` | Remembers per-project UI state (collapsed groups), run records and the text of env files outside the project (see [Secrets](#secrets)). |
 
 Optional (the plugin works with reduced detection when denied):
 
@@ -61,7 +64,8 @@ Optional (the plugin works with reduced detection when denied):
 | `run.output` | Shows run output in the tree and detects readiness / failure patterns. |
 | `build.read` | Lists installed JDKs, Maven and Gradle for the editor. |
 
-There is no `ide.commands`: a plugin-triggered IDE reload deadlocks the host.
+There is no `ide.commands`: a plugin-triggered IDE reload deadlocks the host, so the plugin cannot
+make the IDE reload its run configurations itself (see [Known limitations](#known-limitations)).
 
 ## Shared-file compatibility (`.vscode/run.json`)
 
@@ -86,12 +90,15 @@ plugin checks each detached run in the background (one short shell call per proj
   every 10 s with one quick shell call and clears the row once two checks in a row miss the process
   (its exit code is not known, so it never shows as failed). The run's output stays in its Run tool window tab; the plugin no longer reads it.
 - Docker: if the container still runs the row is simply green and Stop runs `docker stop`;
-  otherwise the row is cleared.
+  otherwise the row is cleared. (Stop on a Docker run OpenIDEA still knows also runs `docker stop`
+  itself: on Windows OpenIDEA ends a run with a forced `taskkill /F`, which skips the launch
+  script's own `docker stop`.)
 - The process is gone, or the pid file belongs to a later launch: the row is cleared.
 
 Limits: runs started before this version have no pid file and stay detached (Docker runs are still
 re-attached). A system without `ps` (Unix) records no start time, so its runs stay detached. When
-OpenIDEA still knows the run (after a crash restart), Stop goes through OpenIDEA as usual. The
+OpenIDEA still knows the run (after a crash restart), Stop goes through OpenIDEA as usual. A run
+that survived a plugin crash may show "May be detached" until it ends; Stop still works. The
 start time is read in the C locale and UTC, so a run's own `TZ`/`LANG` does not matter; on Linux it
 is derived from the boot time, so after a suspend or a clock step it can shift and a live run may
 not be re-attached (it is cleared instead). On Windows a console program usually ignores
@@ -104,15 +111,40 @@ not been checked on a real Windows machine yet.
 - OpenIDEA lists configurations when it reloads its run configurations. A configuration you just
   created or edited and start before that reload gets a hint: run **Reload Run Configurations**
   (Find Action) and start it again, or press **Run in Terminal** to run it in a Terminal tab now.
-- A plugin reload (update, disable/enable, a crash) makes OpenIDEA forget the plugin's runs, so
-  they show as detached first. The plugin then re-attaches them (see below). Runs it cannot
+- A plugin reload (an update, disable/enable, or the disable that follows repeated crashes) makes
+  OpenIDEA forget the plugin's runs, so they show as detached first. The plugin then re-attaches
+  them (see [Re-attaching runs](#re-attaching-runs-after-a-plugin-reload) above). Runs it cannot
   re-attach stay detached: stop them with the Run tool window's Stop button, then **Forget** them.
+  A single crash restart keeps the runs: a run that survived a plugin crash may show "May be
+  detached" until it ends; Stop still works.
 - Env files outside the project are read when the configuration starts; HTTP request assert scripts
   are not run (a notice says so); a configured Quarkus debug port is ignored.
 - Windows: environment values are not escaped for MSVCRT argument parsing, and `${env:ProgramFiles(x86)}`
   stays literal. Windows behaviour is verified by tests, a check on a real Windows machine is pending.
 - Maven goal / Gradle task and Java runs pick a JDK `PATH` prefix slightly differently from the VS
   Code extension.
+
+## Secrets
+
+What a configuration holds in clear text (resolved `env` values, the contents of its env files,
+HTTP basic / bearer / API key / OAuth credentials) ends up in these places, all on your machine:
+
+- **Launch scripts** in the plugin's data folder (`launch-<hash>-<id>.sh|.ps1` and helper files
+  next to them). OpenIDEA creates that folder for the user only (mode 0700, an owner-only ACL on
+  Windows). The scripts are rewritten whenever OpenIDEA lists the configurations. The files of a
+  configuration that is deleted (or whose id changes) are emptied the next time run.json is saved
+  or the configurations are listed; the plugin cannot delete files, so empty files may remain.
+- **Plugin storage** keeps the text of env files outside the project (read when a run starts, so
+  the scripts written while OpenIDEA lists configurations have their values). Entries no
+  configuration refers to any more are removed when run.json is saved.
+- **HTTP requests**: headers, credentials, the OAuth client id and secret, and a URL with an API
+  key in its query are not curl arguments (which other local users could read from the process
+  list). The helper script writes them to a curl config file next to itself, readable by you only
+  (`umask 077`; on Windows inside the owner-only data folder), passes it with `curl -K` and
+  removes it when curl ends. A request body is still an argument of curl. The "copy as curl"
+  preview shows the full command (variables stay `${VAR}` references).
+
+Nothing of this is written to the plugin log. Uninstalling the plugin removes its data folder.
 
 ## Out of scope
 
@@ -144,18 +176,6 @@ Requirements: Rust with the `wasm32-wasip2` target and the `openidea-plugin` CLI
 
 `web/` and `dist/` are build output and git-ignored. `openidea-plugin check` needs `web/tree.html` and
 `web/editor.html` to exist because the manifest references them.
-
-## Permissions
-
-Required: `project.read`, `project.write`, `events`, `storage`. Optional: `process:sh` (macOS/Linux)
-or `process:powershell` (Windows) to run configurations, `run.output` (readiness detection),
-`build.read` (JDK / Maven / Gradle lists). The plugin does not request `ide.commands`, so it cannot
-make the IDE reload its run configurations itself.
-
-OpenIDEA lists configurations from `.vscode/run.json` when it reloads its run configurations. When
-you start one it has not loaded yet, run **Reload Run Configurations** (Find Action) and start it
-again, or press **Run in Terminal** in the notification (also in the tree's context menu) to run it
-in a Terminal tab now.
 
 ## Packaging
 
