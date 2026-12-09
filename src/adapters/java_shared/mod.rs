@@ -155,6 +155,25 @@ pub fn java_env(jdk_path: &str, vars: &VarCtx) -> (Vec<(String, Word)>, Vec<Word
     (vec![("JAVA_HOME".to_string(), home)], vec![bin])
 }
 
+/// `startRebuildWatcher` of `ExecutionService.ts`: `gradle -t --console=plain :<module>:classes
+/// :<module>:processResources` in the build root (the project folder when `build_root` is blank),
+/// with the configuration's JDK. Spring Boot and Tomcat (`rebuildOnSave`) share it.
+pub fn gradle_watch(gradle_command: &str, gradle_path: &str, jdk_path: &str, build_root: &str, project_dir: &str, vars: &VarCtx) -> crate::launch::LaunchSpec {
+    let cwd = if build_root.trim().is_empty() { Word::lit(project_dir) } else { path_word(build_root, vars) };
+    let prefix = literal(&cwd).map(|r| fs::gradle_module_prefix(&r, project_dir)).unwrap_or_default();
+    let task = |t: &str| Word::lit(&if prefix.is_empty() { t.to_string() } else { format!("{prefix}:{t}") });
+    let (env, path_prepend) = java_env(jdk_path, vars);
+    crate::launch::LaunchSpec {
+        cwd,
+        env,
+        path_prepend,
+        program: gradle_program(gradle_command, gradle_path, vars),
+        args: vec![Word::lit("-t"), Word::lit("--console=plain"), task("classes"), task("processResources")],
+        files: vec![],
+        on_exit: None,
+    }
+}
+
 /// `split_args` with every argument's variables resolved.
 pub fn args_of(raw: &str, vars: &VarCtx) -> Vec<Word> {
     split_args(raw).iter().map(|a| resolve(a, vars)).collect()

@@ -1736,3 +1736,412 @@ Requires **Gradle** — Maven mode has no built-in watch task.",
   ],
 }
 `;
+
+exports[`golden detection contexts > 'tomcat' > the form built from the context matches the snapshot 1`] = `
+{
+  "advanced": [
+    {
+      "help": "Load environment variables from one or more \`.env\` files. Files are loaded fresh on every run, so editing a file takes effect without re-saving the config.
+
+Files are loaded **top-to-bottom** — when two files declare the same key, the later file wins. The "Environment variables" table below has the highest priority and overrides any values from \`.env\` files.
+
+**Merge order at launch:**
+- process env
+- \`.env\` files (top to bottom)
+- the table below
+- adapter overrides
+
+A missing file is highlighted in orange and skipped at run time (the launch continues).
+
+**Supported syntax:** \`KEY=value\`, \`# comments\`, single/double quotes, and a leading \`export \`. Inline \`\${OTHER}\` expansion is intentionally NOT supported — keep values literal.",
+      "key": "envFiles",
+      "kind": "envFileList",
+      "label": ".env files",
+    },
+    {
+      "examples": [
+        "CATALINA_OPTS=-Xms512m",
+        "JPDA_ADDRESS=localhost:8000",
+      ],
+      "help": "Merged on top of inherited env. Supports \`\${VAR}\`, \`\${env:VAR}\`, \`\${workspaceFolder}\`, \`\${userHome}\`, and \`\${cwd}\` / \`\${projectPath}\`. Unresolved variables expand to empty strings at launch.",
+      "key": "env",
+      "kind": "kv",
+      "label": "Environment variables",
+    },
+    {
+      "examples": [
+        "-Xmx1g",
+        "-Xmx2g -XX:+UseG1GC -Dapp.home=\${workspaceFolder}",
+      ],
+      "help": "JVM flags appended to CATALINA_OPTS. Supports \`\${VAR}\`, \`\${env:VAR}\`, \`\${workspaceFolder}\`, \`\${userHome}\`, and \`\${cwd}\` / \`\${projectPath}\`. Unresolved variables expand to empty strings at launch.",
+      "inspectable": true,
+      "key": "typeOptions.vmOptions",
+      "kind": "text",
+      "label": "VM options",
+      "placeholder": "-Xmx1g -Dapp.home=\${workspaceFolder}",
+    },
+    {
+      "help": "Configurations that must be started before this one.
+
+The runner walks the list **in order** — each dependency is started and waited on until it reaches a running state, then the delay (in seconds) elapses, then the next step runs.
+
+Recursive: a dependency with its own dependencies triggers them first. Cycles are detected at run time.",
+      "key": "dependsOn",
+      "kind": "dependencyList",
+      "label": "Depends on",
+      "options": [],
+    },
+    {
+      "help": "When **enabled** (default), the integrated terminal closes automatically once the process exits — either naturally or via the Stop button.
+
+When **disabled**, the terminal lingers after the process ends so you can scroll back through the logs; press any key to dismiss it.
+
+Useful for diagnosing crashes — the typical case where stopping a config blanked out the terminal before you could read the error.",
+      "inlineLabel": true,
+      "key": "closeTerminalOnExit",
+      "kind": "boolean",
+      "label": "Close terminal as soon as process ends",
+    },
+  ],
+  "common": [
+    {
+      "examples": [
+        "Zebra on Tomcat",
+        "Backend (Tomcat)",
+      ],
+      "help": "Display name shown in the sidebar.",
+      "key": "name",
+      "kind": "text",
+      "label": "Name",
+      "placeholder": "Local Tomcat",
+      "required": true,
+    },
+    {
+      "examples": [
+        "",
+        "api",
+        "webapp",
+      ],
+      "help": "Path to the web-app project (the one whose WAR / exploded dir you want to deploy).",
+      "key": "projectPath",
+      "kind": "folderPath",
+      "label": "Project path",
+      "relativeTo": "workspaceFolder",
+    },
+    {
+      "examples": [
+        "/opt/apache-tomcat-10.1.18",
+        "/usr/share/tomcat10",
+      ],
+      "help": "Absolute path to the Tomcat install (\`CATALINA_HOME\`). Must contain \`bin/catalina.sh\` and \`conf/server.xml\`.
+
+Auto-detected from \`CATALINA_HOME\` / \`TOMCAT_HOME\` / \`/opt/apache-tomcat-*\`.",
+      "key": "typeOptions.tomcatHome",
+      "kind": "selectOrCustom",
+      "label": "Tomcat installation",
+      "options": [
+        {
+          "label": "/Users/u/.rcm/tomcats/apache-tomcat-11.0.22",
+          "value": "/Users/u/.rcm/tomcats/apache-tomcat-11.0.22",
+        },
+      ],
+      "placeholder": "/opt/apache-tomcat-10.1.18",
+      "required": true,
+    },
+    {
+      "examples": [
+        "/usr/lib/jvm/zulu-17-amd64",
+        "/opt/jdk-21",
+      ],
+      "help": "JDK to run Tomcat with. Leave blank for \`java\` from PATH.",
+      "key": "typeOptions.jdkPath",
+      "kind": "selectOrCustom",
+      "label": "JDK",
+      "options": [
+        {
+          "label": "/Users/u/.sdkman/candidates/java/21.0.2-tem — Java 21.0.2",
+          "value": "/Users/u/.sdkman/candidates/java/21.0.2-tem",
+        },
+      ],
+      "placeholder": "/usr/lib/jvm/zulu-17-amd64",
+    },
+  ],
+  "typeSpecific": [
+    {
+      "examples": [
+        "8080",
+        "8181",
+      ],
+      "help": "Port for the HTTP connector. Written into server.xml of the per-config CATALINA_BASE.",
+      "key": "typeOptions.httpPort",
+      "kind": "number",
+      "label": "HTTP port",
+      "max": 65535,
+      "min": 1,
+    },
+    {
+      "examples": [
+        "8443",
+      ],
+      "help": "If set, enables the HTTPS connector. Your Tomcat install must have the SSL connector configured.",
+      "key": "typeOptions.httpsPort",
+      "kind": "number",
+      "label": "HTTPS port (optional)",
+      "max": 65535,
+      "min": 1,
+    },
+    {
+      "examples": [
+        "8009",
+      ],
+      "help": "If set, enables the AJP connector.",
+      "key": "typeOptions.ajpPort",
+      "kind": "number",
+      "label": "AJP port (optional)",
+      "max": 65535,
+      "min": 1,
+    },
+    {
+      "examples": [
+        "1099",
+      ],
+      "help": "Enables JMX remote by passing -Dcom.sun.management.jmxremote.port=<n>.",
+      "key": "typeOptions.jmxPort",
+      "kind": "number",
+      "label": "JMX port (optional)",
+      "max": 65535,
+      "min": 1,
+    },
+    {
+      "examples": [
+        "",
+        "api",
+        "web",
+      ],
+      "help": "Path (relative to workspace folder) of the project that produces the artifact.
+
+Leave blank to use the **Project path** field above.
+
+Used for the \`gradle :<module>:war\` task scoping in multi-module projects.",
+      "key": "typeOptions.buildProjectPath",
+      "kind": "folderPath",
+      "label": "Build project path",
+      "validateBuildPath": "either",
+    },
+    {
+      "help": "Which build tool to invoke before deploying. Choose None if you build the artifact externally.",
+      "key": "typeOptions.buildTool",
+      "kind": "select",
+      "label": "Build tool",
+      "options": [
+        {
+          "label": "Gradle",
+          "value": "gradle",
+        },
+        {
+          "label": "Maven",
+          "value": "maven",
+        },
+        {
+          "label": "None (artifact is already built)",
+          "value": "none",
+        },
+      ],
+    },
+    {
+      "dependsOn": {
+        "equals": "gradle",
+        "key": "typeOptions.buildTool",
+      },
+      "help": "Gradle install dir. Only used when "Build tool" = Gradle AND the Gradle command is set to \`gradle\` (system).",
+      "key": "typeOptions.gradlePath",
+      "kind": "selectOrCustom",
+      "label": "Gradle installation",
+      "options": [
+        {
+          "label": "/Users/u/.gradle/wrapper/dists/gradle-8.14.3-bin/abc/gradle-8.14.3",
+          "value": "/Users/u/.gradle/wrapper/dists/gradle-8.14.3-bin/abc/gradle-8.14.3",
+        },
+      ],
+      "placeholder": "/opt/gradle/gradle-8.5",
+    },
+    {
+      "dependsOn": {
+        "equals": "gradle",
+        "key": "typeOptions.buildTool",
+      },
+      "help": "Prefer the wrapper. Fall back to system \`gradle\` if the project has no wrapper.",
+      "key": "typeOptions.gradleCommand",
+      "kind": "select",
+      "label": "Gradle command",
+      "options": [
+        {
+          "label": "./gradlew (wrapper)",
+          "value": "./gradlew",
+        },
+        {
+          "label": "gradle (system)",
+          "value": "gradle",
+        },
+      ],
+    },
+    {
+      "dependsOn": {
+        "equals": "maven",
+        "key": "typeOptions.buildTool",
+      },
+      "help": "Maven install dir. Leave blank to use \`mvn\` from PATH.",
+      "key": "typeOptions.mavenPath",
+      "kind": "selectOrCustom",
+      "label": "Maven installation",
+      "options": [],
+      "placeholder": "/opt/maven/apache-maven-3.9.6",
+    },
+    {
+      "dependsOn": {
+        "equals": [
+          "gradle",
+          "maven",
+        ],
+        "key": "typeOptions.buildTool",
+      },
+      "help": "Absolute path to the Gradle/Maven root (where \`settings.gradle\` / reactor \`pom.xml\` lives). Leave blank to use the **Project path** above.",
+      "key": "typeOptions.buildRoot",
+      "kind": "text",
+      "label": "Build root (optional)",
+      "placeholder": "(auto — same as Project path)",
+    },
+    {
+      "examples": [
+        "/git/project/build/libs/api.war",
+      ],
+      "help": "WAR file or exploded web-app directory to deploy to Tomcat.
+
+**Auto-scanned from:**
+- \`build/libs/*.war\` (Gradle)
+- \`build/exploded/*\` (Gradle exploded)
+- \`target/*.war\` (Maven)
+
+Pick **Custom…** to point to a WAR anywhere on disk.",
+      "key": "typeOptions.artifactPath",
+      "kind": "selectOrCustom",
+      "label": "Artifact to deploy",
+      "options": [
+        {
+          "label": "api-26.07.00.93.war (war)",
+          "value": "/ws/zebra/api/build/libs/api-26.07.00.93.war",
+        },
+      ],
+      "placeholder": "/git/…/build/libs/app.war",
+      "required": true,
+    },
+    {
+      "help": "**Exploded** deployments support hot reload: Tomcat watches \`WEB-INF/classes\` and reloads the webapp.
+
+**Packaged WARs** redeploy by re-exploding the file — slower, but matches production layout.",
+      "key": "typeOptions.artifactKind",
+      "kind": "select",
+      "label": "Artifact kind",
+      "options": [
+        {
+          "label": "WAR file (packaged)",
+          "value": "war",
+        },
+        {
+          "label": "Exploded directory",
+          "value": "exploded",
+        },
+      ],
+    },
+    {
+      "examples": [
+        "/",
+        "/api",
+        "/zebra",
+      ],
+      "help": "Path under which Tomcat mounts the webapp. "/" = root context.",
+      "key": "typeOptions.applicationContext",
+      "kind": "text",
+      "label": "Application context",
+      "placeholder": "/",
+    },
+    {
+      "examples": [
+        "dev",
+        "dev,local",
+        "prod",
+      ],
+      "help": "Detected 2 profile(s) in the webapp's resources. Selected profiles are passed to the JVM as -Dspring.profiles.active=<csv> via CATALINA_OPTS. Safe to leave blank for non-Spring webapps — the flag is only added when profiles are picked.",
+      "key": "typeOptions.profiles",
+      "kind": "csvChecklist",
+      "label": "Active profiles",
+      "options": [
+        {
+          "label": "dev",
+          "value": "dev",
+        },
+        {
+          "label": "prod",
+          "value": "prod",
+        },
+      ],
+      "placeholder": "Custom profiles (comma-separated)",
+    },
+    {
+      "help": "Sets \`<Context reloadable="true"/>\` so Tomcat reloads the webapp when \`WEB-INF/classes\` changes.
+
+Best paired with an **exploded** deployment and **Rebuild on save**.",
+      "key": "typeOptions.reloadable",
+      "kind": "boolean",
+      "label": "Reloadable context (hot reload)",
+      "warning": "Reloadable contexts only apply to exploded deployments — Tomcat watches WEB-INF/classes as a directory, and a packaged WAR stays as an archive until it's redeployed. Switch "Artifact kind" below to "Exploded directory", or disable this checkbox.",
+      "warningDependsOn": {
+        "all": [
+          {
+            "equals": true,
+            "key": "typeOptions.reloadable",
+          },
+          {
+            "equals": "war",
+            "key": "typeOptions.artifactKind",
+          },
+        ],
+      },
+    },
+    {
+      "dependsOn": {
+        "equals": "gradle",
+        "key": "typeOptions.buildTool",
+      },
+      "help": "Spawns \`./gradlew -t :<module>:classes\` in the background so edits recompile automatically.
+
+Combined with **Reloadable context**, this gives a fast iteration loop.
+
+Requires **Gradle** — Maven has no built-in watch task.",
+      "inlineLabel": true,
+      "key": "typeOptions.rebuildOnSave",
+      "kind": "boolean",
+      "label": "Rebuild on save",
+      "warning": undefined,
+      "warningDependsOn": {
+        "equals": true,
+        "key": "typeOptions.rebuildOnSave",
+      },
+    },
+    {
+      "help": "Forces ANSI colors in the terminal by setting \`FORCE_COLOR=1\` / \`CLICOLOR_FORCE=1\` and, for Spring Boot apps, \`spring.output.ansi.enabled=ALWAYS\`.
+
+Also injects \`-Dlogging.pattern.console=…\` via \`CATALINA_OPTS\` so Spring Boot's default Logback console appender emits \`%clr(…)\` ANSI wrappers.",
+      "inlineLabel": true,
+      "key": "typeOptions.colorOutput",
+      "kind": "boolean",
+      "label": "Colored log output",
+      "warning": undefined,
+      "warningDependsOn": {
+        "equals": true,
+        "key": "typeOptions.colorOutput",
+      },
+    },
+  ],
+}
+`;

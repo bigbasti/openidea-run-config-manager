@@ -10,6 +10,7 @@ import { mavenGoalSchema } from './maven-goal';
 import { npmSchema } from './npm';
 import { quarkusSchema } from './quarkus';
 import { springBootSchema } from './spring-boot';
+import { tomcatSchema } from './tomcat';
 
 export type SchemaFn = (context: Record<string, unknown>) => FormSchema;
 
@@ -21,6 +22,7 @@ const SCHEMAS: Partial<Record<RunConfigType, SchemaFn>> = {
   npm: npmSchema,
   quarkus: quarkusSchema,
   'spring-boot': springBootSchema,
+  tomcat: tomcatSchema,
 };
 
 /** The form of `kind` for a detection `context`; throws for a type without a form yet. */

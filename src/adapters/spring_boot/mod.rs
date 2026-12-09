@@ -18,7 +18,7 @@ pub mod detect;
 pub mod profiles;
 
 pub use crate::adapters::java_shared::{build_path, build_tools, classpath, jdks, main_classes};
-use crate::adapters::java_shared::{not_open_reply, recompute_classpath_reply, stream_installs, validate_project_path_reply, args_of, gradle_program, java_env, java_program, joined, literal, maven_program, path_word, prefixed};
+use crate::adapters::java_shared::{not_open_reply, recompute_classpath_reply, stream_installs, validate_project_path_reply, args_of, gradle_program, gradle_watch, java_env, java_program, joined, literal, maven_program, path_word, prefixed};
 
 use detect::{BuildTool, Fs};
 
@@ -289,19 +289,7 @@ impl Adapter for SpringBoot {
         let p = ctx.platform;
         let project_dir = p.join(&ctx.root, cfg.project_path());
         let vars = VarCtx { workspace_folder: ctx.root.clone(), cwd: project_dir.clone(), platform: p };
-        let cwd = if o.build_root.trim().is_empty() { Word::lit(&project_dir) } else { path_word(&o.build_root, &vars) };
-        let prefix = literal(&cwd).map(|r| detect::gradle_module_prefix(&r, &project_dir)).unwrap_or_default();
-        let task = |t: &str| Word::lit(&if prefix.is_empty() { t.to_string() } else { format!("{prefix}:{t}") });
-        let (env, path_prepend) = java_env(&o.jdk_path, &vars);
-        Some(LaunchSpec {
-            cwd,
-            env,
-            path_prepend,
-            program: gradle_program(&o.gradle_command, &o.gradle_path, &vars),
-            args: vec![Word::lit("-t"), Word::lit("--console=plain"), task("classes"), task("processResources")],
-            files: vec![],
-            on_exit: None,
-        })
+        Some(gradle_watch(&o.gradle_command, &o.gradle_path, &o.jdk_path, &o.build_root, &project_dir, &vars))
     }
 
     /// "Recompute classpath on each run" (java-main): the fresh classpath for this launch.

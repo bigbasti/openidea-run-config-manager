@@ -1,0 +1,43 @@
+{
+  "version": "1.1.0",
+  "configurations": [
+    {
+      "id": "0c8a5952-8fa6-4085-9237-1018f0708ee7",
+      "name": "ZEBRA Api",
+      "projectPath": "api",
+      "workspaceFolder": "zebra",
+      "env": {
+        "JWT_SECRET": "<redacted>"
+      },
+      "closeTerminalOnExit": true,
+      "programArgs": "",
+      "vmArgs": "",
+      "dependsOn": [
+        {
+          "ref": "rcm:3a253e55-5617-40c8-a9a0-23dc2c021e87",
+          "delaySeconds": 5
+        }
+      ],
+      "type": "tomcat",
+      "typeOptions": {
+        "tomcatHome": "/Users/Sebastian-Gross/.rcm/tomcats/apache-tomcat-11.0.22",
+        "jdkPath": "/Users/Sebastian-Gross/.sdkman/candidates/java/current",
+        "httpPort": 8181,
+        "buildProjectPath": "",
+        "buildRoot": "/Users/Sebastian-Gross/git/zebra",
+        "buildTool": "gradle",
+        "gradleCommand": "./gradlew",
+        "gradlePath": "/opt/gradle/gradle-8.14.3",
+        "mavenPath": "/opt/maven/apache-maven-3.9.11",
+        "artifactPath": "/Users/Sebastian-Gross/git/zebra/api/build/libs/api-26.07.00.93.war",
+        "artifactKind": "war",
+        "applicationContext": "/",
+        "profiles": "dev",
+        "vmOptions": "-Dliquibase.duplicateFileMode=WARN",
+        "reloadable": true,
+        "rebuildOnSave": false,
+        "colorOutput": true
+      }
+    }
+  ]
+}

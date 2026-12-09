@@ -1,0 +1,30 @@
+{
+  "tomcatInstalls": [
+    "/Users/u/.rcm/tomcats/apache-tomcat-11.0.22"
+  ],
+  "jdks": [
+    {
+      "path": "/Users/u/.sdkman/candidates/java/21.0.2-tem",
+      "version": "21.0.2"
+    }
+  ],
+  "gradleInstalls": [
+    "/Users/u/.gradle/wrapper/dists/gradle-8.14.3-bin/abc/gradle-8.14.3"
+  ],
+  "mavenInstalls": [],
+  "artifacts": [
+    {
+      "path": "/ws/zebra/api/build/libs/api-26.07.00.93.war",
+      "kind": "war",
+      "label": "api-26.07.00.93.war (war)",
+      "mtime": 0
+    }
+  ],
+  "buildRoot": "/ws/zebra",
+  "profiles": [
+    "dev",
+    "prod"
+  ],
+  "hasDevTools": true,
+  "hasCustomLogback": false
+}

@@ -14,6 +14,7 @@ pub mod maven_goal;
 pub mod npm;
 pub mod quarkus;
 pub mod spring_boot;
+pub mod tomcat;
 
 /// `DetectionResult` of `RuntimeAdapter.ts`.
 #[derive(Clone, Debug, PartialEq)]
@@ -65,7 +66,7 @@ pub trait Adapter: Sync {
     }
 }
 
-static REGISTRY: [&dyn Adapter; 7] = [
+static REGISTRY: [&dyn Adapter; 8] = [
     &custom_command::CustomCommand,
     &npm::Npm,
     &spring_boot::SpringBoot,
@@ -73,6 +74,7 @@ static REGISTRY: [&dyn Adapter; 7] = [
     &quarkus::Quarkus,
     &maven_goal::MavenGoal,
     &gradle_task::GradleTask,
+    &tomcat::Tomcat,
 ];
 
 pub fn registry() -> &'static [&'static dyn Adapter] {

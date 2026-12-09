@@ -453,11 +453,11 @@ fn errors(host: &MockHost) -> Vec<String> {
 
 #[test]
 fn unsupported_type_is_an_info_notice() {
-    let (host, project) = setup(vec![of_type("n", "go"), of_type("s", "tomcat")]);
+    let (host, project) = setup(vec![of_type("n", "go"), of_type("s", "python")]);
     host.set_execution_configurations(crate::launch::scripts::execution_list(&project));
     action(&host, "run", "cfg:n");
     action(&host, "restart", "cfg:s");
-    assert_eq!(infos(&host), [GO_UNSUPPORTED, "Running Tomcat configurations isn't supported in this build yet."]);
+    assert_eq!(infos(&host), [GO_UNSUPPORTED, "Running Python configurations isn't supported in this build yet."]);
     assert!(errors(&host).is_empty());
     assert!(RunState::load(ROOT).records.is_empty(), "no record left behind");
     assert!(host.configuration_runs().is_empty());
@@ -702,6 +702,14 @@ fn start_listing_and_tree_never_probe_or_run_ide_actions() {
         json!({"id":id,"name":id,"type":"gradle-task","projectPath":"api","workspaceFolder":"p","env":{},"programArgs":"","vmArgs":"",
             "typeOptions":{"task":"data:clearChecksums --tests \"a.*\"","gradleCommand":cmd,"jdkPath":"/opt/jdk","gradlePath":"/opt/gradle","buildRoot":"/p","colorOutput":true}})
     };
+    // Tomcat: build, artifact re-selection, CATALINA_BASE and deployment all happen in the run's
+    // own helper script; listing and start never touch the machine for them.
+    let tc = |id: &str, tool: &str| {
+        json!({"id":id,"name":id,"type":"tomcat","projectPath":"api","workspaceFolder":"p","env":{},"programArgs":"","vmArgs":"",
+            "typeOptions":{"tomcatHome":"~/.rcm/tomcats/apache-tomcat-11.0.22","jdkPath":"/opt/jdk","httpPort":8181,"buildProjectPath":"","buildRoot":"",
+            "buildTool":tool,"gradleCommand":"./gradlew","gradlePath":"","mavenPath":"","artifactPath":"/p/api/build/libs/api.war","artifactKind":"war",
+            "applicationContext":"/","profiles":"dev","vmOptions":"-Xmx1g","reloadable":true,"rebuildOnSave":true,"colorOutput":true}})
+    };
     let (host, project, reloads) = unlisted_host(Platform::Mac);
     // Env files outside the project and with `${userHome}`: read only by a start.
     let mut a = cc("a", None);
@@ -712,22 +720,22 @@ fn start_listing_and_tree_never_probe_or_run_ide_actions() {
     });
     let file = json!({"version":"1.1.0","configurations":[sb("m","maven","maven"), sb("g","gradle","gradle"), sb("j","java-main","maven"), a,
         jv("jm","maven","maven"), jv("jg","gradle","gradle"), jv("jj","java-main","maven"), jv("jx","maven-custom","maven"), jv("jy","gradle-custom","gradle"), qk("qm","maven"), qk("qg","gradle"),
-        mg("mg"), gt("gw", "./gradlew"), gt("gs", "gradle")]});
+        mg("mg"), gt("gw", "./gradlew"), gt("gs", "gradle"), tc("tg", "gradle"), tc("tm", "maven")]});
     host.add_file(".vscode/run.json", &serde_json::to_string_pretty(&file).unwrap());
     host.add_file("api/pom.xml", "<project/>");
     crate::util::calls::reset();
     let listed = crate::launch::scripts::execution_list(&project);
-    assert_eq!(listed.iter().filter(|c| !c.launch.config.id.ends_with(".watch")).count(), 14);
-    assert_eq!(listed.iter().filter(|c| c.launch.config.id.ends_with(".watch")).count(), 2, "only Spring Boot watches");
+    assert_eq!(listed.iter().filter(|c| !c.launch.config.id.ends_with(".watch")).count(), 16);
+    assert_eq!(listed.iter().filter(|c| c.launch.config.id.ends_with(".watch")).count(), 3, "Spring Boot and Gradle-built Tomcat watch");
     crate::view::push_tree(&project);
     assert_eq!(crate::util::calls::count("run_command"), 0, "listing and tree with outside env files");
     assert!(host.process_runs().is_empty());
     action(&host, "run", "cfg:m");
     host.set_execution_configurations(listed);
-    for id in ["g", "j", "a", "jm", "jg", "jj", "jx", "jy", "qm", "qg", "mg", "gw", "gs"] {
+    for id in ["g", "j", "a", "jm", "jg", "jj", "jx", "jy", "qm", "qg", "mg", "gw", "gs", "tg", "tm"] {
         action(&host, "run", &format!("cfg:{id}"));
     }
-    assert_eq!(host.configuration_runs().iter().filter(|r| !r.1.ends_with(".watch")).count(), 13);
+    assert_eq!(host.configuration_runs().iter().filter(|r| !r.1.ends_with(".watch")).count(), 15);
     // Only the start of `a` probes: its outside env file, the shell environment, the home env file.
     assert_eq!(crate::util::calls::count("run_command"), 3);
     for call in ["start", "find_files", "sdks"] {
