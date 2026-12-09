@@ -11,6 +11,7 @@ pub mod build_actions;
 pub mod caps;
 pub mod launch;
 pub mod runs;
+pub mod scanner;
 pub mod model;
 pub mod probe;
 pub mod proc;

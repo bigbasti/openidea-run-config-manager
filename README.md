@@ -3,6 +3,89 @@
 Port of the VS Code extension "Run Configuration Manager" to the OpenIDEA IDE, written in Rust and
 compiled to a `wasm32-wasip2` plugin. Plugin id: `bigbasti.run-config-manager`.
 
+## Features
+
+- A **Run Configurations** tool window (right stripe) with a tree of your configurations: groups
+  (folders, nested), state per row (running, starting, failed, stopped), Run / Stop / Restart,
+  grouping through the context menu, a title toolbar (Add, Auto-create, Stop All, Open
+  run.json, Refresh) and quick build actions (clean / build / test) for Maven, Gradle and npm projects.
+- A form-based **editor dialog** per type, with detection of what the project offers (scripts, main
+  classes, profiles, installed JDKs / Node / Python / Go / Tomcat, ...), validation and a command preview.
+- **Dependencies** between configurations ("Depends on"), started first and awaited until ready
+  (port open or output pattern), with groups that run sequentially or in parallel.
+- **Auto-create from project**: scans a folder and its direct sub-folders for modules the adapters
+  recognise and offers them in a multi-select list (see below).
+- Environment from `env`, `.env`-style files (`envFiles`) and `${...}` variables.
+- Everything lives in `.vscode/run.json`, shared with the VS Code extension.
+
+### Supported types
+
+Spring Boot, Quarkus, Java (main class / Maven / Gradle), Tomcat, npm / yarn / pnpm, Maven goal,
+Gradle task, Python, Go, Docker (existing container), HTTP request, Custom command. Platforms:
+macOS, Linux, Windows.
+
+### Auto-create
+
+Command **Run Configurations: Auto-Create from Project** (also the sparkle button of the tool
+window). It asks for a folder inside the project, scans that folder and its direct child folders
+(hidden folders and `node_modules`, `target`, `build`, `out`, `dist`, `.gradle` skipped) inside a
+progress task, and lists what it found; only the entries you tick are written. A folder is claimed
+by the first matching type: Spring Boot, Quarkus, Tomcat (only when a built WAR or exploded app
+exists), Java, npm. Folders that already have a configuration of the same type and path are skipped.
+The scan never runs while the tree is listed; it stops starting new folders after 45 s, after 150
+folders or when cancelled, and says so.
+
+## Capabilities
+
+Required:
+
+| Capability | Why |
+| --- | --- |
+| `project.read` | Reads `.vscode/run.json` and detects project types (package.json, pom.xml, build files, ...). |
+| `project.write` | Saves your configurations to `.vscode/run.json`. |
+| `events` | Reacts to file changes and run start/exit/output to keep the tree live. |
+| `storage` | Remembers per-project UI state (collapsed groups) and run records. |
+
+Optional (the plugin works with reduced detection when denied):
+
+| Capability | Why |
+| --- | --- |
+| `process:sh` / `process:powershell` | Runs your configurations and probes installed tools (macOS/Linux resp. Windows). Without it nothing can be started from the tree. |
+| `run.output` | Shows run output in the tree and detects readiness / failure patterns. |
+| `build.read` | Lists installed JDKs, Maven and Gradle for the editor. |
+
+There is no `ide.commands`: a plugin-triggered IDE reload deadlocks the host.
+
+## Shared-file compatibility (`.vscode/run.json`)
+
+- The file format is the one of the VS Code extension, so both can edit the same file.
+- Saving round-trips the file: the `version` field is preserved (a new file gets the current one),
+  unknown top-level keys and unknown keys inside a configuration are kept, and only the keys the
+  port edits are replaced. Entries that fail validation are shown as invalid rows and left
+  untouched until you repair them.
+- A file with a syntax error is never overwritten; the tree shows the last good state.
+- External edits to the file are picked up and the tree updates.
+
+## Known limitations
+
+- OpenIDEA lists configurations when it reloads its run configurations. A configuration you just
+  created or edited and start before that reload gets a hint: run **Reload Run Configurations**
+  (Find Action) and start it again, or press **Run in Terminal** to run it in a Terminal tab now.
+- Runs started from the tree can only be stopped while the plugin has not been reloaded since;
+  after a reload they show as detached.
+- Env files outside the project are read when the configuration starts; HTTP request assert scripts
+  are not run (a notice says so); a configured Quarkus debug port is ignored.
+- Windows: environment values are not escaped for MSVCRT argument parsing, and `${env:ProgramFiles(x86)}`
+  stays literal. Windows behaviour is verified by tests, a check on a real Windows machine is pending.
+- Maven goal / Gradle task and Java runs pick a JDK `PATH` prefix slightly differently from the VS
+  Code extension.
+
+## Out of scope
+
+Debugging, monitoring (JMX, Node agent), network monitor, finding blocking ports, MCP, the JDK /
+Maven / Gradle / Node / Tomcat download dialogs and the build-tool proxy settings panel are not
+ported.
+
 ## Development
 
 Requirements: Rust with the `wasm32-wasip2` target and the `openidea-plugin` CLI
@@ -38,3 +121,11 @@ has not loaded yet, run **Reload Run Configurations** (Find Action) and start it
 **Run in Terminal** in the notification (also in the tree's context menu) to run it in a Terminal tab now.
 
 IDE check status: Verified 2026-12-09 on OpenIDEA 0.1.59 (macOS): linked plugin appears after Settings › Plugins › gear › Rescan Plugins; the right-stripe icon opens an empty Run Configurations window; optional `process:powershell` is accepted on macOS without blocking (no executable resolved), `process:sh` resolves to /bin/sh.
+
+## Packaging
+
+`scripts/package.sh` runs `./build.sh` and packs an **unsigned** package with
+`openidea-plugin pack` into `dist-pkg/bigbasti.run-config-manager-<version>.oiplugin` (git-ignored),
+then validates it with `openidea-plugin check`. Install it from **Settings > Plugins > gear >
+Install Plugin from Package File...**. Signing and publishing are separate steps
+(`openidea-plugin keygen`, `pack --key ... --publisher ...`).

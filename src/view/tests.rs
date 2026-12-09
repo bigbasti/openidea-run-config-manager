@@ -947,3 +947,78 @@ fn run_with_dependencies_and_sequential_group_go_through_the_chain() {
     assert!(infos(&host).is_empty(), "no 'not available' notice");
     assert_eq!(node(&last_tree(&host), "cfg:c")["state"], "queued");
 }
+
+// ---- auto-create ----
+
+/// Project `/p` with two npm modules `a` and `b`, listed by `ls`; the scan root is the project.
+fn auto_create_setup() -> (MockHost, Project) {
+    let (host, project) = setup(vec![]);
+    for m in ["a", "b"] {
+        host.add_dir(m);
+        host.add_file(&format!("{m}/package.json"), r#"{"scripts":{"start":"node x.js"}}"#);
+    }
+    host.on_process("sh", |args, _| {
+        let out = if args.last().map(String::as_str) == Some("ls -1A -- '/p' 2>/dev/null") { "a\nb\n" } else { "" };
+        Ok(openidea_plugin::ProcessOutput { status: Some(0), stdout: out.into(), stderr: String::new() })
+    });
+    (host, project)
+}
+
+#[test]
+fn auto_create_inserts_only_picked() {
+    let (host, project) = auto_create_setup();
+    // Found, in order: root (nothing), a, b. The key of a pick is the index in that list.
+    host.answer_next_prompt(Some(&["/p"]));
+    host.answer_next_prompt(Some(&["1"]));
+    send(&host, json!({"cmd":"toolbar","id":"auto-create"}));
+    let configs = file(&project).configs().0;
+    assert_eq!(configs.iter().map(|c| c.project_path().to_string()).collect::<Vec<_>>(), ["b"]);
+    assert_eq!(configs[0].name(), "B npm / Node.js");
+    assert!(host.notifications().iter().any(|n| n.body.contains("Created 1")), "{:?}", host.notifications());
+    assert_eq!(keys(&last_tree(&host)).len(), 1);
+}
+
+#[test]
+fn auto_create_dismissed_pick_changes_nothing() {
+    let (host, project) = auto_create_setup();
+    host.answer_next_prompt(Some(&["/p"]));
+    host.answer_next_prompt(None);
+    send(&host, json!({"cmd":"toolbar","id":"auto-create"}));
+    assert!(file(&project).configs().0.is_empty());
+}
+
+#[test]
+fn auto_create_command_does_the_same_and_scans_inside_a_task() {
+    let (host, project) = auto_create_setup();
+    host.answer_next_prompt(Some(&["/p"]));
+    host.answer_next_prompt(Some(&["0", "1"]));
+    Main.run_command("auto-create", &host.invocation(), None).unwrap();
+    assert_eq!(file(&project).configs().0.len(), 2);
+    assert_eq!(host.tasks().len(), 1, "one task for the scan");
+    assert_eq!(host.tasks()[0].reports.len(), 3, "a report per folder");
+}
+
+#[test]
+fn auto_create_without_modules_says_so() {
+    let (host, project) = setup(vec![]);
+    host.answer_next_prompt(Some(&["/p"]));
+    send(&host, json!({"cmd":"toolbar","id":"auto-create"}));
+    assert!(file(&project).configs().0.is_empty());
+    assert!(host.notifications().iter().any(|n| n.body.contains("no recognised")), "{:?}", host.notifications());
+}
+
+#[test]
+fn auto_create_outside_the_project_is_refused() {
+    let (host, _project) = auto_create_setup();
+    host.answer_next_prompt(Some(&["/elsewhere"]));
+    send(&host, json!({"cmd":"toolbar","id":"auto-create"}));
+    assert!(host.notifications().iter().any(|n| n.body.contains("must be inside the project")), "{:?}", host.notifications());
+}
+
+#[test]
+fn listing_and_tree_never_scan_for_modules() {
+    let (host, _project) = auto_create_setup();
+    send(&host, json!({"cmd":"ready"}));
+    send(&host, json!({"cmd":"toolbar","id":"refresh"}));
+    assert!(host.tasks().is_empty() && host.process_runs().is_empty(), "scanning only happens on the auto-create command");
+}

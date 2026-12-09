@@ -58,10 +58,6 @@ pub(crate) fn report_for_test(project: &Project, errors: &str) {
     report(project, errors);
 }
 
-fn not_yet(what: &str) {
-    notify(NotificationLevel::Info, &format!("{what} is not available in this version yet."));
-}
-
 fn prompt_err(e: Error) -> String {
     e.to_string()
 }
@@ -453,10 +449,7 @@ fn delete_group(project: &Project, path: &str) -> Result<(), String> {
 fn toolbar(project: &Project, id: &str) -> Result<(), String> {
     match id {
         "add" => crate::editor::open_create(project, None),
-        "auto-create" => {
-            not_yet("Auto-creating configurations");
-            Ok(())
-        }
+        "auto-create" => auto_create(project),
         "stop-all" => stop_all(project),
         "refresh" => Ok(()),
         "open-run-json" => open_run_json(project, None),
@@ -466,6 +459,55 @@ fn toolbar(project: &Project, id: &str) -> Result<(), String> {
             Ok(())
         }
     }
+}
+
+/// Auto-create: pick a folder, scan it (in a task), pick from what was found, insert the picks.
+fn auto_create(project: &Project) -> Result<(), String> {
+    let root = project.root().map_err(|e| e.to_string())?;
+    let Some(dir) = host::pick_directory("Scan this directory for modules", Some(&root)).map_err(prompt_err)? else {
+        return Ok(());
+    };
+    let base = crate::editor::relative_to_root(crate::util::platform::current(), &root, &dir)
+        .ok_or_else(|| format!("The folder to scan must be inside the project ({root}); {dir} is not."))?;
+    let scan = {
+        let task = host::begin_task("Auto-creating run configurations", true);
+        crate::scanner::scan(project, &base, crate::scanner::BUDGET, &task)
+    };
+    if let Some(why) = &scan.stopped {
+        notify(NotificationLevel::Warning, why);
+    }
+    if scan.found.is_empty() {
+        let mut body = "Auto-create found no recognised modules under the chosen folder.".to_string();
+        if !scan.skipped.is_empty() {
+            body = format!("Nothing new: {} already have a configuration ({}).", scan.skipped.len(), scan.skipped.join(", "));
+        }
+        notify(NotificationLevel::Info, &body);
+        return Ok(());
+    }
+    let items: Vec<PickItem> = scan
+        .found
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let path = c["projectPath"].as_str().filter(|p| !p.is_empty()).unwrap_or("(project root)");
+            PickItem::new(&i.to_string(), c["name"].as_str().unwrap_or("")).description(&format!("{} · {path}", crate::model::type_label(c["type"].as_str().unwrap_or(""))))
+        })
+        .collect();
+    let Some(keys) = host::pick_many("Create run configurations", &items).map_err(prompt_err)? else {
+        return Ok(());
+    };
+    let picked: Vec<usize> = keys.iter().filter_map(|k| k.parse().ok()).collect();
+    if picked.is_empty() {
+        return Ok(());
+    }
+    let names = crate::scanner::insert_picked(project, &scan.found, &picked)?;
+    let n = names.len();
+    let mut body = format!("Created {n} configuration{}:\n{}", if n == 1 { "" } else { "s" }, names.iter().map(|m| format!("  • {m}")).collect::<Vec<_>>().join("\n"));
+    if !scan.skipped.is_empty() {
+        body.push_str(&format!("\nSkipped {} already existing.", scan.skipped.len()));
+    }
+    notify(NotificationLevel::Info, &body);
+    Ok(())
 }
 
 fn stop_all(project: &Project) -> Result<(), String> {

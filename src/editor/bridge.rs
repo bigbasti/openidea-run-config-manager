@@ -47,7 +47,7 @@ fn current_file(project: &Project) -> Option<RunFile> {
     }
 }
 
-fn root_name(root: &str) -> String {
+pub(crate) fn root_name(root: &str) -> String {
     root.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("").to_string()
 }
 
@@ -74,7 +74,7 @@ fn dependency_options(project: &Project, exclude: Option<&str>) -> Value {
 }
 
 /// `{ ...a, ...b }` for objects, with `typeOptions` merged one level deeper.
-fn overlay(base: &Value, top: &Value) -> Value {
+pub(crate) fn overlay(base: &Value, top: &Value) -> Value {
     let mut out = base.as_object().cloned().unwrap_or_default();
     if let Some(top) = top.as_object() {
         for (k, v) in top {

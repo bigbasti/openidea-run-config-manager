@@ -5,3 +5,4 @@ dist/
 web/
 node_modules/
 *.oiplugin
+dist-pkg/
