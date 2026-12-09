@@ -519,7 +519,9 @@ fn run_output(e: &RunOutputEvent) {
         st.save();
         return;
     }
-    if !matches!(rec.phase, RunPhase::Starting | RunPhase::Running | RunPhase::Rebuilding | RunPhase::Failed) {
+    // Only a live run is scanned: output flushed after the exit (or in the same batch) must not
+    // revive an exited `Failed` record; `Queued`, `Stopping` and the rest are not scanned either.
+    if rec.exit_status.is_some() || !matches!(rec.phase, RunPhase::Starting | RunPhase::Running | RunPhase::Rebuilding | RunPhase::Failed) {
         return;
     }
     // The final response's headers are read: the rest is body, never scanned.
@@ -1366,6 +1368,21 @@ mod tests {
         let tail = RunState::load(ROOT).get("a").unwrap().tail.clone();
         assert!(tail.len() <= state::TAIL_MAX && tail.len() > state::TAIL_MAX - 4);
         assert!(tail.chars().all(|c| c == 'é'));
+    }
+
+    /// I4: output flushed after (or in the same batch as) the exit never revives an exited run.
+    #[test]
+    fn late_output_of_an_exited_run_is_ignored() {
+        let (_h, _p) = tracked(RunPhase::Starting);
+        on_event(&exited("op1", "rcm-a", 3, false));
+        on_event(&output("op1", "rcm-a", "ready in 3 ms\n[vite] page reload x\n"));
+        let rec = RunState::load(ROOT).get("a").cloned().unwrap();
+        assert_eq!((rec.phase, rec.exit_status), (RunPhase::Failed, Some(3)));
+        assert!(!rec.is_live(), "no phantom live row");
+        // Queued placeholders ignore output too.
+        let (_h, _p) = tracked(RunPhase::Queued);
+        on_event(&output("op1", "rcm-a", "ready in 3 ms\n"));
+        assert_eq!(phase(), RunPhase::Queued);
     }
 
     #[test]
