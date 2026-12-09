@@ -9,11 +9,11 @@ const MAX_SANITIZED: usize = 50;
 /// Longest ide id: its `.watch` run id (+6) must stay within the IDE's 64.
 const MAX_ID: usize = 58;
 
-/// Lowercase; every char outside `[a-z0-9.-]` (underscore included) becomes `-`; at most 50 chars.
+/// Lowercase; every char outside `[a-z0-9-]` (underscore and dot included) becomes `-`, so an id never contains `.` or `_`; at most 50 chars.
 fn sanitize(id: &str) -> String {
     id.chars()
         .flat_map(char::to_lowercase)
-        .map(|c| if c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-') { c } else { '-' })
+        .map(|c| if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' { c } else { '-' })
         .take(MAX_SANITIZED)
         .collect()
 }
@@ -84,9 +84,16 @@ mod tests {
         let ids = ide_ids(&[cfg("Ünï cödé/x"), cfg("x.watch"), cfg("x")]);
         for (_, i) in &ids {
             assert!(i.len() <= 64 && i.starts_with("rcm-"));
-            assert!(i.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-')), "{i}");
+            assert!(i.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'), "{i}");
         }
-        assert_eq!(ids[1].1, "rcm-x.watch");
-        assert_ne!(ids[2].1, "rcm-x");
+    }
+
+    #[test]
+    fn dots_are_sanitized_and_watch_ids_cannot_collide() {
+        let ids = ide_ids(&[cfg("a.b"), cfg("x.watch"), cfg("x")]);
+        assert_eq!(ids[0].1, "rcm-a-b");
+        assert_eq!(ids[1].1, "rcm-x-watch");
+        assert_ne!(ids[1].1, ids[2].1);
+        assert!(ids.iter().all(|(_, i)| i != "rcm-x.watch"));
     }
 }

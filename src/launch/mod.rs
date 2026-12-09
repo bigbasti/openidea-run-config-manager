@@ -6,8 +6,11 @@ use crate::util::shell::Word;
 pub mod ids;
 pub mod scripts;
 
+/// What a launch needs to know about where it runs.
 pub struct LaunchCtx {
     pub root: String,
+    /// The IDE id of the configuration's main run (watch launches carry the main id too).
+    pub ide_id: String,
     pub workspace_folder_name: String,
     pub platform: Platform,
 }
@@ -49,9 +52,11 @@ pub fn render_script(spec: &LaunchSpec, title: &str, p: Platform) -> String {
             let dir = path.rsplit_once(['/', '\\']).map_or(".", |(d, _)| d);
             out.push(format!("New-Item -ItemType Directory -Force -Path {} | Out-Null", Word::lit(dir).render(p)));
             out.push(format!(
-                "[System.IO.File]::WriteAllText({}, {}, (New-Object System.Text.UTF8Encoding $false))",
+                "[System.IO.File]::WriteAllText({}, {}, (New-Object System.Text.UTF8Encoding ${}))",
                 Word::lit(path).render(p),
-                Word::lit(content).render(p)
+                Word::lit(content).render(p),
+                // PowerShell 5.1 reads a BOM-less .ps1 as ANSI.
+                if path.ends_with(".ps1") { "true" } else { "false" }
             ));
         }
         out.push(format!("Set-Location -LiteralPath {}", spec.cwd.render(p)));

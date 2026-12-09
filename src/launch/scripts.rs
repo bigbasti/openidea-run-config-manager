@@ -149,13 +149,15 @@ pub fn execution_list(project: &Project) -> Vec<PluginExecutionConfiguration> {
         _ => return Vec::new(),
     };
     let (configs, _) = file.configs();
-    let ctx = LaunchCtx {
+    let base = LaunchCtx {
+        ide_id: String::new(),
         workspace_folder_name: root.rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or("").to_string(),
         root,
         platform: p,
     };
     let mut out = Vec::new();
     for (cfg, (_, ide_id)) in configs.iter().zip(ids::ide_ids(&configs)) {
+        let ctx = LaunchCtx { ide_id: ide_id.clone(), root: base.root.clone(), workspace_folder_name: base.workspace_folder_name.clone(), platform: base.platform };
         match write_with(project, cfg, &ide_id, &ctx, false) {
             Ok(path) => out.push(entry(&ide_id, ide_name(cfg.name(), ""), &path, p)),
             Err(e) => {

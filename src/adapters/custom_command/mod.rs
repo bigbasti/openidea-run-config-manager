@@ -58,17 +58,16 @@ fn shell_invocation(cfg: &RunConfig, ctx: &LaunchCtx, line: Word) -> Result<Invo
     };
     let dir = openidea_plugin::host::fs::plugin_dir().map_err(|e| format!("plugin directory: {e}"))?;
     let sep = if dir.contains('\\') { '\\' } else { '/' };
-    let ide = crate::launch::ids::ide_ids(std::slice::from_ref(cfg)).remove(0).1;
-    let base = format!("{dir}{sep}launch-{}-{ide}", crate::util::hash::fnv1a64_hex(&ctx.root));
+    let base = format!("{dir}{sep}launch-{}-{}_line", crate::util::hash::fnv1a64_hex(&ctx.root), ctx.ide_id);
     let text = file_text(&line, ps);
     if ps {
-        let file = format!("{base}-line.ps1");
+        let file = format!("{base}.ps1");
         let args = vec![w("-NoProfile"), w("-NonInteractive"), w("-File"), w(&file)];
         Ok((program, args, vec![(file, format!("{text}\r\n"))]))
     } else {
         let file = format!("{base}.cmd");
         let args = vec![w("/d"), w("/c"), w(&file)];
-        Ok((program, args, vec![(file, format!("@echo off\r\n{text}\r\n"))]))
+        Ok((program, args, vec![(file, format!("@chcp 65001 >nul\r\n@echo off\r\n{text}\r\n"))]))
     }
 }
 
@@ -164,7 +163,7 @@ mod tests {
     }
 
     fn ctx() -> LaunchCtx {
-        LaunchCtx { root: "/ws".into(), workspace_folder_name: "ws".into(), platform: Platform::Mac }
+        LaunchCtx { ide_id: "rcm-x".into(), root: "/ws".into(), workspace_folder_name: "ws".into(), platform: Platform::Mac }
     }
 
     fn launch(c: &RunConfig) -> LaunchSpec {
@@ -209,7 +208,7 @@ mod tests {
 
     fn ctx_for(p: Platform) -> LaunchCtx {
         let root = if p.is_windows() { "C:\\ws" } else { "/ws" };
-        LaunchCtx { root: root.into(), workspace_folder_name: "ws".into(), platform: p }
+        LaunchCtx { ide_id: "rcm-x".into(), root: root.into(), workspace_folder_name: "ws".into(), platform: p }
     }
 
     fn shell_launch(shell: &str, line: &str, p: Platform) -> LaunchSpec {
@@ -246,8 +245,7 @@ mod tests {
     fn plugin_file(ext: &str) -> String {
         let dir = openidea_plugin::host::fs::plugin_dir().unwrap();
         let sep = if dir.contains('\\') { '\\' } else { '/' };
-        let ide = crate::launch::ids::ide_ids(&[cfg(json!({}))]).remove(0).1;
-        format!("{dir}{sep}launch-{}-{ide}{ext}", crate::util::hash::fnv1a64_hex("C:\\ws"))
+        format!("{dir}{sep}launch-{}-rcm-x_line{ext}", crate::util::hash::fnv1a64_hex("C:\\ws"))
     }
 
     #[test]
@@ -258,7 +256,7 @@ mod tests {
             let file = plugin_file(".cmd");
             assert_eq!(s.program, Word::lit("cmd.exe"));
             assert_eq!(s.args, vec![Word::lit("/d"), Word::lit("/c"), Word::lit(&file)]);
-            assert_eq!(s.files, vec![(file, "@echo off\r\ndir & echo %FOO%\r\n".to_string())]);
+            assert_eq!(s.files, vec![(file, "@chcp 65001 >nul\r\n@echo off\r\ndir & echo %FOO%\r\n".to_string())]);
         }
     }
 
@@ -267,7 +265,7 @@ mod tests {
         let _host = MockHost::install();
         for shell in ["pwsh", "powershell"] {
             let s = shell_launch(shell, "Get-ChildItem | Select-Object -First 5", Platform::Windows);
-            let file = plugin_file("-line.ps1");
+            let file = plugin_file(".ps1");
             assert_eq!(s.program, Word::lit(shell));
             assert_eq!(s.args, words(&["-NoProfile", "-NonInteractive", "-File"]).into_iter().chain([Word::lit(&file)]).collect::<Vec<_>>());
             assert_eq!(s.files, vec![(file, "Get-ChildItem | Select-Object -First 5\r\n".to_string())]);
@@ -290,10 +288,50 @@ mod tests {
         let _host = MockHost::install();
         let c = cfg(json!({"shell": "cmd", "command": "echo ${env:FOO}!"}));
         let s = CustomCommand.launch(&c, &ctx_for(Platform::Windows)).unwrap();
-        assert_eq!(s.files[0].1, "@echo off\r\necho %FOO%!\r\n");
+        assert_eq!(s.files[0].1, "@chcp 65001 >nul\r\n@echo off\r\necho %FOO%!\r\n");
         let c = cfg(json!({"shell": "pwsh", "command": "echo ${env:FOO}!"}));
         let s = CustomCommand.launch(&c, &ctx_for(Platform::Windows)).unwrap();
         assert_eq!(s.files[0].1, "echo $env:FOO!\r\n");
+    }
+
+    #[test]
+    fn colliding_and_overlapping_ids_get_distinct_helper_files() {
+        let _host = MockHost::install();
+        let mk = |id: &str, line: &str, shell: &str| {
+            RunConfig::from_value(json!({
+                "id": id, "name": "n", "type": "custom-command", "projectPath": "", "workspaceFolder": "",
+                "env": {}, "programArgs": "", "vmArgs": "",
+                "typeOptions": {"command": line, "cwd": "", "shell": shell, "interactive": false}
+            }))
+            .unwrap()
+        };
+        // A_1 and a-1 sanitize to the same id; x (pwsh helper) vs a config whose id is x-line.
+        let cfgs = [mk("A_1", "echo one", "cmd"), mk("a-1", "echo two", "cmd"), mk("x", "echo px", "pwsh"), mk("x-line", "echo xl", "cmd")];
+        let ids = crate::launch::ids::ide_ids(&cfgs);
+        let mut seen = std::collections::HashSet::new();
+        for (c, (_, ide)) in cfgs.iter().zip(&ids) {
+            let ctx = LaunchCtx { ide_id: ide.clone(), ..ctx_for(Platform::Windows) };
+            let s = CustomCommand.launch(c, &ctx).unwrap();
+            let (path, text) = &s.files[0];
+            assert!(seen.insert(path.clone()), "duplicate helper {path}");
+            let main = crate::launch::scripts::script_path(&ctx.root, ide, Platform::Windows).unwrap();
+            assert_ne!(path, &main);
+            let line = match c.id() { "A_1" => "echo one", "a-1" => "echo two", "x" => "echo px", _ => "echo xl" };
+            assert!(text.contains(line), "{path}: {text}");
+        }
+        assert_eq!(seen.len(), 4);
+    }
+
+    #[test]
+    fn helper_encodings() {
+        let _host = MockHost::install();
+        let s = shell_launch("pwsh", "echo \u{e4}", Platform::Windows);
+        let script = crate::launch::render_script(&s, "t", Platform::Windows);
+        assert!(script.contains("UTF8Encoding $true"), "{script}");
+        let s = shell_launch("cmd", "echo \u{e4}", Platform::Windows);
+        assert!(s.files[0].1.starts_with("@chcp 65001 >nul\r\n"));
+        let script = crate::launch::render_script(&s, "t", Platform::Windows);
+        assert!(script.contains("UTF8Encoding $false"));
     }
 
     /// Runs the rendered launch script of `shell` with the real /bin/sh; `None` when `shell` is missing.
@@ -305,7 +343,7 @@ mod tests {
         }
         let dir = std::env::temp_dir().join(format!("rcm-cc-{shell}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let ctx = LaunchCtx { root: dir.to_string_lossy().into(), workspace_folder_name: "w".into(), platform: Platform::Mac };
+        let ctx = LaunchCtx { ide_id: "rcm-x".into(), root: dir.to_string_lossy().into(), workspace_folder_name: "w".into(), platform: Platform::Mac };
         let spec = CustomCommand.launch(&cfg(json!({"shell": shell, "command": line})), &ctx).unwrap();
         let script = dir.join("run.sh");
         std::fs::write(&script, crate::launch::render_script(&spec, "t", Platform::Mac)).unwrap();

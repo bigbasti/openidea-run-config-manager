@@ -55,6 +55,7 @@ pub fn start(project: &Project, config_id: &str) -> Result<String, String> {
     st.upsert(rec);
     st.save();
     let ctx = LaunchCtx {
+        ide_id: ide_id.clone(),
         workspace_folder_name: root.rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or("").to_string(),
         root: root.clone(),
         platform: platform::current(),
@@ -149,6 +150,7 @@ fn retry_start(timer: &str) {
         return;
     };
     let ctx = LaunchCtx {
+        ide_id: rec.ide_id.clone(),
         workspace_folder_name: root.rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or("").to_string(),
         root: root.clone(),
         platform: platform::current(),
