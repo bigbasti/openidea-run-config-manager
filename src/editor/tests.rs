@@ -329,6 +329,28 @@ fn load_env_files_reports_each_file() {
 }
 
 #[test]
+fn load_env_files_reads_files_outside_the_project_and_caches_them() {
+    let (host, project) = setup(None);
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let s = seen.clone();
+    host.on_process("sh", move |args, _stdin| {
+        s.borrow_mut().push(args.last().cloned().unwrap_or_default());
+        let ok = args.last().is_some_and(|a| a.contains("/shared.env"));
+        Ok(ProcessOutput { status: Some(if ok { 0 } else { 1 }), stdout: if ok { "S=1\n".into() } else { String::new() }, stderr: String::new() })
+    });
+    add(&host, "custom-command", None);
+    page(&host, json!({"cmd":"loadEnvFiles","paths":["../shared.env","../nope.env"]}));
+    let files = last(&host, "envFilesLoaded")["files"].clone();
+    assert_eq!(files[0], json!({"path":"../shared.env","loaded":true,"count":1,"variables":{"S":"1"}}));
+    assert_eq!((files[1]["loaded"].clone(), files[1]["error"].clone()), (json!(false), json!("missing")));
+    assert!(files[1]["errorDetail"].as_str().unwrap().contains("/nope.env"));
+    assert_eq!(*seen.borrow(), ["cat -- '/shared.env'", "cat -- '/nope.env'"]);
+    // The listing now has the text without probing.
+    let vars = crate::vars::VarCtx { workspace_folder: ROOT.into(), cwd: ROOT.into(), platform: Platform::Mac };
+    assert_eq!(crate::launch::env_files::read_cached(&project, "../shared.env", &vars, ROOT).unwrap(), "S=1\n");
+}
+
+#[test]
 fn test_variables_uses_one_env_probe() {
     let (host, _p) = setup(None);
     host.add_file(".env", "FROM_FILE=1\n");

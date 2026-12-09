@@ -4,6 +4,7 @@ use crate::util::platform::Platform;
 use crate::util::shell::Word;
 
 pub mod ids;
+pub mod env_files;
 pub mod scripts;
 
 /// What a launch needs to know about where it runs.

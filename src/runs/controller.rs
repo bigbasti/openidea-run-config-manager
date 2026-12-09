@@ -9,7 +9,7 @@ use super::state::{self, RunPhase, RunRecord, RunState, TAIL_MAX, now_ms};
 use crate::caps;
 use crate::launch::scripts::write_script;
 use crate::adapters;
-use crate::launch::{LaunchCtx, ids};
+use crate::launch::{LaunchCtx, env_files, ids};
 use crate::model::RunConfig;
 use crate::store::{ConfigStore, Loaded};
 use crate::util::hash::fnv1a64_hex;
@@ -80,6 +80,7 @@ pub fn start(project: &Project, config_id: &str) -> Result<String, String> {
         }
     };
     let cfg = prepared.as_ref().unwrap_or(cfg);
+    env_files::prefetch(project, cfg, &root);
     if let Err(e) = write_script(cfg, &ide_id, &ctx, false) {
         st.remove(config_id);
         st.save();
@@ -164,6 +165,7 @@ pub fn run_in_terminal(project: &Project, config_id: &str) -> Result<String, Str
         root: root.clone(),
         platform: p,
     };
+    env_files::prefetch(project, cfg, &root);
     let script = write_script(cfg, &ide_id, &ctx, false)?;
     let title: String = cfg.name().chars().map(|c| if c.is_control() { ' ' } else { c }).take(200).collect();
     let title = if title.trim().is_empty() { ide_id.clone() } else { title };

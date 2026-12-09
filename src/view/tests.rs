@@ -690,7 +690,14 @@ fn start_listing_and_tree_never_probe_or_run_ide_actions() {
             "rebuildOnSave":true,"recomputeClasspathOnRun":true}})
     };
     let (host, project, reloads) = unlisted_host(Platform::Mac);
-    let file = json!({"version":"1.1.0","configurations":[sb("m","maven","maven"), sb("g","gradle","gradle"), sb("j","java-main","maven"), cc("a", None),
+    // Env files outside the project and with `${userHome}`: read only by a start.
+    let mut a = cc("a", None);
+    a["envFiles"] = json!(["../outside.env", "${userHome}/.env"]);
+    host.on_process("sh", |args, _| {
+        let env = args.last().is_some_and(|a| a == "env");
+        Ok(openidea_plugin::ProcessOutput { status: Some(0), stdout: if env { "HOME=/home/u\n".into() } else { "X=1\n".into() }, stderr: String::new() })
+    });
+    let file = json!({"version":"1.1.0","configurations":[sb("m","maven","maven"), sb("g","gradle","gradle"), sb("j","java-main","maven"), a,
         jv("jm","maven","maven"), jv("jg","gradle","gradle"), jv("jj","java-main","maven"), jv("jx","maven-custom","maven"), jv("jy","gradle-custom","gradle")]});
     host.add_file(".vscode/run.json", &serde_json::to_string_pretty(&file).unwrap());
     host.add_file("api/pom.xml", "<project/>");
@@ -699,16 +706,20 @@ fn start_listing_and_tree_never_probe_or_run_ide_actions() {
     assert_eq!(listed.iter().filter(|c| !c.launch.config.id.ends_with(".watch")).count(), 9);
     assert_eq!(listed.iter().filter(|c| c.launch.config.id.ends_with(".watch")).count(), 2, "only Spring Boot watches");
     crate::view::push_tree(&project);
+    assert_eq!(crate::util::calls::count("run_command"), 0, "listing and tree with outside env files");
+    assert!(host.process_runs().is_empty());
     action(&host, "run", "cfg:m");
     host.set_execution_configurations(listed);
     for id in ["g", "j", "a", "jm", "jg", "jj", "jx", "jy"] {
         action(&host, "run", &format!("cfg:{id}"));
     }
     assert_eq!(host.configuration_runs().iter().filter(|r| !r.1.ends_with(".watch")).count(), 8);
-    for call in ["run_command", "start", "find_files", "sdks"] {
+    // Only the start of `a` probes: its outside env file, the shell environment, the home env file.
+    assert_eq!(crate::util::calls::count("run_command"), 3);
+    for call in ["start", "find_files", "sdks"] {
         assert_eq!(crate::util::calls::count(call), 0, "{call}");
     }
-    assert!(host.process_runs().is_empty());
+    assert_eq!(host.process_runs().len(), 3);
     assert_eq!(reloads.get(), 0, "no execute_command");
 }
 

@@ -11,11 +11,11 @@ use super::session::{EditorSession, Mode};
 use super::{relative_to_root, DIALOG, SLOW_TIMER};
 use crate::adapters::{self, Adapter, FieldError};
 use crate::envfile::parse_dotenv;
+use crate::launch::env_files;
 use crate::model::{RunConfig, RunFile};
 use crate::store::{ConfigStore, Loaded};
 use crate::util::platform::{self, Platform};
-use crate::vars::{resolve, VarCtx};
-use crate::util::shell::Seg;
+use crate::vars::VarCtx;
 
 /// Posts one message to the dialog page.
 pub fn post(msg: Value) {
@@ -305,36 +305,31 @@ fn pick_env_file(project: &Project) -> Result<(), String> {
     Ok(())
 }
 
-/// `loadEnvFiles` of `EnvFileLoader.ts`, reading through the project (files outside it are reported).
-fn env_file_status(project: &Project, root: &str, path: &str) -> Value {
-    let p = platform::current();
-    let fail = |error: &str, detail: String| json!({"path": path, "loaded": false, "count": 0, "variables": {}, "error": error, "errorDetail": detail});
-    let rel = match relative_to_root(p, root, path) {
-        Some(rel) => rel,
-        None if is_absolute(path) => return fail("read-error", format!("{path} is outside the project")),
-        None => path.replace('\\', "/"),
-    };
-    match project.read_file(&rel) {
+/// `loadEnvFiles` of `EnvFileLoader.ts`: relative paths resolve against the workspace root; a file
+/// outside the project (or with `${…}` in its path) is read through the shell and cached for the
+/// IDE's listing ([`env_files::read_fresh`]); `env` holds the shell environment once probed.
+fn env_file_status(project: &Project, root: &str, path: &str, env: &mut Option<Vec<(String, String)>>) -> Value {
+    let vars = VarCtx { workspace_folder: root.to_string(), cwd: root.to_string(), platform: platform::current() };
+    match env_files::read_fresh(project, path, &vars, root, env) {
         Ok(text) => {
             let vars: Map<String, Value> = parse_dotenv(&text).into_iter().map(|(k, v)| (k, Value::String(v))).collect();
             json!({"path": path, "loaded": true, "count": vars.len(), "variables": vars})
         }
-        Err(openidea_plugin::Error::NotFound(_)) => fail("missing", format!("Not found at {}", p.join(root, &rel))),
-        Err(e) => fail("read-error", e.to_string()),
+        Err(e) => json!({"path": path, "loaded": false, "count": 0, "variables": {}, "error": if e.missing { "missing" } else { "read-error" }, "errorDetail": e.detail}),
     }
-}
-
-fn is_absolute(path: &str) -> bool {
-    path.starts_with('/') || path.starts_with('\\') || path.as_bytes().get(1) == Some(&b':')
 }
 
 fn load_env_files(project: &Project, msg: &Value) -> Result<(), String> {
     let root = project.root().map_err(|e| e.to_string())?;
-    let files: Vec<Value> = msg
-        .get("paths")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).filter(|p| !p.trim().is_empty()).map(|p| env_file_status(project, &root, p)).collect())
-        .unwrap_or_default();
+    let paths: Vec<&str> = msg.get("paths").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).filter(|p| !p.trim().is_empty()).collect()).unwrap_or_default();
+    let vars = VarCtx { workspace_folder: root.clone(), cwd: root.clone(), platform: platform::current() };
+    // Shell reads (outside the project) get the budget of a task.
+    let _task = paths
+        .iter()
+        .any(|p| !matches!(env_files::locate(p, &vars, &root), env_files::EnvLoc::Inside(_)))
+        .then(|| host::begin_task("Reading env files", false));
+    let mut env = None;
+    let files: Vec<Value> = paths.iter().map(|p| env_file_status(project, &root, p, &mut env)).collect();
     post(json!({"cmd": "envFilesLoaded", "files": files}));
     Ok(())
 }
@@ -379,22 +374,16 @@ fn test_variables(project: &Project, msg: &Value) -> Result<(), String> {
     let root = project.root().map_err(|e| e.to_string())?;
     let p = platform::current();
     let cfg = msg.get("config").cloned().unwrap_or(Value::Null);
-    let env = {
-        let _task = host::begin_task("Testing variables", false);
-        crate::probe::env(project)
-    };
+    // The environment probe and the env-file reads (outside the project through the shell).
+    let _task = host::begin_task("Testing variables", false);
+    let env = crate::probe::env(project);
     let mut known: HashSet<String> = env.iter().map(|(k, _)| k.clone()).collect();
     if let Some(e) = cfg.get("env").and_then(Value::as_object) {
         known.extend(e.keys().cloned());
     }
-    let vars = VarCtx { workspace_folder: root.clone(), cwd: p.join(&root, ""), platform: p };
+    let mut shell_env = Some(env.clone());
     for file in cfg.get("envFiles").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
-        let literal: Option<String> = resolve(file, &vars).0.into_iter().map(|s| match s {
-            Seg::Lit(l) => Some(l),
-            Seg::Env(_) => None,
-        }).collect();
-        let Some(path) = literal else { continue };
-        if let Some(vars) = env_file_status(project, &root, &path).get("variables").and_then(Value::as_object) {
+        if let Some(vars) = env_file_status(project, &root, file, &mut shell_env).get("variables").and_then(Value::as_object) {
             known.extend(vars.keys().cloned());
         }
     }

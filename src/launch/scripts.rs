@@ -9,13 +9,13 @@ use super::{LaunchCtx, LaunchSpec, render_script};
 use crate::adapters;
 use crate::caps;
 use crate::envfile::parse_dotenv;
-use crate::launch::ids;
+use crate::launch::{env_files, ids};
 use crate::model::RunConfig;
 use crate::store::{ConfigStore, Loaded};
 use crate::util::hash::fnv1a64_hex;
 use crate::util::platform::{self, Platform};
-use crate::util::shell::{Seg, Word};
-use crate::vars::{VarCtx, resolve};
+use crate::util::shell::Word;
+use crate::vars::resolve;
 
 const MAX_NAME: usize = 128;
 
@@ -34,44 +34,14 @@ pub(crate) fn project_for(root: &str) -> Option<Project> {
     host::projects().ok()?.into_iter().find(|p| p.root().is_ok_and(|r| r == root))
 }
 
-/// Project-relative path of an env file (relative paths resolve against the workspace root).
-/// `None` (logged) when it needs `${...}` expansion or lies outside the project.
-fn env_file_path(raw: &str, vars: &VarCtx, root: &str) -> Option<String> {
-    let warn = |m: String| log(openidea_plugin::LogLevel::Warn, &m);
-    let mut path = String::new();
-    for seg in resolve(raw, vars).0 {
-        match seg {
-            Seg::Lit(l) => path.push_str(&l),
-            Seg::Env(_) => {
-                warn(format!("env file {raw} needs ${{...}} expansion \u{2014} not supported yet"));
-                return None;
-            }
-        }
-    }
-    let norm = |s: &str| s.replace('\\', "/");
-    let (path, root_n) = (norm(&path), norm(root));
-    let is_abs = path.starts_with('/') || path.as_bytes().get(1) == Some(&b':');
-    if !is_abs {
-        return Some(path);
-    }
-    match path.strip_prefix(&format!("{}/", root_n.trim_end_matches('/'))) {
-        Some(rel) => Some(rel.to_string()),
-        None => {
-            warn(format!("env file {raw} is outside the project; not readable yet"));
-            None
-        }
-    }
-}
-
 /// Env files in order, then the config's `env`, then the adapter's. Later wins in the shell.
 pub fn env_for(cfg: &RunConfig, project: &Project, spec_env: Vec<(String, Word)>) -> Vec<(String, Word)> {
-    let p = platform::current();
     let root = project.root().unwrap_or_default();
-    let vars = VarCtx { workspace_folder: root.clone(), cwd: p.join(&root, cfg.project_path()), platform: p };
+    let vars = env_files::vars_for(cfg, &root);
     let mut out = Vec::new();
     for file in cfg.env_files() {
-        let Some(rel) = env_file_path(&file, &vars, &root) else { continue };
-        match project.read_file(&rel) {
+        // Never probes: a file outside the project comes from the cache a start filled.
+        match env_files::read_cached(project, &file, &vars, &root) {
             // Values are literal: dotenv files are not expanded (as `parseDotEnv` in the TS code).
             Ok(text) => out.extend(parse_dotenv(&text).into_iter().map(|(k, v)| (k, Word::lit(&v)))),
             Err(e) => log(openidea_plugin::LogLevel::Warn, &format!("env file {file} skipped: {e}")),
@@ -181,6 +151,7 @@ pub fn execution_list(project: &Project) -> Vec<PluginExecutionConfiguration> {
 mod tests {
     use super::*;
     use crate::util::platform::set_for_test;
+    use crate::util::shell::Seg;
     use openidea_plugin::mock::MockHost;
     use serde_json::json;
 
@@ -444,17 +415,20 @@ mod tests {
     }
 
     #[test]
-    fn env_file_needing_expansion_or_outside_is_skipped_with_log() {
+    fn env_file_needing_expansion_or_outside_is_skipped_until_read_by_a_start() {
         let (h, p) = setup();
         h.add_file(".env", "A=1\n");
         let mut c = cc("a", "env");
-        c["envFiles"] = json!(["${userHome}/.env", "${env:X}/.env", "/etc/x.env", ".env"]);
+        c["envFiles"] = json!(["${userHome}/.env", "${env:X}/.env", "/etc/x.env", "../x.env", ".env"]);
         set_for_test(Platform::Mac);
+        crate::util::calls::reset();
         let env = env_for(&cfg_with(c), &p, vec![]);
         assert_eq!(env.len(), 1);
+        assert_eq!(crate::util::calls::count("run_command"), 0);
         let logs: Vec<String> = h.logs().into_iter().map(|(_, m)| m).collect();
-        assert!(logs.iter().any(|m| m.contains("${userHome}/.env") && m.contains("expansion")), "{logs:?}");
-        assert!(logs.iter().any(|m| m.contains("/etc/x.env") && m.contains("outside the project")), "{logs:?}");
+        for f in ["${userHome}/.env", "${env:X}/.env", "/etc/x.env", "../x.env"] {
+            assert!(logs.iter().any(|m| m.contains(f) && m.contains(crate::launch::env_files::NOT_READ_YET)), "{f}: {logs:?}");
+        }
     }
 
     #[test]
