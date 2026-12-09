@@ -73,13 +73,35 @@ There is no `ide.commands`: a plugin-triggered IDE reload deadlocks the host.
 - A file with a syntax error is never overwritten; the tree shows the last good state.
 - External edits to the file are picked up and the tree updates.
 
+## Re-attaching runs after a plugin reload
+
+Every launch script writes a small pid file into the plugin's data folder right before the program
+starts (`launch-<hash>-<id>_pid`): the process id, the process start time and a random value of
+that launch. After the plugin was reloaded, and whenever the Run Configurations window opens, the
+plugin checks each detached run in the background (one short shell call per project):
+
+- The process still runs with the same start time (a reused process id has another one): the row
+  turns green with **Reattached**. Stop ends the process group (TERM, then KILL after 5 s; Windows
+  `taskkill /T`, then `/F`), and Restart stops it and starts it again. The plugin checks such runs
+  every 5 s and clears the row when the process ends (its exit code is not known, so it never shows
+  as failed). The run's output stays in its Run tool window tab; the plugin no longer reads it.
+- Docker: if the container still runs the row is simply green and Stop runs `docker stop`;
+  otherwise the row is cleared.
+- The process is gone, or the pid file belongs to a later launch: the row is cleared.
+
+Limits: runs started before this version have no pid file and stay detached (Docker runs are still
+re-attached). A system without `ps` (Unix) records no start time, so its runs stay detached. When
+OpenIDEA still knows the run (after a crash restart), Stop goes through OpenIDEA as usual. The
+Windows variant is covered by tests only; it has not been checked on a real Windows machine yet.
+
 ## Known limitations
 
 - OpenIDEA lists configurations when it reloads its run configurations. A configuration you just
   created or edited and start before that reload gets a hint: run **Reload Run Configurations**
   (Find Action) and start it again, or press **Run in Terminal** to run it in a Terminal tab now.
-- Runs started from the tree can only be stopped while the plugin has not been reloaded since;
-  after a reload they show as detached.
+- A plugin reload (update, disable/enable, a crash) makes OpenIDEA forget the plugin's runs, so
+  they show as detached first. The plugin then re-attaches them (see below). Runs it cannot
+  re-attach stay detached: stop them with the Run tool window's Stop button, then **Forget** them.
 - Env files outside the project are read when the configuration starts; HTTP request assert scripts
   are not run (a notice says so); a configured Quarkus debug port is ignored.
 - Windows: environment values are not escaped for MSVCRT argument parsing, and `${env:ProgramFiles(x86)}`

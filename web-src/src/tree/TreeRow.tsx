@@ -22,6 +22,10 @@ const STATE_GLYPH: Record<Phase, { glyph: string; className: string }> = {
 };
 
 function RowIcon({ node, dark }: { node: TreeNode; dark: boolean }) {
+  if (node.state === "running" && node.reattached) {
+    // Re-attached to a process that survived a plugin reload (the VS Code tree's green plug).
+    return <Glyph name="plug" className="state-running tone-success" />;
+  }
   if (node.state) {
     const s = STATE_GLYPH[node.state];
     return <Glyph name={s.glyph} className={`state-${node.state} ${s.className}`} />;

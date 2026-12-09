@@ -5,6 +5,7 @@ use openidea_plugin::{Error, Event, EventKind, LogLevel, Project, RunOutputEvent
 
 use super::config_cache;
 use super::ready;
+use super::reattach;
 use super::unlisted;
 use super::state::{self, RunPhase, RunRecord, RunState, TAIL_MAX, now_ms};
 use crate::caps;
@@ -67,6 +68,7 @@ pub fn start(project: &Project, config_id: &str) -> Result<String, String> {
 
     let mut rec = RunRecord::new(config_id, &ide_id, RunPhase::Preparing);
     rec.kind = cfg.kind().to_string();
+    rec.launch_nonce = state::new_nonce();
     st.upsert(rec);
     st.save();
     let ctx = LaunchCtx {
@@ -86,6 +88,13 @@ pub fn start(project: &Project, config_id: &str) -> Result<String, String> {
         }
     };
     let cfg = prepared.as_ref().unwrap_or(cfg);
+    if cfg.kind() == "docker" {
+        // The container this run attaches to (after the auto-relink), for a later re-attach.
+        if let Some(r) = st.get_mut(config_id) {
+            r.container = cfg.opt_str("containerId").trim().to_string();
+        }
+        st.save();
+    }
     env_files::prefetch(project, cfg, &root);
     if let Err(e) = write_script(cfg, &ide_id, &ctx, false) {
         st.remove(config_id);
@@ -179,16 +188,30 @@ pub fn run_in_terminal(project: &Project, config_id: &str) -> Result<String, Str
         platform: p,
     };
     env_files::prefetch(project, cfg, &root);
-    let script = write_script(cfg, &ide_id, &ctx, false)?;
-    let title: String = cfg.name().chars().map(|c| if c.is_control() { ' ' } else { c }).take(200).collect();
-    let title = if title.trim().is_empty() { ide_id.clone() } else { title };
-    let cmd = Command::new(p.shell_program()).args(p.launcher_args(&script));
-    let op = open_terminal(&terminal_key(&ide_id), &title, &cmd).map_err(|e| e.to_string())?;
+    // The record (with the launch nonce the script writes into the pid file) comes first.
     let mut rec = RunRecord::new(config_id, &ide_id, RunPhase::Running);
     rec.kind = cfg.kind().to_string();
-    rec.op_id = op.clone();
     rec.terminal = true;
+    rec.launch_nonce = state::new_nonce();
     st.upsert(rec);
+    st.save();
+    let opened = write_script(cfg, &ide_id, &ctx, false).and_then(|script| {
+        let title: String = cfg.name().chars().map(|c| if c.is_control() { ' ' } else { c }).take(200).collect();
+        let title = if title.trim().is_empty() { ide_id.clone() } else { title };
+        let cmd = Command::new(p.shell_program()).args(p.launcher_args(&script));
+        open_terminal(&terminal_key(&ide_id), &title, &cmd).map_err(|e| e.to_string())
+    });
+    let op = match opened {
+        Ok(op) => op,
+        Err(e) => {
+            st.remove(config_id);
+            st.save();
+            return Err(e);
+        }
+    };
+    if let Some(r) = st.get_mut(config_id) {
+        r.op_id = op.clone();
+    }
     st.save();
     arm_heartbeat();
     Ok(op)
@@ -276,10 +299,37 @@ pub fn stop(project: &Project, config_id: &str) -> Result<(), String> {
                     r.before_stop = Some(r.phase);
                 }
                 r.phase = RunPhase::Stopping;
+                // The host still has the run (a crash restart, not a reload): it reports the exit.
+                r.control = None;
             }
             st.save();
             if let Err(e) = host::schedule(&stop_timer(&root, config_id), STOP_TIMEOUT_MS) {
                 log(LogLevel::Warn, &format!("stop timeout timer: {e}"));
+            }
+            Ok(())
+        }
+        Err(e) if matches!(e, Error::NotFound(_) | Error::Invalid(_)) && rec.control.is_some() => {
+            // A re-attached run: the plugin stops it itself.
+            let control = rec.control.clone().unwrap_or(state::Control::Docker { id: String::new() });
+            match reattach::stop_controlled(project, &config_name(project, config_id), &control)? {
+                true => {
+                    host::cancel_schedule(&stop_timer(&root, config_id));
+                    st.remove(config_id);
+                    st.save();
+                }
+                false => {
+                    if let Some(r) = st.get_mut(config_id) {
+                        if r.phase != RunPhase::Stopping {
+                            r.before_stop = Some(r.phase);
+                        }
+                        r.phase = RunPhase::Stopping;
+                    }
+                    st.save();
+                    if let Err(e) = host::schedule(&stop_timer(&root, config_id), STOP_TIMEOUT_MS) {
+                        log(LogLevel::Warn, &format!("stop timeout timer: {e}"));
+                    }
+                    reattach::schedule_poll(&root);
+                }
             }
             Ok(())
         }
@@ -394,6 +444,7 @@ pub fn on_event(event: &Event) {
         Event::Timer(id) if id == HEARTBEAT_TIMER => heartbeat(),
         Event::Timer(id) if id.starts_with("orch:") => super::orchestrator::on_timer(id),
         Event::Timer(id) if id.starts_with(STOP_TIMER_PREFIX) => stop_timed_out(id),
+        Event::Timer(id) if id.starts_with(reattach::CHECK_PREFIX) || id.starts_with(reattach::POLL_PREFIX) => reattach::on_timer(id),
         Event::Other { kind, .. } if kind == "run-started" => match event.run_started() {
             Some(e) => {
                 run_started(&e.id, &e.config);
@@ -463,7 +514,7 @@ fn run_output(e: &RunOutputEvent) {
     }
     let Some((project, mut st, cfg_id)) = locate_output(&e.run_id, e.config_id.as_deref()) else { return };
     let Some(rec) = st.get_mut(&cfg_id) else { return };
-    if rec.is_detached() && rec.op_id == e.run_id {
+    if (rec.is_detached() || rec.control.is_some()) && rec.op_id == e.run_id {
         heal(rec, &e.run_id);
         st.save();
         return;
@@ -513,11 +564,15 @@ fn run_output(e: &RunOutputEvent) {
     }
 }
 
-/// The host just named the operation of a `Detached` record: it still tracks the run (the instance
-/// was restarted after a crash, not reloaded), so the plugin controls it again.
+/// The host just named the operation of a `Detached` or re-attached record: it still tracks the
+/// run (the instance was restarted after a crash, not reloaded), so the plugin controls it through
+/// the host again.
 fn heal(r: &mut RunRecord, op_id: &str) {
-    if r.is_detached() && !op_id.is_empty() && r.op_id == op_id {
-        r.phase = RunPhase::Running;
+    if (r.is_detached() || r.control.is_some()) && !op_id.is_empty() && r.op_id == op_id {
+        if r.is_detached() {
+            r.phase = RunPhase::Running;
+        }
+        r.control = None;
         r.instance_id = state::instance_id();
     }
 }
@@ -652,10 +707,14 @@ pub fn on_activate() {
             log(LogLevel::Info, &format!("run of {} belongs to an earlier plugin instance; detached", r.config_id));
             r.phase = RunPhase::Detached;
             r.restart_pending = false;
+            // Re-attached by an earlier instance: checked again like any detached run.
+            r.control = None;
         }
         if st != before {
             st.save();
         }
+        // Liveness is checked by a timer, never here (activation must stay cheap).
+        reattach::schedule_check(&root);
     }
     let any = projects.iter().any(|p| p.root().is_ok_and(|r| !RunState::load(&r).records.is_empty()));
     if any {

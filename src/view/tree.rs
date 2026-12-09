@@ -158,6 +158,9 @@ pub(crate) fn is_active(rec: &RunRecord) -> bool {
 /// The row's description: the phase's, except that a failed HTTP request shows its status class
 /// (`4xx`; any other failure is `Failed`, as the VS Code tree's response flash).
 fn row_description(rec: &RunRecord) -> Option<String> {
+    if rec.phase == RunPhase::Running && rec.is_reattached() {
+        return Some("Reattached".to_string());
+    }
     if rec.phase == RunPhase::Failed && rec.kind == "http-request" && rec.http_status.is_some_and(|s| (400..500).contains(&s)) {
         return Some("4xx".to_string());
     }
@@ -169,6 +172,9 @@ fn phase_name(phase: RunPhase) -> Value {
 }
 
 fn state_line(rec: &RunRecord) -> String {
+    if rec.phase == RunPhase::Running && rec.is_reattached() {
+        return "Reattached to a process that was running before the plugin was reloaded. Live output isn't linked to the plugin; Stop will end the process.".into();
+    }
     match rec.phase {
         RunPhase::Preparing => "Preparing (writing the launch script)…".into(),
         RunPhase::Starting => "Starting…".into(),
@@ -199,6 +205,8 @@ struct Row<'a> {
     tooltip: Option<String>,
     icon: &'a str,
     state: Option<RunPhase>,
+    /// Running, re-attached by pid after a reload (the VS Code tree's "Reattached" plug).
+    reattached: bool,
     parent: Option<&'a str>,
     children: bool,
     expanded_default: bool,
@@ -234,6 +242,9 @@ impl Builder<'_> {
         m.insert("icon".into(), json!(row.icon));
         if let Some(p) = row.state {
             m.insert("state".into(), phase_name(p));
+        }
+        if row.reattached {
+            m.insert("reattached".into(), json!(true));
         }
         if let Some(p) = row.parent {
             m.insert("parent".into(), json!(p));
@@ -277,6 +288,7 @@ impl Builder<'_> {
             tooltip: Some(tip),
             icon: &icon,
             state: rec.map(|r| r.phase),
+            reattached: rec.is_some_and(|r| r.phase == RunPhase::Running && r.is_reattached()),
             parent,
             children: !cfg.depends_on().is_empty(),
             expanded_default: false,
@@ -308,6 +320,7 @@ impl Builder<'_> {
                 tooltip: None,
                 icon: "warning",
                 state: None,
+                reattached: false,
                 parent: Some(parent),
                 children: false,
                 expanded_default: false,
@@ -355,6 +368,7 @@ impl Builder<'_> {
                 tooltip: Some(tip),
                 icon: &icon,
                 state: rec.map(|r| r.phase),
+                reattached: rec.is_some_and(|r| r.phase == RunPhase::Running && r.is_reattached()),
                 children: recurse,
                 actions: if active || rec.is_some_and(RunRecord::is_detached) { &["stop"] } else { &["run"] },
                 ..base
@@ -386,6 +400,7 @@ impl Builder<'_> {
             tooltip: Some(tip),
             icon: "folder",
             state: None,
+            reattached: false,
             parent,
             children: !subs.is_empty() || !members.is_empty(),
             expanded_default: true,
@@ -444,6 +459,7 @@ fn rows(project: &Project, file: &RunFile, runs: &RunState, expansion: &BTreeMap
             tooltip: None,
             icon: brand_of_type(kind),
             state: None,
+            reattached: false,
             parent: None,
             children: true,
             expanded_default: true,
@@ -468,6 +484,7 @@ fn rows(project: &Project, file: &RunFile, runs: &RunState, expansion: &BTreeMap
             tooltip: Some(format!("{}\n\n{}", inv.reason, first_chars(&raw_text, 400))),
             icon: "warning",
             state: None,
+            reattached: false,
             parent: None,
             children: false,
             expanded_default: false,

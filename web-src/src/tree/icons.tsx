@@ -21,6 +21,7 @@ export function Glyph({ name, className }: { name: string; className?: string })
     <span
       className={className ? `glyph ${className}` : "glyph"}
       aria-hidden="true"
+      data-glyph={name}
       dangerouslySetInnerHTML={{ __html: glyphs[`./icons/actions/${name}.svg`] ?? "" }}
     />
   );

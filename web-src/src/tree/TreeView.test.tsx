@@ -167,6 +167,19 @@ describe("TreeView", () => {
     expect(sent()).toContainEqual({ cmd: "action", action: "forget", key: "cfg:1" });
   });
 
+  it("reattached_row_shows_the_green_plug", () => {
+    render(<TreeView />);
+    deliver(model([
+      node({ key: "cfg:1", label: "API", state: "running", reattached: true, description: "Reattached", actions: ["restart", "stop", "edit", "clone", "delete"] }),
+      node({ key: "cfg:2", label: "DB", state: "running", actions: ["restart", "stop", "edit", "clone", "delete"] }),
+    ]));
+    const api = row("API");
+    expect(within(api).getByText("Reattached")).toBeTruthy();
+    const glyph = api.querySelector(".state-running.tone-success");
+    expect(glyph?.getAttribute("data-glyph")).toBe("plug");
+    expect(row("DB").querySelector(".state-running.tone-success")?.getAttribute("data-glyph")).toBe("play");
+  });
+
   it("stop_all_hidden_when_nothing_running", () => {
     render(<TreeView />);
     deliver(sample);

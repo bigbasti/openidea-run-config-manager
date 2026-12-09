@@ -4,6 +4,7 @@ pub mod config_cache;
 pub mod controller;
 pub mod orchestrator;
 pub mod ready;
+pub mod reattach;
 pub mod unlisted;
 pub mod state;
 

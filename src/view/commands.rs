@@ -124,6 +124,8 @@ pub fn on_tree_message(msg: &Value, ctx: &Invocation) -> Result<(), Error> {
     let outcome = match text("cmd") {
         "ready" => {
             post_tree(&project, true);
+            // Detached runs are checked for re-attach by a timer (the page never waits for a probe).
+            crate::runs::reattach::schedule_check(&project.root()?);
             return Ok(());
         }
         "action" => action(&project, text("action"), text("key")),

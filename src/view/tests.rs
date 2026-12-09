@@ -1046,3 +1046,55 @@ fn incomplete_auto_created_config_shows_in_the_tree_and_run_reports_the_problem(
     assert!(host.configuration_runs().is_empty(), "nothing was started");
     assert_eq!(keys(&last_tree(&host)), [key], "and the tree is still there");
 }
+
+#[test]
+fn reattached_row_is_green_with_the_reattached_label() {
+    use crate::runs::state::{Control, Proc};
+    let mut parent = cc("p", None);
+    parent["dependsOn"] = json!([{"ref":"rcm:a","delaySeconds":0}]);
+    let (host, _project) = setup(vec![cc("a", None), of_type("d", "docker"), parent]);
+    let mut st = RunState::load(ROOT);
+    let mut a = RunRecord::new("a", "rcm-a", RunPhase::Running);
+    a.op_id = "op-a".into();
+    a.control = Some(Control::Pid { main: Proc { pid: 7, start: "s".into() }, watch: None });
+    let mut d = RunRecord::new("d", "rcm-d", RunPhase::Running);
+    d.op_id = "op-d".into();
+    d.kind = "docker".into();
+    d.control = Some(Control::Docker { id: "c1".into() });
+    st.upsert(a);
+    st.upsert(d);
+    st.save();
+    send(&host, json!({"cmd":"toolbar","id":"refresh"}));
+    let model = last_tree(&host);
+    let n = node(&model, "cfg:a");
+    assert_eq!(n["state"], "running");
+    assert_eq!(n["reattached"], true);
+    assert_eq!(n["description"], "Reattached");
+    assert_eq!(n["actions"], json!(["restart", "stop", "edit", "clone", "delete"]));
+    assert!(n["tooltip"].as_str().unwrap().contains("Reattached to a process"), "{n}");
+    assert_eq!(model["anyRunning"], true);
+    assert_eq!(node(&model, "dep:p:0")["description"], "custom-command \u{b7} running");
+    // A container that runs is simply running.
+    let d = node(&model, "cfg:d");
+    assert_eq!(d["state"], "running");
+    assert!(d.get("reattached").is_none() && d.get("description").is_none(), "{d}");
+}
+
+#[test]
+fn ready_schedules_the_reattach_check_without_probing() {
+    let (host, _project) = setup(vec![cc("a", None)]);
+    let mut st = RunState::load(ROOT);
+    let mut a = RunRecord::new("a", "rcm-a", RunPhase::Detached);
+    a.op_id = "op-a".into();
+    a.launch_nonce = "n".into();
+    st.upsert(a);
+    st.save();
+    host.add_external_file(&crate::launch::scripts::pid_path(ROOT, "rcm-a").unwrap(), "pid=7\nstart=s\nnonce=n\n");
+    crate::util::calls::reset();
+    send(&host, json!({"cmd":"ready"}));
+    send(&host, json!({"cmd":"toolbar","id":"refresh"}));
+    assert!(host.process_runs().is_empty());
+    assert_eq!(crate::util::calls::count("run_command") + crate::util::calls::count("start"), 0);
+    assert!(host.timers().contains_key(&crate::runs::reattach::check_timer(ROOT)), "{:?}", host.timers());
+    assert_eq!(RunState::load(ROOT).get("a").unwrap().phase, RunPhase::Detached, "checked later, by the timer");
+}

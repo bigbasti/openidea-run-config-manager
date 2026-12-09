@@ -71,9 +71,9 @@ impl Plugin for Main {
 }
 
 /// What of a project's run state the tree shows (the output tail is not part of it).
-fn run_signature(project: &Project) -> Vec<(String, runs::RunPhase, Option<i32>)> {
+fn run_signature(project: &Project) -> Vec<(String, runs::RunPhase, Option<i32>, bool)> {
     let root = project.root().unwrap_or_default();
-    runs::RunState::load(&root).records.into_iter().map(|r| (r.config_id, r.phase, r.exit_status)).collect()
+    runs::RunState::load(&root).records.into_iter().map(|r| (r.is_reattached(), r)).map(|(re, r)| (r.config_id, r.phase, r.exit_status, re)).collect()
 }
 
 impl Views for Main {

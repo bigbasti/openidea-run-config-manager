@@ -26,6 +26,8 @@ export interface TreeNode {
   /** Brand name (`icons/<brand>.svg`), `folder` or `warning`. */
   icon: string;
   state?: Phase;
+  /** Running, re-attached by pid after a plugin reload ("Reattached", plug glyph). */
+  reattached?: boolean;
   parent?: string;
   children: boolean;
   /** Present when `children`: the persisted expand state. */
