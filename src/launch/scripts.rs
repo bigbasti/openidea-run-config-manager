@@ -59,10 +59,17 @@ fn write_with(project: &Project, cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx,
     } else {
         adapter.launch(cfg, ctx)?
     };
-    let spec = LaunchSpec { env: env_for(cfg, project, spec.env.clone()), ..spec };
     let id = if watch { format!("{ide_id}.watch") } else { ide_id.to_string() };
-    let text = render_script(&spec, cfg.name(), ctx.platform);
-    let path = script_path(&ctx.root, &id, ctx.platform).map_err(|e| e.to_string())?;
+    write_spec(project, cfg, &id, spec, cfg.name(), ctx)
+}
+
+/// Writes `spec` (with the env files and `env` of `cfg` in front of the spec's own env) as the
+/// script `launch-<fnv(root)>-<file_id>.<sh|ps1>` and returns its path. `title` is the script's
+/// first comment.
+pub fn write_spec(project: &Project, cfg: &RunConfig, file_id: &str, spec: LaunchSpec, title: &str, ctx: &LaunchCtx) -> Result<String, String> {
+    let spec = LaunchSpec { env: env_for(cfg, project, spec.env.clone()), ..spec };
+    let text = render_script(&spec, title, ctx.platform);
+    let path = script_path(&ctx.root, file_id, ctx.platform).map_err(|e| e.to_string())?;
     if ctx.platform.is_windows() {
         host::fs::write_bytes(&path, text.as_bytes())
     } else {

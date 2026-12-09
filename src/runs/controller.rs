@@ -138,7 +138,7 @@ pub fn terminal_key(ide_id: &str) -> String {
     format!("rcm:{ide_id}")
 }
 
-fn open_terminal(key: &str, title: &str, cmd: &Command) -> Result<String, Error> {
+pub(crate) fn open_terminal(key: &str, title: &str, cmd: &Command) -> Result<String, Error> {
     #[cfg(test)]
     crate::util::calls::record_terminal((key.into(), title.into(), cmd.program.clone(), cmd.args.clone()));
     host::open_terminal_session(key, title, cmd)

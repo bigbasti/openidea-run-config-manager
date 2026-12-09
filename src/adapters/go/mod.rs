@@ -29,7 +29,7 @@ const BUILD_ROOT_FIELD: &str = "typeOptions.buildRoot";
 const LAUNCH_MODES: [&str; 5] = ["run", "test", "build", "install", "custom"];
 
 /// `replace(/[/\\]$/, '')`: one trailing separator.
-fn without_trailing_sep(mut w: Word) -> Word {
+pub(crate) fn without_trailing_sep(mut w: Word) -> Word {
     if let Some(Seg::Lit(l)) = w.0.last_mut() {
         if l.ends_with(['/', '\\']) {
             l.pop();

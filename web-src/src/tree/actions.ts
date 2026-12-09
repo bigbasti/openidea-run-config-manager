@@ -46,7 +46,8 @@ export interface MenuEntry {
 
 /**
  * Right-click menu of a row: the `view/item/context` groups of the VS Code extension (sorted by group
- * id as VS Code shows them), without debug, monitoring and the npm/python/go quick actions.
+ * id as VS Code shows them), without debug and monitoring. The `2_build` group is the node's
+ * `buildActions` (Maven / Gradle / npm / pip / go quick actions, computed by the plugin).
  */
 export function menuFor(node: TreeNode): MenuEntry[][] {
   switch (node.kind) {

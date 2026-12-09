@@ -128,6 +128,29 @@ describe("TreeView", () => {
     expect(sent()).toContainEqual({ cmd: "action", action: "run-in-terminal", key: "cfg:1" });
   });
 
+  it("context_menu_shows_build_section", () => {
+    render(<TreeView />);
+    const build = [
+      { id: "gradle.clean", label: "Gradle: Clean" },
+      { id: "gradle.build", label: "Gradle: Build (assemble)" },
+      { id: "gradle.test", label: "Gradle: Test" },
+    ];
+    deliver(model([node({ key: "cfg:1", label: "API", state: "running", actions: ["restart", "stop", "edit", "clone", "delete"], buildActions: build })]));
+    fireEvent.contextMenu(row("API"));
+    let menu = screen.getByRole("menu");
+    // Entries sit between Restart and Edit, in their own separated section.
+    expect(Array.from(menu.children).map((c) => (c.getAttribute("role") === "separator" ? "|" : c.textContent))).toEqual([
+      "Stop", "Restart", "|", "Gradle: Clean", "Gradle: Build (assemble)", "Gradle: Test", "|", "Edit", "Clone", "Delete", "|", "Add to Group…",
+    ]);
+    fireEvent.click(within(menu).getByText("Gradle: Test"));
+    expect(sent()).toContainEqual({ cmd: "action", action: "build:gradle.test", key: "cfg:1" });
+    // No build actions: no empty section, no double separator.
+    deliver(model([node({ key: "cfg:2", label: "Plain" })]));
+    fireEvent.contextMenu(row("Plain"));
+    menu = screen.getByRole("menu");
+    expect(within(menu).getAllByRole("separator")).toHaveLength(2);
+  });
+
   it("detached_row_offers_stop_and_forget", () => {
     render(<TreeView />);
     const description = "May be detached \u2014 if Stop doesn't work, use the Run tool window";

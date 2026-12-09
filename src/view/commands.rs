@@ -197,9 +197,11 @@ pub fn run_command(command: &str, ctx: &Invocation, input: Option<&str>) -> Resu
 
 fn action(project: &Project, action: &str, key: &str) -> Result<(), String> {
     let t = target(project, key);
-    if action.starts_with("build:") {
-        not_yet("Quick build actions");
-        return Ok(());
+    if let Some(build) = action.strip_prefix("build:") {
+        return match t {
+            Target::Config(id) => crate::build_actions::run_action(&id, build, project),
+            _ => Ok(()),
+        };
     }
     match (action, t) {
         ("run", Target::Config(id)) => runs::start_with_deps(project, &id).map(|_| ()),

@@ -7,6 +7,7 @@ use openidea_plugin::{
 };
 
 pub mod adapters;
+pub mod build_actions;
 pub mod caps;
 pub mod launch;
 pub mod runs;

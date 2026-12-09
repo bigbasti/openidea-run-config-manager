@@ -822,6 +822,50 @@ fn start_listing_and_tree_never_probe_or_run_ide_actions() {
     }
     assert_eq!(host.configuration_runs().iter().filter(|r| !r.1.ends_with(".watch")).count(), 28);
     assert_eq!(reloads.get(), 0, "no execute_command");
+    // The tree carries the build menus, and the quick build actions probe nothing either (the
+    // Python ones only look for the manifests in the project).
+    crate::util::calls::reset();
+    crate::view::push_tree(&project);
+    let model = last_tree(&host);
+    assert_eq!(node(&model, "cfg:m")["buildActions"][0], json!({"id":"maven.clean","label":"Maven: Clean"}));
+    assert_eq!(node(&model, "cfg:gr")["buildActions"].as_array().unwrap().len(), 4);
+    assert_eq!(node(&model, "cfg:dk")["buildActions"], json!([]));
+    host.add_file("api/requirements.txt", "flask\n");
+    for (id, a) in [("m", "maven.build"), ("g", "gradle.test"), ("jm", "maven.clean"), ("qg", "gradle.clean"), ("tg", "gradle.build"), ("ps", "python.upgrade"), ("pc", "python.freeze"), ("gr", "go.test"), ("gb", "go.modTidy")] {
+        action(&host, &format!("build:{a}"), &format!("cfg:{id}"));
+    }
+    for call in ["run_command", "start", "find_files", "sdks"] {
+        assert_eq!(crate::util::calls::count(call), 0, "build actions: {call}");
+    }
+    assert_eq!(crate::util::calls::terminals().len(), 9);
+    assert_eq!(reloads.get(), 0, "no execute_command");
+    assert!(errors(&host).is_empty(), "{:?}", errors(&host));
+}
+
+#[test]
+fn tree_node_carries_build_actions() {
+    let mut npm = of_type("n", "npm");
+    npm["typeOptions"] = json!({"scriptName":"start","packageManager":"pnpm","nodePath":""});
+    npm["projectPath"] = json!("web");
+    let (host, project) = setup(vec![cc("a", None), npm]);
+    let m = tree_model(&project);
+    assert_eq!(node(&m, "cfg:a")["buildActions"], json!([]));
+    assert_eq!(
+        node(&m, "cfg:n")["buildActions"],
+        json!([{"id":"npm.install","label":"npm: Install"},{"id":"npm.update","label":"npm: Update"},{"id":"npm.prune","label":"npm: Prune"}])
+    );
+    // A click opens the terminal tab; the second click focuses the same session.
+    action(&host, "build:npm.install", "cfg:n");
+    action(&host, "build:npm.install", "cfg:n");
+    assert!(errors(&host).is_empty(), "{:?}", errors(&host));
+    let t = crate::util::calls::terminals();
+    assert_eq!(t.len(), 2);
+    assert_eq!((t[0].0.as_str(), t[0].1.as_str()), ("action:rcm-n:npm.install", "Cfg n \u{b7} pnpm install"));
+    assert_eq!(t[0].0, t[1].0);
+    // A build action of a configuration without it is reported, not run.
+    action(&host, "build:maven.clean", "cfg:a");
+    assert_eq!(errors(&host).len(), 1);
+    assert_eq!(crate::util::calls::terminals().len(), 2);
 }
 
 // ---- stuck records (fix round: empty op ids, Invalid from stop_run) ----

@@ -27,7 +27,7 @@ const NODE_FIELD: &str = "typeOptions.nodePath";
 
 /// `<node install>/bin` (Unix) or the install itself (Windows: `node.exe` is at the root).
 /// A leading `~` is the user's home; `${VAR}`s stay environment references.
-fn node_bin_dir(node_path: &str, vars: &VarCtx) -> Word {
+pub(crate) fn node_bin_dir(node_path: &str, vars: &VarCtx) -> Word {
     let p = vars.platform;
     let mut segs: Vec<Seg> = Vec::new();
     match node_path.strip_prefix('~') {

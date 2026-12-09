@@ -203,6 +203,7 @@ struct Row<'a> {
     children: bool,
     expanded_default: bool,
     actions: &'a [&'a str],
+    build_actions: Vec<crate::build_actions::BuildAction>,
 }
 
 struct Builder<'a> {
@@ -247,7 +248,7 @@ impl Builder<'_> {
             m.insert("expanded".into(), json!(expanded));
         }
         m.insert("actions".into(), json!(row.actions));
-        m.insert("buildActions".into(), json!([]));
+        m.insert("buildActions".into(), json!(row.build_actions.iter().map(|b| json!({"id": b.id, "label": b.label})).collect::<Vec<_>>()));
         self.nodes.push(Value::Object(m));
     }
 
@@ -286,6 +287,7 @@ impl Builder<'_> {
             } else {
                 IDLE
             },
+            build_actions: crate::build_actions::actions_for(cfg, self.project),
         });
         let mut seen = HashSet::from([cfg.id().to_string()]);
         self.deps(cfg, &key, &format!("dep:{}:", cfg.id()), 1, &mut seen);
@@ -310,6 +312,7 @@ impl Builder<'_> {
                 children: false,
                 expanded_default: false,
                 actions: &[],
+                build_actions: vec![],
             };
             let Some(id) = dep.reference.strip_prefix("rcm:") else {
                 self.push(Row {
@@ -387,6 +390,7 @@ impl Builder<'_> {
             children: !subs.is_empty() || !members.is_empty(),
             expanded_default: true,
             actions: &["add-item", "run-group-sequential"],
+            build_actions: vec![],
         });
         for sub in subs {
             self.group(all, &sub, Some(&key));
@@ -444,6 +448,7 @@ fn rows(project: &Project, file: &RunFile, runs: &RunState, expansion: &BTreeMap
             children: true,
             expanded_default: true,
             actions: &[],
+            build_actions: vec![],
         });
         for cfg in bucket {
             b.config(cfg, Some(&key));
@@ -467,6 +472,7 @@ fn rows(project: &Project, file: &RunFile, runs: &RunState, expansion: &BTreeMap
             children: false,
             expanded_default: false,
             actions: &["fix", "open", "edit", "delete"],
+            build_actions: vec![],
         });
     }
     let groups = file.groups();
