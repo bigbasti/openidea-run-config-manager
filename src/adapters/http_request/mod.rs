@@ -24,7 +24,7 @@ use crate::editor::{EditorActions, EditorSession};
 use crate::launch::{LaunchCtx, LaunchSpec};
 use crate::model::RunConfig;
 use crate::util::platform::{self, Platform};
-use crate::util::shell::Word;
+use crate::util::shell::{command_line, Seg, Word};
 use crate::vars::VarCtx;
 
 pub mod curl;
@@ -111,16 +111,20 @@ impl Adapter for HttpRequest {
         }
         // A helper script: the curl config file of the secrets, the OAuth token step and/or the
         // note about the assert script.
-        let line = |args: &[Word]| args.iter().map(|a| a.render_arg(p)).collect::<Vec<_>>().join(" ");
-        let request_line = line(&built.request);
-        let token_line = built.token.as_deref().map(line);
+        // `curl [-K <config file>] args…`, quoted like every command line of a script.
+        let line = |args: &[Word], config: &[(&'static str, Word)]| {
+            let mut all = if config.is_empty() { Vec::new() } else { vec![Word::lit("-K"), Word(vec![Seg::Env(CONFIG_VAR.into())])] };
+            all.extend(args.iter().cloned());
+            command_line(p, &Word::lit(&curl_program), &all)
+        };
+        let request_line = line(&built.request, &built.request_config);
+        let token_line = built.token.as_deref().map(|t| line(t, &built.token_config));
         let w = Word::lit;
         let dir = openidea_plugin::host::fs::plugin_dir().map_err(|e| format!("plugin directory: {e}"))?;
         let sep = if dir.contains('\\') { '\\' } else { '/' };
         let base = format!("{dir}{sep}launch-{}-{}_http", crate::util::hash::fnv1a64_hex(&ctx.root), ctx.ide_id);
         let var = curl::TOKEN_VAR;
         let note = Word::lit(ASSERT_NOTICE).render(p);
-        let k = |entries: &[(&'static str, Word)]| if entries.is_empty() { String::new() } else { CONFIG_FLAG.to_string() };
         if p.is_windows() {
             let file = format!("{base}.ps1");
             let mut lines = vec!["$PSNativeCommandArgumentPassing = 'Legacy'".to_string()];
@@ -135,7 +139,7 @@ impl Adapter for HttpRequest {
             if let Some(token_line) = &token_line {
                 lines.extend(ps_write_config(&built.token_config));
                 lines.extend([
-                    format!("$resp = (& {curl_program}{} {token_line} | Out-String)", k(&built.token_config)),
+                    format!("$resp = ({token_line} | Out-String)"),
                     "if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE } else {".to_string(),
                     "$tok = $null".to_string(),
                     "try { $tok = ($resp | ConvertFrom-Json).access_token } catch { }".to_string(),
@@ -144,13 +148,13 @@ impl Adapter for HttpRequest {
                 ]);
             }
             lines.extend(ps_write_config(&built.request_config));
-            lines.extend([format!("& {curl_program}{} {request_line}", k(&built.request_config)), "$code = $LASTEXITCODE".to_string()]);
+            lines.extend([request_line.clone(), "$code = $LASTEXITCODE".to_string()]);
             if token_line.is_some() {
                 lines.extend(["}".to_string(), "}".to_string()]);
             }
             lines.extend([
                 "} finally {".to_string(),
-                "if ($rcmCfg) { Remove-Item -LiteralPath $rcmCfg -Force -ErrorAction SilentlyContinue }".to_string(),
+                format!("if ($env:{CONFIG_VAR}) {{ Remove-Item -LiteralPath $env:{CONFIG_VAR} -Force -ErrorAction SilentlyContinue }}"),
                 "}".to_string(),
                 "if ($null -eq $code) { exit 1 }".to_string(),
                 "exit $code".to_string(),
@@ -170,19 +174,18 @@ impl Adapter for HttpRequest {
             if let Some(token_line) = &token_line {
                 text.push_str(&sh_write_config(&built.token_config));
                 text.push_str(&format!(
-                    "resp=$({curl_program}{} {token_line}) || exit $?\n\
+                    "resp=$({token_line}) || exit $?\n\
                      {var}=$(printf '%s' \"$resp\" | tr -d '\\r\\n' | sed -n 's/.*\"access_token\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p')\n\
                      [ -n \"${var}\" ] || {{ echo 'OAuth: the token response has no access_token.' >&2; exit 1; }}\n\
-                     export {var}\n",
-                    k(&built.token_config)
+                     export {var}\n"
                 ));
             }
             if secrets {
                 // Not `exec`: the shell stays to remove the config file when curl is done.
                 text.push_str(&sh_write_config(&built.request_config));
-                text.push_str(&format!("{curl_program}{} {request_line}\nexit $?\n", k(&built.request_config)));
+                text.push_str(&format!("{request_line}\nexit $?\n"));
             } else {
-                text.push_str(&format!("exec {curl_program} {request_line}\n"));
+                text.push_str(&format!("exec {request_line}\n"));
             }
             Ok(LaunchSpec { cwd, env: vec![], path_prepend: vec![], program: w("sh"), args: vec![w(&file)], files: vec![(file, text)], on_exit: None })
         }
@@ -195,8 +198,8 @@ impl Adapter for HttpRequest {
 
 // ---- the curl config file of a run's secrets ----
 
-/// curl's option that reads the config file the helper wrote.
-const CONFIG_FLAG: &str = r#" -K "$rcmCfg""#;
+/// The helper's variable with the path of the curl config file (passed to curl as `-K`).
+const CONFIG_VAR: &str = "RCM_CURL_CFG";
 
 /// sh: the config file lives next to the helper (`<plugin_dir>/launch-…_http.cfg`, a directory
 /// only the user can open), is created with mode 0600 (`umask 077`) and removed when the helper
@@ -204,8 +207,8 @@ const CONFIG_FLAG: &str = r#" -K "$rcmCfg""#;
 /// `printf '%s'` (never as an argument of curl) and quoted for curl's config syntax: `\` and `"`
 /// escaped, CR/LF dropped (they would start a new option).
 const SH_CONFIG_PRELUDE: &str = "umask 077\n\
-rcmCfg=\"${0%.sh}.cfg\"\n\
-trap 'rm -f \"$rcmCfg\"' EXIT\n\
+RCM_CURL_CFG=\"${0%.sh}.cfg\"\n\
+trap 'rm -f \"$RCM_CURL_CFG\"' EXIT\n\
 trap 'exit 130' INT\n\
 trap 'exit 143' TERM\n\
 rcm_cq() { printf '%s' \"$1\" | tr -d '\\r\\n' | sed -e 's/\\\\/\\\\\\\\/g' -e 's/\"/\\\\\"/g'; }\n";
@@ -220,7 +223,7 @@ fn sh_write_config(entries: &[(&'static str, Word)]) -> String {
     for (option, value) in entries {
         out.push_str(&format!("printf '%s = \"%s\"\\n' {option} \"$(rcm_cq {})\"\n", value.render(p)));
     }
-    out.push_str("} > \"$rcmCfg\" || exit 1\n");
+    out.push_str("} > \"$RCM_CURL_CFG\" || exit 1\n");
     out
 }
 
@@ -228,7 +231,7 @@ fn sh_write_config(entries: &[(&'static str, Word)]) -> String {
 /// (owner-only ACL), removed in `finally`; values quoted for curl like on sh.
 fn ps_config_prelude() -> Vec<String> {
     vec![
-        "$rcmCfg = [IO.Path]::ChangeExtension($PSCommandPath, '.cfg')".to_string(),
+        "$env:RCM_CURL_CFG = [IO.Path]::ChangeExtension($PSCommandPath, '.cfg')".to_string(),
         "function RcmCq([string]$v) { (($v -replace \"[`r`n]\", '') -replace '\\\\', '\\\\') -replace '\"', '\\\"' }".to_string(),
     ]
 }
@@ -240,7 +243,7 @@ fn ps_write_config(entries: &[(&'static str, Word)]) -> Vec<String> {
     }
     let p = Platform::Windows;
     let lines: Vec<String> = entries.iter().map(|(option, value)| format!("('{option} = \"' + (RcmCq {}) + '\"')", value.render(p))).collect();
-    vec![format!("[IO.File]::WriteAllLines($rcmCfg, [string[]]@({}))", lines.join(", "))]
+    vec![format!("[IO.File]::WriteAllLines($env:RCM_CURL_CFG, [string[]]@({}))", lines.join(", "))]
 }
 
 // ---- editor messages ----

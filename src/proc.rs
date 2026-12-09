@@ -53,6 +53,17 @@ fn spawn(project: &Project, cmd: &Command) -> Result<Box<dyn Running>, Error> {
 /// Runs `script` through the platform shell (as `probe::run_script` does) under `task`, killing it
 /// after `cap_ms`. A non-zero exit is not an error (inspect `status`).
 pub fn run_script_watched(project: &Project, script: &str, task: &Task, cap_ms: u64) -> Result<ProcessOutput, WatchError> {
+    watch(project, script, Some(task), cap_ms)
+}
+
+/// Like [`run_script_watched`] without a progress task (nothing shows in the status bar): for a
+/// short periodic probe that must never run into the host's call deadline, however long the
+/// program hangs. Keep `cap_ms` to a few seconds.
+pub fn run_script_capped(project: &Project, script: &str, cap_ms: u64) -> Result<ProcessOutput, WatchError> {
+    watch(project, script, None, cap_ms)
+}
+
+fn watch(project: &Project, script: &str, task: Option<&Task>, cap_ms: u64) -> Result<ProcessOutput, WatchError> {
     let p = platform::current();
     let cmd = Command::new(p.shell_program()).args(p.probe_args(script.trim_start_matches('\u{feff}')));
     let started = now_ms();
@@ -73,10 +84,12 @@ pub fn run_script_watched(project: &Project, script: &str, task: &Task, cap_ms: 
             return Ok(ProcessOutput { status: (status != -1).then_some(status), stdout, stderr });
         }
         let elapsed = now_ms().saturating_sub(started);
-        task.report(0, None, Some(&format!("{}s", elapsed / 1000)));
-        if task.is_cancelled() {
-            let _ = child.kill();
-            return Err(WatchError::Cancelled);
+        if let Some(task) = task {
+            task.report(0, None, Some(&format!("{}s", elapsed / 1000)));
+            if task.is_cancelled() {
+                let _ = child.kill();
+                return Err(WatchError::Cancelled);
+            }
         }
         if elapsed >= cap_ms {
             let _ = child.kill();

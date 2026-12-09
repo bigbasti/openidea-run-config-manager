@@ -257,6 +257,25 @@ fn a_killed_docker_run_on_windows_stops_the_container() {
     assert_eq!(seen.borrow().len(), n);
 }
 
+/// M7: a hung `docker inspect` in the quiet exit poll is killed after a few seconds (so it never
+/// runs into the host's call deadline) and counts as no answer, not as a miss.
+#[test]
+fn a_hung_docker_poll_is_capped_and_is_not_a_miss() {
+    let (host, _) = setup();
+    docker_record("");
+    answer(&host, "sh", |s| if s.contains("inspect") { "k0=true\n".into() } else { String::new() });
+    fire(&host, CHECK_TIMER);
+    assert_eq!(rec("d").unwrap().control, Some(Control::Docker { id: "c1".into() }));
+    state::set_now_for_test(1_000_000);
+    let killed = crate::proc::test::hanging(1_000, "");
+    fire(&host, POLL_TIMER);
+    fire(&host, POLL_TIMER);
+    assert!(killed.get(), "the docker call was capped");
+    let r = rec("d").expect("still tracked");
+    assert_eq!(r.poll_misses, 0, "no answer is not a miss");
+    assert!(host.timers().contains_key(POLL_TIMER), "polling goes on");
+}
+
 #[test]
 fn a_stopped_or_missing_container_is_dropped() {
     for out in ["k0=false\n", "k0=\n"] {

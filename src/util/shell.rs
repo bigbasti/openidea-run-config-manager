@@ -85,6 +85,16 @@ impl Word {
     }
 }
 
+/// `program args…` as one command line of the platform shell, each word quoted as a native
+/// argument. PowerShell needs the call operator (`& `) to run a quoted program name. The one
+/// place that builds such lines (probes, Docker calls, curl in the HTTP helper).
+pub fn command_line(p: Platform, program: &Word, args: &[Word]) -> String {
+    let mut parts = vec![program.render_arg(p)];
+    parts.extend(args.iter().map(|a| a.render_arg(p)));
+    let line = parts.join(" ");
+    if p.is_windows() { format!("& {line}") } else { line }
+}
+
 fn valid_env_name(n: &str) -> bool {
     let mut cs = n.chars();
     matches!(cs.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')

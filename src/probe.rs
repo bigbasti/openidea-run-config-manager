@@ -32,12 +32,13 @@ pub fn run(project: &Project, program: &str, args: &[&str]) -> Result<ProcessOut
 /// The script [`run`] sends: `program args…` quoted for the platform shell. For callers that run
 /// it themselves under a watched process (`proc::run_script_watched`).
 pub fn line(program: &str, args: &[&str]) -> String {
-    let p = platform::current();
-    let mut parts = vec![Word::lit(program).render_arg(p)];
-    parts.extend(args.iter().map(|a| Word::lit(a).render_arg(p)));
-    let line = parts.join(" ");
-    // PowerShell needs the call operator to run a quoted program name.
-    if p.is_windows() { format!("& {line}") } else { line }
+    line_on(platform::current(), program, args)
+}
+
+/// [`line`] for platform `p`.
+pub fn line_on(p: platform::Platform, program: &str, args: &[&str]) -> String {
+    let args: Vec<Word> = args.iter().map(|a| Word::lit(a)).collect();
+    crate::util::shell::command_line(p, &Word::lit(program), &args)
 }
 
 /// Runs a rendered launch script (`launch::render_script`) through the platform shell and returns

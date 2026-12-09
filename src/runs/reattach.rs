@@ -17,7 +17,9 @@
 //! are one per plugin (they sweep every open project), so they count twice against the host's
 //! limit of 16 pending timers however many projects are open. Stop terminates the
 //! process group (then KILL after 5 s), or runs `docker stop`. Everything that runs a process
-//! runs inside `host::begin_task`; the listing and the tree never probe.
+//! runs inside `host::begin_task`, except the exit poll (ruling R23: no status-bar flash every
+//! 10 s): its pid probes are one sub-second plain call, and each Docker probe is a child process
+//! capped at a few seconds. The listing and the tree never probe.
 
 use std::collections::HashMap;
 
@@ -26,7 +28,7 @@ use openidea_plugin::{host, LogLevel, Project};
 use super::state::{self, Control, Proc, RunPhase, RunRecord, RunState};
 use crate::launch::scripts::pid_path;
 use crate::probe;
-use crate::proc::run_script_watched;
+use crate::proc::{run_script_capped, run_script_watched};
 use crate::store::{ConfigStore, Loaded};
 use crate::util::platform::{self, Platform};
 use crate::util::shell::Word;
@@ -41,6 +43,8 @@ pub const POLL_EVERY_MS: u32 = 10_000;
 const CHECK_CAP_MS: u64 = 10_000;
 /// TERM, up to 5 s of waiting, KILL.
 const KILL_CAP_MS: u64 = 20_000;
+/// One Docker probe of the quiet exit poll.
+const DOCKER_POLL_CAP_MS: u64 = 5_000;
 /// `docker stop` waits up to 10 s for the container before it kills it.
 const DOCKER_STOP_CAP_MS: u64 = 30_000;
 
@@ -121,16 +125,20 @@ pub enum Probe {
 
 /// `docker args…` as one quoted command line of `p` (PowerShell: with the call operator).
 fn docker_line(args: &[&str], p: Platform) -> String {
-    let mut parts = vec![Word::lit("docker").render_arg(p)];
-    parts.extend(args.iter().map(|a| Word::lit(a).render_arg(p)));
-    let line = parts.join(" ");
-    if p.is_windows() { format!("& {line}") } else { line }
+    probe::line_on(p, "docker", args)
 }
 
 /// One line `k<i>=<answer>` per probe.
 pub fn probe_script(probes: &[Probe], p: Platform) -> String {
+    let indexed: Vec<(usize, Probe)> = probes.iter().cloned().enumerate().collect();
+    probe_script_at(&indexed, p)
+}
+
+/// [`probe_script`] for probes that keep their index in a larger batch.
+fn probe_script_at(probes: &[(usize, Probe)], p: Platform) -> String {
     let mut out = Vec::new();
-    for (i, pr) in probes.iter().enumerate() {
+    for (i, pr) in probes {
+        let i = *i;
         out.push(match (pr, p.is_windows()) {
             (Probe::Start(pid), false) => format!("echo \"k{i}=$(LC_ALL=C TZ=UTC0 ps -o lstart= -p {pid} 2>/dev/null)\""),
             (Probe::Start(pid), true) => format!(
@@ -170,16 +178,36 @@ fn ask(project: &Project, probes: &[Probe], title: &str) -> Option<HashMap<usize
     }
 }
 
-/// The exit poll's probe: one plain sub-second shell call (no progress task, so the status bar
-/// does not flash every 10 s), bounded by the host's call deadline.
-fn ask_quiet(project: &Project, probes: &[Probe]) -> Option<HashMap<usize, String>> {
-    match probe::run_script(project, &probe_script(probes, platform::current())) {
-        Ok(out) => Some(parse_answers(&out.stdout)),
-        Err(e) => {
-            log(LogLevel::Warn, &format!("checking re-attached runs: {e}"));
-            None
+/// The exit poll's probes, without a progress task (the status bar must not flash every 10 s):
+/// the pid probes as one plain sub-second shell call; each Docker probe as its own child process
+/// killed after [`DOCKER_POLL_CAP_MS`], so a hung Docker daemon can never run the call into the
+/// host's deadline. A probe that got no answer in time is left out of the answers and listed in
+/// the second set (unknown, not a miss). `None` when the pid probes could not run.
+fn ask_quiet(project: &Project, probes: &[Probe]) -> Option<(HashMap<usize, String>, std::collections::HashSet<usize>)> {
+    let p = platform::current();
+    let mut answers = HashMap::new();
+    let mut unknown = std::collections::HashSet::new();
+    let pids: Vec<(usize, Probe)> = probes.iter().cloned().enumerate().filter(|(_, pr)| matches!(pr, Probe::Start(_))).collect();
+    if !pids.is_empty() {
+        let script = probe_script_at(&pids, p);
+        match probe::run_script(project, &script) {
+            Ok(out) => answers.extend(parse_answers(&out.stdout)),
+            Err(e) => {
+                log(LogLevel::Warn, &format!("checking re-attached runs: {e}"));
+                return None;
+            }
         }
     }
+    for (i, pr) in probes.iter().enumerate().filter(|(_, pr)| matches!(pr, Probe::Docker(_))) {
+        match run_script_capped(project, &probe_script_at(&[(i, pr.clone())], p), DOCKER_POLL_CAP_MS) {
+            Ok(out) => answers.extend(parse_answers(&out.stdout)),
+            Err(e) => {
+                log(LogLevel::Warn, &format!("checking a re-attached container: {e:?}"));
+                unknown.insert(i);
+            }
+        }
+    }
+    Some((answers, unknown))
 }
 
 fn alive(answers: &HashMap<usize, String>, i: usize, proc: &Proc) -> bool {
@@ -313,7 +341,7 @@ pub fn poll_now(project: &Project, root: &str) {
     if watched.is_empty() {
         return;
     }
-    let Some(answers) = ask_quiet(project, &probes) else {
+    let Some((answers, unknown)) = ask_quiet(project, &probes) else {
         schedule_poll(root);
         return;
     };
@@ -322,6 +350,9 @@ pub fn poll_now(project: &Project, root: &str) {
     let mut st = RunState::load(root);
     let before = st.clone();
     for (id, c, at) in watched {
+        if unknown.contains(&at) {
+            continue;
+        }
         let up = match &c {
             Control::Pid { main, .. } => alive(&answers, at, main),
             Control::Docker { .. } => running(&answers, at),

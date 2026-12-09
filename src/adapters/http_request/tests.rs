@@ -321,7 +321,7 @@ fn variable_references_become_shell_expansions_in_the_launch_script() {
         .launch(&cfg(json!({"authKind": "bearer", "authBearer": {"token": "${env:TOK}"}, "url": "${workspaceFolder}/x"})), &ctx_for(Platform::Mac))
         .unwrap();
     let text = &s.files[0].1;
-    assert!(text.contains("curl -K \"$rcmCfg\" '-sS' '-i' '/ws/x'"), "{text}");
+    assert!(text.contains("'curl' '-K' \"${RCM_CURL_CFG}\" '-sS' '-i' '/ws/x'"), "{text}");
     assert!(text.contains("\"$(rcm_cq 'Authorization: Bearer '\"${TOK}\")\""), "{text}");
 }
 
@@ -348,13 +348,14 @@ fn secrets_never_reach_curl_arguments() {
             let curl_lines: Vec<&str> = text.lines().filter(|l| l.contains("curl")).collect();
             assert!(!curl_lines.is_empty(), "{text}");
             for l in &curl_lines {
-                assert!(!l.contains("SECRET") && !l.contains(&b64("u:pw-SECRET")) && l.contains("-K \"$rcmCfg\""), "{p:?} {c}: {l}");
+                let k = if p.is_windows() { "'-K' \"$env:RCM_CURL_CFG\"" } else { "'-K' \"${RCM_CURL_CFG}\"" };
+                assert!(!l.contains("SECRET") && !l.contains(&b64("u:pw-SECRET")) && l.contains(k), "{p:?} {c}: {l}");
             }
             if p.is_windows() {
-                assert!(text.contains("$rcmCfg = [IO.Path]::ChangeExtension($PSCommandPath, '.cfg')") && text.contains("Remove-Item -LiteralPath $rcmCfg"), "{text}");
+                assert!(text.contains("$env:RCM_CURL_CFG = [IO.Path]::ChangeExtension($PSCommandPath, '.cfg')") && text.contains("Remove-Item -LiteralPath $env:RCM_CURL_CFG"), "{text}");
             } else {
                 let umask = text.find("umask 077").unwrap();
-                assert!(umask < text.find("> \"$rcmCfg\"").unwrap() && text.contains("trap 'rm -f \"$rcmCfg\"' EXIT"), "{text}");
+                assert!(umask < text.find("> \"$RCM_CURL_CFG\"").unwrap() && text.contains("trap 'rm -f \"$RCM_CURL_CFG\"' EXIT"), "{text}");
             }
         }
     }
@@ -378,20 +379,20 @@ fn oauth_runs_a_helper_script() {
     assert_eq!((s.program.clone(), s.args.clone()), (Word::lit("sh"), vec![Word::lit(&file)]));
     let text = &s.files[0].1;
     assert_eq!(s.files[0].0, file);
-    assert!(text.contains("\nresp=$(curl -K \"$rcmCfg\" '-sS' '--fail' '-X' 'POST' 'https://auth.example.com/token' "), "{text}");
+    assert!(text.contains("\nresp=$('curl' '-K' \"${RCM_CURL_CFG}\" '-sS' '--fail' '-X' 'POST' 'https://auth.example.com/token' "), "{text}");
     assert!(text.contains("'--basic'") && text.contains("printf '%s = \"%s\"\\n' user \"$(rcm_cq 'id:'\"${SECRET}\")\""), "{text}");
     assert!(text.contains("export RCM_OAUTH_TOKEN\n{\n"), "{text}");
     assert!(text.contains("\"$(rcm_cq 'Authorization: Bearer '\"${RCM_OAUTH_TOKEN}\")\""), "{text}");
-    assert!(text.ends_with("curl -K \"$rcmCfg\" '-sS' '-i' 'https://example.com/api' '-L' '--max-redirs' '5' '--max-time' '30'\nexit $?\n"), "{text}");
+    assert!(text.ends_with("'curl' '-K' \"${RCM_CURL_CFG}\" '-sS' '-i' 'https://example.com/api' '-L' '--max-redirs' '5' '--max-time' '30'\nexit $?\n"), "{text}");
 
     let s = HttpRequest.launch(&c, &ctx_for(Platform::Windows)).unwrap();
     let file = plugin_file(".ps1", "C:\\ws");
     assert_eq!(s.program, Word::lit("powershell"));
     assert_eq!(s.args, ["-NoProfile", "-NonInteractive", "-File", file.as_str()].map(Word::lit));
     let text = &s.files[0].1;
-    assert!(text.contains("$resp = (& curl.exe -K \"$rcmCfg\" '-sS' '--fail' '-X' 'POST' 'https://auth.example.com/token' "), "{text}");
+    assert!(text.contains("$resp = (& 'curl.exe' '-K' \"$env:RCM_CURL_CFG\" '-sS' '--fail' '-X' 'POST' 'https://auth.example.com/token' "), "{text}");
     assert!(text.contains("ConvertFrom-Json") && text.contains("$env:RCM_OAUTH_TOKEN = $tok"), "{text}");
-    assert!(text.contains("& curl.exe -K \"$rcmCfg\" '-sS' '-i'") && text.ends_with("exit $code\r\n"), "{text}");
+    assert!(text.contains("& 'curl.exe' '-K' \"$env:RCM_CURL_CFG\" '-sS' '-i'") && text.ends_with("exit $code\r\n"), "{text}");
     assert!(text.contains("(RcmCq ('id:' + $env:SECRET))"), "{text}");
     assert!(text.contains("(RcmCq ('Authorization: Bearer ' + $env:RCM_OAUTH_TOKEN))"), "{text}");
 }
@@ -403,11 +404,11 @@ fn a_stored_assert_script_is_announced_in_the_console() {
     let s = HttpRequest.launch(&c, &ctx_for(Platform::Mac)).unwrap();
     assert_eq!(s.program, Word::lit("sh"));
     let text = &s.files[0].1;
-    assert!(text.starts_with("#!/bin/sh\nprintf '%s\\n' 'Assert scripts aren'\\''t run in OpenIDEA yet \u{2014} this request passes on any 2xx.'\nexec curl '-sS' '-i' "), "{text}");
+    assert!(text.starts_with("#!/bin/sh\nprintf '%s\\n' 'Assert scripts aren'\\''t run in OpenIDEA yet \u{2014} this request passes on any 2xx.'\nexec 'curl' '-sS' '-i' "), "{text}");
     let s = HttpRequest.launch(&c, &ctx_for(Platform::Windows)).unwrap();
     assert_eq!(s.program, Word::lit("powershell"));
     let text = &s.files[0].1;
-    assert!(text.contains("Write-Host 'Assert scripts aren''t run") && text.contains("& curl.exe '-sS' '-i' ") && !text.contains("ConvertFrom-Json"), "{text}");
+    assert!(text.contains("Write-Host 'Assert scripts aren''t run") && text.contains("& 'curl.exe' '-sS' '-i' ") && !text.contains("ConvertFrom-Json"), "{text}");
     // Both together: notice first, then the token step.
     let mut o = oauth(json!({}));
     o["assertScript"] = json!("x");
