@@ -3,7 +3,7 @@
 use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
 use openidea_plugin::{
     host, register_plugin, Context, Error, Event, ExecutionConfigurations, Invocation, LogLevel, Plugin,
-    PluginExecutionConfiguration, Project,
+    PluginExecutionConfiguration,
 };
 
 pub mod adapters;
@@ -36,31 +36,37 @@ impl Plugin for Main {
     }
 
     fn handle_events(&mut self, events: &[Event], ctx: &Invocation) {
-        let projects = host::projects().unwrap_or_default();
-        let before: Vec<_> = projects.iter().map(run_signature).collect();
+        // Which project's run state the events save is tracked as they are handled: a batch of
+        // output chunks that changes nothing reads no project list and pushes nothing.
+        let _ = runs::state::take_saved();
         let mut changed_files: Vec<String> = Vec::new();
+        let mut all_changed = false;
         for e in events {
             match e {
                 Event::Timer(id) if id == editor::SLOW_TIMER => editor::on_timer(),
                 Event::FilesChanged(batch) => match batch.project.clone().or_else(|| ctx.project().and_then(|p| p.root().ok())) {
                     Some(root) => changed_files.push(root),
-                    None => changed_files.extend(projects.iter().filter_map(|p| p.root().ok())),
+                    None => all_changed = true,
                 },
                 other => runs::on_event(other),
             }
+        }
+        let saved = runs::state::take_saved();
+        if saved.is_empty() && changed_files.is_empty() && !all_changed {
+            return;
         }
         // `post_view_message` goes to the invocation's window when it has one, else to every window
         // (each page keeps only its own root's tree). With a window, only its project's tree is
         // pushed: another project's tree would land in the wrong window and be dropped there, so
         // that project's window catches up on its own next event, action or `ready`.
         let scope = ctx.project().and_then(|p| p.root().ok());
-        for (p, sig) in projects.iter().zip(before) {
+        for p in host::projects().unwrap_or_default() {
             let root = p.root().unwrap_or_default();
             if scope.as_ref().is_some_and(|s| *s != root) {
                 continue;
             }
-            if changed_files.contains(&root) || run_signature(p) != sig {
-                view::push_tree(p);
+            if all_changed || changed_files.contains(&root) || (saved.contains(&root) && view::tree::tree_outdated(&root)) {
+                view::push_tree(&p);
             }
         }
     }
@@ -68,12 +74,6 @@ impl Plugin for Main {
     fn run_command(&mut self, command: &str, ctx: &Invocation, input: Option<&str>) -> Result<Option<String>, Error> {
         view::commands::run_command(command, ctx, input)
     }
-}
-
-/// What of a project's run state the tree shows (the output tail is not part of it).
-fn run_signature(project: &Project) -> Vec<(String, runs::RunPhase, Option<i32>, bool)> {
-    let root = project.root().unwrap_or_default();
-    runs::RunState::load(&root).records.into_iter().map(|r| (r.is_reattached(), r)).map(|(re, r)| (r.config_id, r.phase, r.exit_status, re)).collect()
 }
 
 impl Views for Main {

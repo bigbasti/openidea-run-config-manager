@@ -1,9 +1,24 @@
 //! Output patterns that tell when a run is ready, failed or rebuilding.
 //! Port of `src/services/readyPatterns.ts`; JS flags `i`/`m` become `(?i)`/`(?m)`.
 
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
 use regex::Regex;
 
 use crate::model::RunConfig;
+
+/// The kinds that have patterns of some sort (every other kind has none).
+const KINDS: [&str; 10] = ["spring-boot", "tomcat", "quarkus", "go", "npm", "python", "http-request", "java", "maven-goal", "gradle-task"];
+
+/// Each set is compiled once per plugin instance (the run-output hot path reads them per chunk).
+fn cached(table: &'static LazyLock<HashMap<&'static str, Vec<Regex>>>, kind: &str) -> &'static [Regex] {
+    table.get(kind).map_or(&[], Vec::as_slice)
+}
+
+static READY: LazyLock<HashMap<&'static str, Vec<Regex>>> = LazyLock::new(|| KINDS.iter().map(|k| (*k, build_ready(k))).collect());
+static FAILURE: LazyLock<HashMap<&'static str, Vec<Regex>>> = LazyLock::new(|| KINDS.iter().map(|k| (*k, build_failure(k))).collect());
+static REBUILD: LazyLock<HashMap<&'static str, Vec<Regex>>> = LazyLock::new(|| KINDS.iter().map(|k| (*k, build_rebuild(k))).collect());
 
 fn compile(sources: &[&str]) -> Vec<Regex> {
     sources.iter().map(|s| Regex::new(s).expect("built-in pattern")).collect()
@@ -20,7 +35,11 @@ fn with_build_failures(own: &[&str]) -> Vec<Regex> {
 
 /// Patterns whose first match signals that the app finished starting. Types without a universal
 /// marker (java, maven-goal, gradle-task, custom-command, ...) have none.
-pub fn ready_for(kind: &str) -> Vec<Regex> {
+pub fn ready_for(kind: &str) -> &'static [Regex] {
+    cached(&READY, kind)
+}
+
+fn build_ready(kind: &str) -> Vec<Regex> {
     match kind {
         "spring-boot" => compile(&[
             r"Started [\w$.]+ in [\d.]+ seconds",
@@ -108,7 +127,11 @@ pub fn scan_http(text: &str, status: &mut Option<u16>, in_headers: &mut bool) ->
 }
 
 /// Patterns whose first match signals that startup failed.
-pub fn failure_for(kind: &str) -> Vec<Regex> {
+pub fn failure_for(kind: &str) -> &'static [Regex] {
+    cached(&FAILURE, kind)
+}
+
+fn build_failure(kind: &str) -> Vec<Regex> {
     match kind {
         "spring-boot" => with_build_failures(&[
             r"APPLICATION FAILED TO START",
@@ -168,7 +191,11 @@ pub fn failure_for(kind: &str) -> Vec<Regex> {
 }
 
 /// Patterns signalling that a running dev server recompiles after a file change (npm only).
-pub fn rebuild_for(kind: &str) -> Vec<Regex> {
+pub fn rebuild_for(kind: &str) -> &'static [Regex] {
+    cached(&REBUILD, kind)
+}
+
+fn build_rebuild(kind: &str) -> Vec<Regex> {
     match kind {
         "npm" => compile(&[
             r"(?i)Changes detected\.?\s*Rebuilding",
@@ -190,15 +217,15 @@ pub fn rebuild_for(kind: &str) -> Vec<Regex> {
     }
 }
 
-pub fn ready_patterns(cfg: &RunConfig) -> Vec<Regex> {
+pub fn ready_patterns(cfg: &RunConfig) -> &'static [Regex] {
     ready_for(cfg.kind())
 }
 
-pub fn failure_patterns(cfg: &RunConfig) -> Vec<Regex> {
+pub fn failure_patterns(cfg: &RunConfig) -> &'static [Regex] {
     failure_for(cfg.kind())
 }
 
-pub fn rebuild_patterns(cfg: &RunConfig) -> Vec<Regex> {
+pub fn rebuild_patterns(cfg: &RunConfig) -> &'static [Regex] {
     rebuild_for(cfg.kind())
 }
 
@@ -219,6 +246,24 @@ mod tests {
     }
     fn rebuild(text: &str) -> bool {
         signals(text, &rebuild_for("npm"))
+    }
+
+    /// I3: the sets are compiled once per kind, not per output chunk.
+    #[test]
+    fn pattern_sets_are_compiled_once() {
+        for kind in ["npm", "spring-boot", "python", "http-request"] {
+            assert_eq!(ready_for(kind).as_ptr(), ready_for(kind).as_ptr(), "{kind}");
+        }
+        assert_eq!(failure_for("java").as_ptr(), failure_for("java").as_ptr());
+        assert_eq!(rebuild_for("npm").as_ptr(), rebuild_for("npm").as_ptr());
+    }
+
+    #[test]
+    fn every_kind_with_patterns_is_cached() {
+        for kind in crate::adapters::registry().iter().map(|a| a.kind()) {
+            let any = !build_ready(kind).is_empty() || !build_failure(kind).is_empty() || !build_rebuild(kind).is_empty();
+            assert_eq!(any, KINDS.contains(&kind), "{kind}");
+        }
     }
 
     #[test]

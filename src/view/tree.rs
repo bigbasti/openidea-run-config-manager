@@ -562,5 +562,25 @@ pub(crate) fn post_tree(project: &Project, ready: bool) {
         if st.drop_failed() {
             st.save();
         }
+        POSTED.with(|m| m.borrow_mut().insert(root, signature(&st)));
     }
+}
+
+/// What of a project's run state the tree shows (the output tail is not part of it).
+type Signature = Vec<(String, RunPhase, Option<i32>, bool)>;
+
+fn signature(st: &RunState) -> Signature {
+    st.records.iter().map(|r| (r.config_id.clone(), r.phase, r.exit_status, r.is_reattached())).collect()
+}
+
+thread_local! {
+    /// The run-state signature of each root as of its last posted tree (this instance).
+    static POSTED: std::cell::RefCell<std::collections::HashMap<String, Signature>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// The run state of `root` differs from what its last posted tree showed (or no tree was posted
+/// by this instance yet).
+pub fn tree_outdated(root: &str) -> bool {
+    let now = signature(&RunState::load(root));
+    POSTED.with(|m| m.borrow().get(root) != Some(&now))
 }

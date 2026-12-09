@@ -214,6 +214,17 @@ pub fn write_heartbeat() {
     let _ = storage::set(HEARTBEAT_KEY, &now_ms().to_string());
 }
 
+thread_local! {
+    /// Roots whose run state was saved since the last [`take_saved`] (the event handler pushes
+    /// the tree only for those).
+    static SAVED: std::cell::RefCell<std::collections::BTreeSet<String>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+}
+
+/// The roots saved since the last call (and forgets them).
+pub fn take_saved() -> std::collections::BTreeSet<String> {
+    SAVED.with(|s| std::mem::take(&mut *s.borrow_mut()))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunState {
     root: String,
@@ -231,6 +242,8 @@ impl RunState {
 
     /// Unreadable or malformed storage counts as no runs.
     pub fn load(root: &str) -> Self {
+        #[cfg(test)]
+        crate::util::calls::hit("state_load");
         let records = storage::get(&Self::key(root))
             .ok()
             .flatten()
@@ -244,6 +257,9 @@ impl RunState {
     }
 
     pub fn save(&self) {
+        #[cfg(test)]
+        crate::util::calls::hit("state_save");
+        SAVED.with(|s| s.borrow_mut().insert(self.root.clone()));
         let key = Self::key(&self.root);
         if self.records.is_empty() {
             let _ = storage::delete(&key);

@@ -495,9 +495,15 @@ fn project_of(hash: &str) -> Option<(Project, String)> {
 
 /// Re-examines the chains of every project after a run event.
 pub fn poll_all() {
+    // One key listing tells whether any chain exists at all (the usual case: none).
+    if host::storage::keys("orch/").map_or(true, |k| k.is_empty()) {
+        return;
+    }
     let Ok(projects) = host::projects() else { return };
     for p in projects {
         let Ok(root) = p.root() else { continue };
+        #[cfg(test)]
+        crate::util::calls::hit("orch_poll");
         for mut o in load_all(&root) {
             drive(&p, &root, &mut o);
         }

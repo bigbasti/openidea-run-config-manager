@@ -429,6 +429,16 @@ fn run_events_push_tree_only_on_change() {
     assert_eq!(node(&last_tree(&host), "cfg:a")["state"], "running");
     Main.handle_events(&[Event::Timer("other".into())], &host.invocation());
     assert_eq!(host.view_messages().len(), before + 1);
+    // I3: output that changes nothing shown costs no run-state reads beyond locating the run, and
+    // no tree push.
+    caps::set(&["process:sh".to_string(), "run.output".to_string()]);
+    crate::util::calls::reset();
+    for i in 0..10 {
+        let out = Event::Other { kind: "run-output".into(), data: json!({"runId":op,"configId":"rcm-a","stream":"stdout","text":format!("x{i}\ny")}).to_string() };
+        Main.handle_events(&[out], &host.invocation());
+    }
+    assert!(crate::util::calls::count("state_load") <= 10, "loads: {}", crate::util::calls::count("state_load"));
+    assert_eq!(host.view_messages().len(), before + 1);
 }
 
 #[test]

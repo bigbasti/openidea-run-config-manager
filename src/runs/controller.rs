@@ -468,8 +468,10 @@ pub fn on_event(event: &Event) {
         },
         Event::Other { kind, data } if kind == "run-output" => match serde_json::from_str::<RunOutputEvent>(data) {
             Ok(e) => {
-                run_output(&e);
-                super::orchestrator::poll_all();
+                // Chains only care about phase changes: a chunk that changed nothing polls nothing.
+                if run_output(&e) {
+                    super::orchestrator::poll_all();
+                }
             }
             Err(_) => log(LogLevel::Warn, "ignoring malformed run-output event"),
         },
@@ -477,26 +479,77 @@ pub fn on_event(event: &Event) {
     }
 }
 
-/// The record a `run-output` chunk belongs to: by host run id (the op id, as far as known), else by
-/// IDE config id. `<ide-id>.watch` output never matches a record's IDE id.
-fn locate_output(run_id: &str, config: Option<&str>) -> Option<(Project, RunState, String)> {
+/// Per-instance memory of the run-output hot path (I3): which project a host run id belongs to (so
+/// a chunk reads one project's state, not every project's), and the carried partial line of each
+/// run (persisted only with other changes or every [`TAIL_PERSIST_EVERY`] chunks). A new instance
+/// starts empty and falls back to the full lookup and the persisted tail.
+struct Carried {
+    op_id: String,
+    text: String,
+    chunks: u32,
+}
+
+thread_local! {
+    static OUTPUT_ROOTS: std::cell::RefCell<std::collections::HashMap<String, String>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    static TAILS: std::cell::RefCell<std::collections::HashMap<(String, String), Carried>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// The record of `st` a chunk belongs to: by host run id (the op id, as far as known), else by IDE
+/// config id. `<ide-id>.watch` output never matches a record's IDE id.
+fn output_record(st: &RunState, run_id: &str, config: Option<&str>) -> Option<String> {
+    st.records
+        .iter()
+        .find(|r| !run_id.is_empty() && (r.op_id == run_id || r.run_id.as_deref() == Some(run_id)))
+        .or_else(|| {
+            let c = config?;
+            st.records.iter().find(|r| !r.op_id.is_empty() && ide_matches(c, &r.ide_id))
+        })
+        .map(|r| r.config_id.clone())
+}
+
+/// The project root, state and config id a `run-output` chunk belongs to. A run id seen before
+/// reads only its project's state; otherwise every project is searched once.
+fn locate_output(run_id: &str, config: Option<&str>) -> Option<(String, RunState, String)> {
+    let known = OUTPUT_ROOTS.with(|m| m.borrow().get(run_id).cloned());
+    if let Some(root) = known {
+        let st = RunState::load(&root);
+        if let Some(id) = output_record(&st, run_id, config) {
+            return Some((root, st, id));
+        }
+        OUTPUT_ROOTS.with(|m| m.borrow_mut().remove(run_id));
+    }
     for p in host::projects().ok()? {
-        let st = RunState::load(&p.root().ok()?);
-        let hit = st
-            .records
-            .iter()
-            .find(|r| !run_id.is_empty() && (r.op_id == run_id || r.run_id.as_deref() == Some(run_id)))
-            .or_else(|| {
-                let c = config?;
-                st.records.iter().find(|r| !r.op_id.is_empty() && ide_matches(c, &r.ide_id))
-            })
-            .map(|r| r.config_id.clone());
-        if let Some(id) = hit {
-            return Some((p, st, id));
+        let Ok(root) = p.root() else { continue };
+        let st = RunState::load(&root);
+        if let Some(id) = output_record(&st, run_id, config) {
+            if !run_id.is_empty() {
+                OUTPUT_ROOTS.with(|m| m.borrow_mut().insert(run_id.to_string(), root.clone()));
+            }
+            return Some((root, st, id));
         }
     }
     None
 }
+
+/// The carried partial line of a run of this instance (`None`: use the persisted one).
+fn take_carried(root: &str, cfg_id: &str, op_id: &str) -> Option<Carried> {
+    TAILS.with(|t| t.borrow_mut().remove(&(root.to_string(), cfg_id.to_string()))).filter(|c| c.op_id == op_id)
+}
+
+fn put_carried(root: &str, cfg_id: &str, c: Carried) {
+    TAILS.with(|t| t.borrow_mut().insert((root.to_string(), cfg_id.to_string()), c));
+}
+
+/// The carried partial line of a run as the output scan sees it (memory first, then storage).
+#[cfg(test)]
+pub(crate) fn carried_tail(root: &str, cfg_id: &str) -> String {
+    let rec = RunState::load(root).get(cfg_id).cloned().unwrap();
+    TAILS.with(|t| t.borrow().get(&(root.to_string(), cfg_id.to_string())).filter(|c| c.op_id == rec.op_id).map(|c| c.text.clone())).unwrap_or(rec.tail)
+}
+
+/// The carried partial line of a chatty run is written to storage at most every this many chunks
+/// (and with every other change of the record); in between it lives in memory.
+pub(crate) const TAIL_PERSIST_EVERY: u32 = 32;
 
 /// Keeps at most `TAIL_MAX` bytes of the text after the last newline.
 fn partial_line(text: &str) -> String {
@@ -508,40 +561,57 @@ fn partial_line(text: &str) -> String {
     line[from..].to_string()
 }
 
-fn run_output(e: &RunOutputEvent) {
+/// Scans a chunk of a run's output. `true` when the record's phase changed (chains then re-check).
+fn run_output(e: &RunOutputEvent) -> bool {
     if e.text.is_empty() {
-        return;
+        return false;
     }
-    let Some((project, mut st, cfg_id)) = locate_output(&e.run_id, e.config_id.as_deref()) else { return };
-    let Some(rec) = st.get_mut(&cfg_id) else { return };
+    let Some((root, mut st, cfg_id)) = locate_output(&e.run_id, e.config_id.as_deref()) else { return false };
+    let Some(rec) = st.get_mut(&cfg_id) else { return false };
     if (rec.is_detached() || rec.control.is_some()) && rec.op_id == e.run_id {
         heal(rec, &e.run_id);
         st.save();
-        return;
+        return true;
     }
     // Only a live run is scanned: output flushed after the exit (or in the same batch) must not
     // revive an exited `Failed` record; `Queued`, `Stopping` and the rest are not scanned either.
     if rec.exit_status.is_some() || !matches!(rec.phase, RunPhase::Starting | RunPhase::Running | RunPhase::Rebuilding | RunPhase::Failed) {
-        return;
+        return false;
     }
     // The final response's headers are read: the rest is body, never scanned.
     if rec.http_status_final {
-        return;
+        return false;
     }
-    let text = format!("{}{}", rec.tail, e.text);
-    // Failure beats ready beats rebuild, as in the VS Code extension.
     let phase = rec.phase;
-    let matched = if phase != RunPhase::Failed && ready::signals(&text, &ready::failure_for(&rec.kind)) {
+    let (failure, ready_set, rebuild) = (ready::failure_for(&rec.kind), ready::ready_for(&rec.kind), ready::rebuild_for(&rec.kind));
+    let http = rec.kind == "http-request";
+    let cache_hint = !rec.config_cache_offered && config_cache::applies_to(&rec.kind);
+    // Nothing this chunk could change (a kind without patterns, e.g. custom-command): no work.
+    let scanned = (phase != RunPhase::Failed && !failure.is_empty())
+        || !ready_set.is_empty()
+        || (matches!(phase, RunPhase::Running | RunPhase::Failed) && !rebuild.is_empty())
+        || http
+        || cache_hint;
+    if !scanned {
+        return false;
+    }
+    let (carried, chunks) = match take_carried(&root, &cfg_id, &rec.op_id) {
+        Some(c) => (c.text, c.chunks),
+        None => (rec.tail.clone(), 0),
+    };
+    let text = format!("{carried}{}", e.text);
+    // Failure beats ready beats rebuild, as in the VS Code extension.
+    let matched = if phase != RunPhase::Failed && ready::signals(&text, failure) {
         Some(RunPhase::Failed)
-    } else if ready::signals(&text, &ready::ready_for(&rec.kind)) {
+    } else if ready::signals(&text, ready_set) {
         Some(RunPhase::Running)
-    } else if matches!(phase, RunPhase::Running | RunPhase::Failed) && ready::signals(&text, &ready::rebuild_for(&rec.kind)) {
+    } else if matches!(phase, RunPhase::Running | RunPhase::Failed) && ready::signals(&text, rebuild) {
         Some(RunPhase::Rebuilding)
     } else {
         None
     };
     let before = rec.clone();
-    if rec.kind == "http-request" {
+    if http {
         rec.http_status_final = ready::scan_http(&text, &mut rec.http_status, &mut rec.http_in_headers);
     }
     if let Some(p) = matched {
@@ -551,19 +621,30 @@ fn run_output(e: &RunOutputEvent) {
         }
     }
     // The Gradle configuration cache hint: once per run, whatever else this chunk signals.
-    let offer = !rec.config_cache_offered && config_cache::applies_to(&rec.kind) && config_cache::matches(&text);
+    let offer = cache_hint && config_cache::matches(&text);
     if offer {
         rec.config_cache_offered = true;
     }
     // A consumed match must not fire again from the carried-over line.
     // (An HTTP status is only recorded, so re-reading the partial line is harmless.)
-    rec.tail = if matched.is_some() && rec.kind != "http-request" { String::new() } else { partial_line(&text) };
-    if *rec != before {
+    let tail = if matched.is_some() && !http { String::new() } else { partial_line(&text) };
+    let chunks = chunks + 1;
+    // Storage is written for a real change; the tail alone only every few chunks.
+    let persist = *rec != before || chunks >= TAIL_PERSIST_EVERY;
+    if persist {
+        rec.tail = tail.clone();
+    }
+    let changed_phase = rec.phase != phase;
+    put_carried(&root, &cfg_id, Carried { op_id: rec.op_id.clone(), text: tail, chunks: if persist { 0 } else { chunks } });
+    if persist {
         st.save();
     }
     if offer {
-        config_cache::offer(&project, &cfg_id);
+        if let Some(project) = crate::launch::scripts::project_for(&root) {
+            config_cache::offer(&project, &cfg_id);
+        }
     }
+    changed_phase
 }
 
 /// The host just named the operation of a `Detached` or re-attached record: it still tracks the
@@ -1355,19 +1436,53 @@ mod tests {
         let (_h, _p) = tracked(RunPhase::Starting);
         on_event(&output("r", "rcm-a", "noise\nVITE v5  rea"));
         assert_eq!(phase(), RunPhase::Starting);
-        assert_eq!(RunState::load(ROOT).get("a").unwrap().tail, "VITE v5  rea");
+        assert_eq!(carried_tail(ROOT, "a"), "VITE v5  rea");
         on_event(&output("r", "rcm-a", "dy in 324 ms\n"));
         assert_eq!(phase(), RunPhase::Running);
-        assert_eq!(RunState::load(ROOT).get("a").unwrap().tail, "");
+        assert_eq!(carried_tail(ROOT, "a"), "");
+        assert_eq!(RunState::load(ROOT).get("a").unwrap().tail, "", "persisted with the phase change");
     }
 
     #[test]
     fn tail_is_capped_and_char_safe() {
         let (_h, _p) = tracked(RunPhase::Starting);
         on_event(&output("r", "rcm-a", &"é".repeat(5000)));
-        let tail = RunState::load(ROOT).get("a").unwrap().tail.clone();
+        let tail = carried_tail(ROOT, "a");
         assert!(tail.len() <= state::TAIL_MAX && tail.len() > state::TAIL_MAX - 4);
         assert!(tail.chars().all(|c| c == 'é'));
+    }
+
+    /// I3: a chatty run costs one state read per chunk; the carried tail is persisted only every
+    /// `TAIL_PERSIST_EVERY` chunks (or with a phase change), and chains are not polled.
+    #[test]
+    fn output_hot_path_does_not_write_storage_per_chunk() {
+        let (_h, _p) = tracked(RunPhase::Running);
+        crate::util::calls::reset();
+        for i in 0..50 {
+            on_event(&output("op1", "rcm-a", &format!("line {i}\npartial {i}")));
+        }
+        assert!(crate::util::calls::count("state_save") <= 50 / TAIL_PERSIST_EVERY, "saves: {}", crate::util::calls::count("state_save"));
+        assert!(crate::util::calls::count("state_load") <= 50, "loads: {}", crate::util::calls::count("state_load"));
+        assert_eq!(crate::util::calls::count("orch_poll"), 0, "no chain, no phase change: no poll");
+        assert_eq!(phase(), RunPhase::Running);
+        // The split-chunk match still works with the in-memory tail.
+        on_event(&output("op1", "rcm-a", "\n[vite] page rel"));
+        on_event(&output("op1", "rcm-a", "oad x\n"));
+        assert_eq!(phase(), RunPhase::Rebuilding);
+    }
+
+    #[test]
+    fn output_of_a_kind_without_patterns_is_not_scanned_or_saved() {
+        let (_h, _p) = tracked(RunPhase::Starting);
+        let mut st = RunState::load(ROOT);
+        st.get_mut("a").unwrap().kind = "custom-command".into();
+        st.save();
+        crate::util::calls::reset();
+        for i in 0..10 {
+            on_event(&output("op1", "rcm-a", &format!("partial {i}")));
+        }
+        assert_eq!(crate::util::calls::count("state_save"), 0);
+        assert_eq!(phase(), RunPhase::Starting);
     }
 
     /// I4: output flushed after (or in the same batch as) the exit never revives an exited run.
