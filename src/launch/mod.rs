@@ -66,12 +66,14 @@ pub fn render_script(spec: &LaunchSpec, title: &str, p: Platform) -> String {
         match exit {
             None => {
                 out.push(format!("& {main}"));
+                out.push("if ($null -eq $LASTEXITCODE) { exit 1 }".into());
                 out.push("exit $LASTEXITCODE".into());
             }
             Some(exit) => {
                 out.push("try {".into());
                 out.push(format!("  & {main}"));
                 out.push("  $code = $LASTEXITCODE".into());
+                out.push("  if ($null -eq $code) { $code = 1 }".into());
                 out.push("} finally {".into());
                 out.push(format!("  & {exit}"));
                 out.push("}".into());
@@ -83,8 +85,8 @@ pub fn render_script(spec: &LaunchSpec, title: &str, p: Platform) -> String {
         out.push(format!("# {title}"));
         for (path, content) in &spec.files {
             let dir = path.rsplit_once('/').map_or(".", |(d, _)| if d.is_empty() { "/" } else { d });
-            out.push(format!("mkdir -p {}", Word::lit(dir).render(p)));
-            out.push(format!("printf '%s' {} > {}", Word::lit(content).render(p), Word::lit(path).render(p)));
+            out.push(format!("mkdir -p {} || exit 1", Word::lit(dir).render(p)));
+            out.push(format!("printf '%s' {} > {} || exit 1", Word::lit(content).render(p), Word::lit(path).render(p)));
         }
         out.push(format!("cd {} || exit 1", spec.cwd.render(p)));
         for (k, v) in env {
@@ -98,8 +100,11 @@ pub fn render_script(spec: &LaunchSpec, title: &str, p: Platform) -> String {
         match exit {
             None => out.push(format!("exec {main}")),
             Some(exit) => {
-                out.push(format!("{main} & child=$!"));
-                out.push(format!("trap 'kill \"$child\" 2>/dev/null; {}' TERM INT HUP", exit.replace('\'', "'\\''")));
+                out.push(format!("{main} <&0 & child=$!"));
+                out.push(format!(
+                    "trap 'kill \"$child\" 2>/dev/null; wait \"$child\"; {}; exit 143' TERM INT HUP",
+                    exit.replace('\'', "'\\''")
+                ));
                 out.push("wait \"$child\"; status=$?".into());
                 out.push(exit);
                 out.push("exit $status".into());

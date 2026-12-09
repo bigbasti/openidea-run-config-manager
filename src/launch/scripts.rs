@@ -14,7 +14,7 @@ use crate::model::RunConfig;
 use crate::store::{ConfigStore, Loaded};
 use crate::util::hash::fnv1a64_hex;
 use crate::util::platform::{self, Platform};
-use crate::util::shell::Word;
+use crate::util::shell::{Seg, Word};
 use crate::vars::{VarCtx, resolve};
 
 const MAX_NAME: usize = 128;
@@ -34,6 +34,35 @@ fn project_for(root: &str) -> Option<Project> {
     host::projects().ok()?.into_iter().find(|p| p.root().is_ok_and(|r| r == root))
 }
 
+/// Project-relative path of an env file (relative paths resolve against the workspace root).
+/// `None` (logged) when it needs `${...}` expansion or lies outside the project.
+fn env_file_path(raw: &str, vars: &VarCtx, root: &str) -> Option<String> {
+    let warn = |m: String| log(openidea_plugin::LogLevel::Warn, &m);
+    let mut path = String::new();
+    for seg in resolve(raw, vars).0 {
+        match seg {
+            Seg::Lit(l) => path.push_str(&l),
+            Seg::Env(_) => {
+                warn(format!("env file {raw} needs ${{...}} expansion \u{2014} not supported yet"));
+                return None;
+            }
+        }
+    }
+    let norm = |s: &str| s.replace('\\', "/");
+    let (path, root_n) = (norm(&path), norm(root));
+    let is_abs = path.starts_with('/') || path.as_bytes().get(1) == Some(&b':');
+    if !is_abs {
+        return Some(path);
+    }
+    match path.strip_prefix(&format!("{}/", root_n.trim_end_matches('/'))) {
+        Some(rel) => Some(rel.to_string()),
+        None => {
+            warn(format!("env file {raw} is outside the project; not readable yet"));
+            None
+        }
+    }
+}
+
 /// Env files in order, then the config's `env`, then the adapter's. Later wins in the shell.
 pub fn env_for(cfg: &RunConfig, project: &Project, spec_env: Vec<(String, Word)>) -> Vec<(String, Word)> {
     let p = platform::current();
@@ -41,15 +70,10 @@ pub fn env_for(cfg: &RunConfig, project: &Project, spec_env: Vec<(String, Word)>
     let vars = VarCtx { workspace_folder: root.clone(), cwd: p.join(&root, cfg.project_path()), platform: p };
     let mut out = Vec::new();
     for file in cfg.env_files() {
-        let resolved = resolve(&file, &vars).render(Platform::Linux);
-        let rel = resolved.trim_matches('\'').to_string();
-        let rel = match rel.strip_prefix(&format!("{root}/")).or_else(|| rel.strip_prefix(&format!("{root}\\"))) {
-            Some(r) => r.to_string(),
-            None if rel.starts_with('/') || rel.as_bytes().get(1) == Some(&b':') => rel,
-            None => p.join(cfg.project_path(), &rel).replace('\\', "/"),
-        };
+        let Some(rel) = env_file_path(&file, &vars, &root) else { continue };
         match project.read_file(&rel) {
-            Ok(text) => out.extend(parse_dotenv(&text).into_iter().map(|(k, v)| (k, resolve(&v, &vars)))),
+            // Values are literal: dotenv files are not expanded (as `parseDotEnv` in the TS code).
+            Ok(text) => out.extend(parse_dotenv(&text).into_iter().map(|(k, v)| (k, Word::lit(&v)))),
             Err(e) => log(openidea_plugin::LogLevel::Warn, &format!("env file {file} skipped: {e}")),
         }
     }
@@ -222,7 +246,7 @@ mod tests {
         let mut s = spec();
         s.on_exit = Some((Word::lit("docker"), vec![Word::lit("stop"), Word::lit("a b")]));
         let u = render_script(&s, "T", Platform::Mac);
-        pos(&u, &["'node' 'x.js' & child=$!", "trap 'kill \"$child\" 2>/dev/null; '\\''docker'\\'' '\\''stop'\\'' '\\''a b'\\''' TERM INT HUP", "wait \"$child\"; status=$?", "'docker' 'stop' 'a b'", "exit $status"]);
+        pos(&u, &["'node' 'x.js' <&0 & child=$!", "trap 'kill \"$child\" 2>/dev/null; wait \"$child\"; '\\''docker'\\'' '\\''stop'\\'' '\\''a b'\\''; exit 143' TERM INT HUP", "wait \"$child\"; status=$?", "'docker' 'stop' 'a b'", "exit $status"]);
         assert!(!u.contains("exec"));
         let w = render_script(&s, "T", Platform::Windows);
         pos(&w, &["try {", "& 'node' 'x.js'", "} finally {", "& 'docker' 'stop'", "}"]);
@@ -384,6 +408,10 @@ mod tests {
         ]);
     }
 
+    fn cfg_with(c: serde_json::Value) -> RunConfig {
+        RunConfig::from_value(c).unwrap()
+    }
+
     #[test]
     fn env_files_then_config_env_then_adapter_env() {
         let (h, p) = setup();
@@ -391,12 +419,112 @@ mod tests {
         let mut c = cc("a", "env");
         c["envFiles"] = json!(["a.env", "missing.env"]);
         c["env"] = json!({"B": "2", "H": "${userHome}"});
-        put(&h, vec![c]);
-        let cfg = RunConfig::from_value(serde_json::from_str::<serde_json::Value>(&p.read_file(".vscode/run.json").unwrap()).unwrap()["configurations"][0].clone()).unwrap();
         set_for_test(Platform::Mac);
-        let env = env_for(&cfg, &p, vec![("Z".into(), Word::lit("z"))]);
+        let env = env_for(&cfg_with(c), &p, vec![("Z".into(), Word::lit("z"))]);
         let names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(names, ["A", "B", "B", "H", "Z"]);
-        assert_eq!(env[3].1, Word(vec![crate::util::shell::Seg::Env("HOME".into())]));
+        assert_eq!(env[3].1, Word(vec![Seg::Env("HOME".into())]));
+    }
+
+    #[test]
+    fn env_file_resolves_against_workspace_root() {
+        let (h, p) = setup();
+        h.add_file("backend/.env", "A=1\n");
+        h.add_file("it's/x.env", "B=2\n");
+        h.add_file("y.env", "C=3\n");
+        let mut c = cc("a", "env");
+        c["projectPath"] = json!("backend");
+        c["envFiles"] = json!(["backend/.env", "it's/x.env", "${workspaceFolder}/y.env", "/p/y.env"]);
+        set_for_test(Platform::Mac);
+        let env = env_for(&cfg_with(c), &p, vec![]);
+        let names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(names, ["A", "B", "C", "C"]);
+    }
+
+    #[test]
+    fn env_file_needing_expansion_or_outside_is_skipped_with_log() {
+        let (h, p) = setup();
+        h.add_file(".env", "A=1\n");
+        let mut c = cc("a", "env");
+        c["envFiles"] = json!(["${userHome}/.env", "${env:X}/.env", "/etc/x.env", ".env"]);
+        set_for_test(Platform::Mac);
+        let env = env_for(&cfg_with(c), &p, vec![]);
+        assert_eq!(env.len(), 1);
+        let logs: Vec<String> = h.logs().into_iter().map(|(_, m)| m).collect();
+        assert!(logs.iter().any(|m| m.contains("${userHome}/.env") && m.contains("expansion")), "{logs:?}");
+        assert!(logs.iter().any(|m| m.contains("/etc/x.env") && m.contains("outside the project")), "{logs:?}");
+    }
+
+    #[test]
+    fn env_file_values_are_literal() {
+        let (h, p) = setup();
+        h.add_file("a.env", "A=${HOME}x\n");
+        let mut c = cc("a", "env");
+        c["envFiles"] = json!(["a.env"]);
+        for plat in BOTH {
+            set_for_test(plat);
+            let env = env_for(&cfg_with(c.clone()), &p, vec![]);
+            let mut s = spec();
+            s.env = env;
+            let t = render_script(&s, "T", plat);
+            assert!(t.contains("'${HOME}x'"), "{plat:?}: {t}");
+        }
+        let _ = h;
+    }
+
+    fn run_sh(script: &str, stdin: &str, term_after_ms: Option<u64>) -> (String, Option<i32>) {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let dir = std::env::temp_dir().join(format!("rcm-sh-{}-{}", std::process::id(), script.len()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("s.sh");
+        std::fs::write(&file, script).unwrap();
+        let mut child = Command::new("/bin/sh").arg(&file).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut sin = child.stdin.take().unwrap();
+        sin.write_all(stdin.as_bytes()).unwrap();
+        if let Some(ms) = term_after_ms {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            let _ = Command::new("kill").arg("-TERM").arg(child.id().to_string()).status();
+        }
+        drop(sin);
+        let out = child.wait_with_output().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        (String::from_utf8_lossy(&out.stdout).to_string(), out.status.code())
+    }
+
+    fn exit_spec(main: &[&str]) -> LaunchSpec {
+        let mut s = spec();
+        s.cwd = Word::lit("/tmp");
+        s.env = vec![];
+        s.program = Word::lit(main[0]);
+        s.args = main[1..].iter().map(|a| Word::lit(a)).collect();
+        s.on_exit = Some((Word::lit("echo"), vec![Word::lit("ONEXIT")]));
+        s
+    }
+
+    #[test]
+    fn on_exit_runs_once_on_term() {
+        let script = render_script(&exit_spec(&["sleep", "5"]), "T", Platform::Mac);
+        let (out, code) = run_sh(&script, "", Some(500));
+        assert_eq!(out.matches("ONEXIT").count(), 1, "{out}");
+        assert_eq!(code, Some(143));
+    }
+
+    #[test]
+    fn on_exit_normal_path_and_stdin() {
+        let script = render_script(&exit_spec(&["head", "-n1"]), "T", Platform::Mac);
+        let (out, code) = run_sh(&script, "hello\n", None);
+        assert_eq!(out, "hello\nONEXIT\n");
+        assert_eq!(code, Some(0));
+    }
+
+    #[test]
+    fn windows_missing_program_exits_nonzero() {
+        let t = render_script(&spec(), "T", Platform::Windows);
+        pos(&t, &["& 'node' 'x.js'", "if ($null -eq $LASTEXITCODE) { exit 1 }", "exit $LASTEXITCODE"]);
+        let mut s = spec();
+        s.on_exit = Some((Word::lit("d"), vec![]));
+        assert!(render_script(&s, "T", Platform::Windows).contains("if ($null -eq $code) { $code = 1 }"));
+        assert!(render_script(&files_spec(), "T", Platform::Mac).contains(" || exit 1\n"));
     }
 }
