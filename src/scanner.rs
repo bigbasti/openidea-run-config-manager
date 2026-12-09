@@ -36,9 +36,10 @@ pub struct Scan {
     pub found: Vec<Value>,
     /// `<path> (<type>, already exists)`.
     pub skipped: Vec<String>,
-    /// `<path> (<type>: <what is missing>)`: recognised, but the configuration would not validate
-    /// (e.g. a Java project without a main class); add those by hand.
-    pub unusable: Vec<String>,
+    /// Parallel to `found`: the first validation message of a configuration that still needs
+    /// something (a Java project without a main class, Tomcat without an installation), else `None`.
+    /// Like the VS Code extension, such configurations are still created; the user completes them.
+    pub incomplete: Vec<Option<String>>,
     pub scanned: usize,
     pub total: usize,
     /// Why the scan ended early, in words for the user.
@@ -216,10 +217,7 @@ pub fn scan(project: &Project, base: &str, budget: Duration, task: &host::Task) 
             }
         }
         let errors = crate::model::RunConfig::from_value(cfg.clone()).map(|c| adapter.validate(&c)).unwrap_or_default();
-        if let Some(e) = errors.first() {
-            out.unusable.push(format!("{at} ({}: {})", adapter.kind(), e.message));
-            continue;
-        }
+        out.incomplete.push(errors.first().map(|e| e.message.clone()));
         out.found.push(cfg);
     }
     out

@@ -1022,3 +1022,27 @@ fn listing_and_tree_never_scan_for_modules() {
     send(&host, json!({"cmd":"toolbar","id":"refresh"}));
     assert!(host.tasks().is_empty() && host.process_runs().is_empty(), "scanning only happens on the auto-create command");
 }
+
+#[test]
+fn incomplete_auto_created_config_shows_in_the_tree_and_run_reports_the_problem() {
+    let (host, project) = setup(vec![]);
+    host.add_dir("lib");
+    host.add_file("lib/pom.xml", "<project/>");
+    host.on_process("sh", |args, _| {
+        let out = if args.last().map(String::as_str) == Some("ls -1A -- '/p' 2>/dev/null") { "lib\n" } else { "" };
+        Ok(openidea_plugin::ProcessOutput { status: Some(0), stdout: out.into(), stderr: String::new() })
+    });
+    host.answer_next_prompt(Some(&["/p"]));
+    host.answer_next_prompt(Some(&["0"]));
+    send(&host, json!({"cmd":"toolbar","id":"auto-create"}));
+    let cfgs = file(&project).configs().0;
+    assert_eq!((cfgs.len(), cfgs[0].kind(), cfgs[0].name()), (1, "java", "Lib Java"));
+    let key = format!("cfg:{}", cfgs[0].id());
+    assert_eq!(keys(&last_tree(&host)), [key.clone()], "the tree lists it");
+    host.set_execution_configurations(crate::launch::scripts::execution_list(&project));
+    action(&host, "run", &key);
+    let e = errors(&host).join("\n");
+    assert!(e.contains("Lib Java is incomplete: mainClass is required"), "Run says what is missing: {e}");
+    assert!(host.configuration_runs().is_empty(), "nothing was started");
+    assert_eq!(keys(&last_tree(&host)), [key], "and the tree is still there");
+}

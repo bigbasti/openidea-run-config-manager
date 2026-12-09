@@ -32,8 +32,10 @@ window). It asks for a folder inside the project, scans that folder and its dire
 progress task, and lists what it found; only the entries you tick are written. A folder is claimed
 by the first matching type: Spring Boot, Quarkus, Tomcat (only when a built WAR or exploded app
 exists), Java, npm. Folders that already have a configuration of the same type and path are skipped; a recognised
-project whose configuration would not validate (a Java project without a main class, a Tomcat
-project without an installation) is reported but not offered. New configurations are named like the
+project whose configuration still needs something (a Java project without a main class, a Tomcat
+project without an installation) is offered too, marked "(incomplete: ...)" in the list; the picker
+cannot preselect, so tick only what you want. Open an incomplete configuration with Edit to
+complete it: Run refuses it with the missing field until then. New configurations are named like the
 VS Code extension does (`<Folder> API`, `Quarkus`, `Tomcat`, `Java`, `Web`). Without the process
 capability the child folders come from the project index (folders holding a package.json, pom.xml or
 Gradle build file).

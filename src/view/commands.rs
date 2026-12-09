@@ -476,9 +476,6 @@ fn auto_create(project: &Project) -> Result<(), String> {
     if let Some(why) = &scan.stopped {
         notify(NotificationLevel::Warning, why);
     }
-    if !scan.unusable.is_empty() {
-        notify(NotificationLevel::Info, &format!("Recognised but not offered (add them by hand):\n{}", scan.unusable.join("\n")));
-    }
     if scan.found.is_empty() {
         let mut body = "Auto-create found no recognised modules under the chosen folder.".to_string();
         if !scan.skipped.is_empty() {
@@ -493,7 +490,13 @@ fn auto_create(project: &Project) -> Result<(), String> {
         .enumerate()
         .map(|(i, c)| {
             let path = c["projectPath"].as_str().filter(|p| !p.is_empty()).unwrap_or("(project root)");
-            PickItem::new(&i.to_string(), c["name"].as_str().unwrap_or("")).description(&format!("{} · {path}", crate::model::type_label(c["type"].as_str().unwrap_or(""))))
+            // `PickItem` has no preselection, so incomplete ones are only marked in the label.
+            let name = c["name"].as_str().unwrap_or("");
+            let label = match scan.incomplete.get(i).and_then(Option::as_ref) {
+                Some(why) => format!("{name} (incomplete: {why})"),
+                None => name.to_string(),
+            };
+            PickItem::new(&i.to_string(), &label).description(&format!("{} · {path}", crate::model::type_label(c["type"].as_str().unwrap_or(""))))
         })
         .collect();
     let Some(keys) = host::pick_many("Create run configurations", &items).map_err(prompt_err)? else {

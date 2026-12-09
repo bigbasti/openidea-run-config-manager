@@ -60,6 +60,11 @@ pub fn start(project: &Project, config_id: &str) -> Result<String, String> {
         return Err(adapters::unsupported_message(cfg.kind()));
     };
 
+    // A configuration that still needs something (auto-created ones may) says so instead of failing in the tool.
+    if let Some(e) = adapter.validate(cfg).first() {
+        return Err(format!("{} is incomplete: {}. Open it with Edit to complete it.", cfg.name(), e.message));
+    }
+
     let mut rec = RunRecord::new(config_id, &ide_id, RunPhase::Preparing);
     rec.kind = cfg.kind().to_string();
     st.upsert(rec);

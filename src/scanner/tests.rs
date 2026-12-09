@@ -215,7 +215,7 @@ fn a_war_pom_without_a_built_war_yields_no_java_config() {
     let (_h, p) = setup(&[("shop/pom.xml", "<project><packaging>war</packaging><dependency><artifactId>tomcat-embed-core</artifactId></dependency></project>"), ("shop/build.gradle", "apply plugin: 'war'\ndependencies { providedCompile 'javax.servlet:servlet-api' }")], "shop\n");
     let s = run(&p, "", BUDGET);
     assert!(s.found.is_empty(), "{:?}", names(&s));
-    assert!(s.unusable.is_empty(), "not even recognised as Java: {:?}", s.unusable);
+    assert!(s.incomplete.is_empty(), "not even recognised as Java: {:?}", s.incomplete);
 }
 
 #[test]
@@ -239,6 +239,7 @@ fn every_found_config_passes_its_adapters_validation() {
     });
     let s = run(&p, "", BUDGET);
     assert_eq!(s.found.len(), 6, "{:?}", names(&s));
+    assert!(s.incomplete.iter().all(Option::is_none), "{:?}", s.incomplete);
     for c in &s.found {
         let cfg = crate::model::RunConfig::from_value(c.clone()).unwrap();
         let errors = adapters::adapter(cfg.kind()).unwrap().validate(&cfg);
@@ -299,16 +300,15 @@ fn derive_name_falls_back_to_the_project_folder_name_for_the_root() {
 }
 
 #[test]
-fn a_java_project_without_a_main_class_is_reported_not_offered() {
+fn a_java_project_without_a_main_class_is_offered_as_incomplete() {
     let (_h, p) = setup(&[("lib/pom.xml", "<project/>")], "lib\n");
     let s = run(&p, "", BUDGET);
-    assert!(s.found.is_empty());
-    assert_eq!(s.unusable.len(), 1);
-    assert!(s.unusable[0].starts_with("lib (java: mainClass is required"), "{:?}", s.unusable);
+    assert_eq!(names(&s), vec![("java".to_string(), "lib".to_string())]);
+    assert!(s.incomplete[0].as_deref().unwrap().starts_with("mainClass is required"), "{:?}", s.incomplete);
 }
 
 #[test]
-fn a_tomcat_project_without_an_installation_is_reported_not_offered() {
+fn a_tomcat_project_without_an_installation_is_offered_as_incomplete() {
     let (h, p) = setup(&[("shop/build.gradle", "plugins { id 'war' }"), ("shop/build/libs/shop.war", "x")], "shop\n");
     h.add_dir("shop/build/libs");
     h.on_process("sh", |args, _| {
@@ -320,7 +320,6 @@ fn a_tomcat_project_without_an_installation_is_reported_not_offered() {
         Ok(ProcessOutput { status: Some(0), stdout: out.to_string(), stderr: String::new() })
     });
     let s = run(&p, "", BUDGET);
-    assert!(s.found.is_empty());
-    assert_eq!(s.unusable.len(), 1);
-    assert!(s.unusable[0].starts_with("shop (tomcat: tomcatHome is required"), "{:?}", s.unusable);
+    assert_eq!(names(&s), vec![("tomcat".to_string(), "shop".to_string())]);
+    assert!(s.incomplete[0].as_deref().unwrap().starts_with("tomcatHome is required"), "{:?}", s.incomplete);
 }
