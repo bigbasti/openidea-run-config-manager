@@ -377,6 +377,9 @@ pub fn stop(project: &Project, config_id: &str) -> Result<(), String> {
             }
             st.save();
             arm_stop_timer();
+            if rec.kind == "docker" {
+                stop_container(project, config_id, &rec);
+            }
             Ok(())
         }
         Err(e) if matches!(e, Error::NotFound(_) | Error::Invalid(_)) && rec.control.is_some() => {
@@ -410,6 +413,21 @@ pub fn stop(project: &Project, config_id: &str) -> Result<(), String> {
             Ok(())
         }
         Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Docker: the script's `finally` / trap runs `docker stop`, but the host stops a run on Windows
+/// with a forced `taskkill /T /F`, which skips it, and the container would keep running. So after
+/// the host was asked to stop the run, the plugin stops the container itself (under a task; a
+/// container that already stopped answers at once).
+fn stop_container(project: &Project, config_id: &str, rec: &RunRecord) {
+    let id = reattach::container_of(project, rec);
+    if id.is_empty() {
+        return;
+    }
+    let name = config_name(project, config_id);
+    if let Err(e) = reattach::stop_controlled(project, &name, &state::Control::Docker { id }) {
+        warn_user(&format!("\"{name}\": {e}"));
     }
 }
 
@@ -780,6 +798,11 @@ fn run_exited(id: &str, config: &str, status: Option<i32>, killed: bool) {
     let http_error = rec.kind == "http-request" && rec.http_status.is_some_and(|s| s >= 400);
     let failed = !killed && (status.is_some_and(|s| s != 0) || (http_error && status == Some(0)));
     let status = if failed && status == Some(0) { Some(HTTP_ERROR_EXIT) } else { status };
+    // Killed from the IDE's Run tool window on Windows: the forced kill skipped the script's
+    // `finally`, so the container is still up (the plugin's own Stop stopped it already).
+    if killed && rec.kind == "docker" && rec.phase != RunPhase::Stopping && platform::current().is_windows() {
+        stop_container(&project, &cfg_id, &rec);
+    }
     if rec.restart_pending {
         st.remove(&cfg_id);
         st.save();

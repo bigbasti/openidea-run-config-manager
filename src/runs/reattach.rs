@@ -191,7 +191,7 @@ fn running(answers: &HashMap<usize, String>, i: usize) -> bool {
 }
 
 /// The container of a docker record: the one it attached to, else the configuration's.
-fn container_of(project: &Project, r: &RunRecord) -> String {
+pub(crate) fn container_of(project: &Project, r: &RunRecord) -> String {
     if !r.container.trim().is_empty() {
         return r.container.trim().to_string();
     }

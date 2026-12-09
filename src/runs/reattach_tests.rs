@@ -218,6 +218,45 @@ fn a_running_container_is_running_and_docker_stops_it() {
     assert!(host.tasks().iter().any(|t| t.title == "Stopping d"));
 }
 
+/// I5: Stop of a docker run the host still has: the host ends the script, and the plugin runs
+/// `docker stop` itself (on Windows the host's forced kill skips the script's `finally`).
+#[test]
+fn stop_of_a_docker_run_also_stops_the_container() {
+    for p in [Platform::Mac, Platform::Windows] {
+        let (host, project) = setup_on(p);
+        let shell = if p.is_windows() { "powershell" } else { "sh" };
+        let seen = answer(&host, shell, |_| String::new());
+        let op = controller::start(&project, "d").unwrap();
+        controller::stop(&project, "d").unwrap();
+        assert_eq!(host.stopped_runs(), [op], "{p:?}");
+        assert_eq!(rec("d").unwrap().phase, RunPhase::Stopping, "the exit still comes from the host");
+        let last = seen.borrow().last().cloned().unwrap_or_default();
+        assert!(last.contains("docker") && last.contains("stop") && last.contains("c1"), "{p:?}: {last}");
+        assert!(host.tasks().iter().any(|t| t.title == "Stopping d"), "{p:?}");
+    }
+}
+
+/// I5: on Windows a docker run the IDE's own Stop button killed (`taskkill /F`, no `finally`)
+/// still gets its container stopped.
+#[test]
+fn a_killed_docker_run_on_windows_stops_the_container() {
+    let (host, project) = setup_on(Platform::Windows);
+    let seen = answer(&host, "powershell", |_| String::new());
+    let op = controller::start(&project, "d").unwrap();
+    let n = seen.borrow().len();
+    on_event(&Event::Other { kind: "run-exited".into(), data: json!({"id":op,"config":"rcm-d","status":1,"killed":true}).to_string() });
+    assert!(rec("d").is_none());
+    let after: Vec<String> = seen.borrow()[n..].to_vec();
+    assert!(after.iter().any(|s| s.contains("docker") && s.contains("stop") && s.contains("c1")), "{after:?}");
+    // Not on macOS/Linux (the script's trap stops it), and not twice after the plugin's own Stop.
+    let (host, project) = setup_on(Platform::Mac);
+    let seen = answer(&host, "sh", |_| String::new());
+    let op = controller::start(&project, "d").unwrap();
+    let n = seen.borrow().len();
+    on_event(&Event::Other { kind: "run-exited".into(), data: json!({"id":op,"config":"rcm-d","status":143,"killed":true}).to_string() });
+    assert_eq!(seen.borrow().len(), n);
+}
+
 #[test]
 fn a_stopped_or_missing_container_is_dropped() {
     for out in ["k0=false\n", "k0=\n"] {
