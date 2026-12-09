@@ -355,8 +355,15 @@ function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderH
     case 'select':
       return (
         <SelectBox>
-          <select id={h.id} aria-label={h.ariaLabel}
-          aria-required={h.ariaRequired} value={v ?? ''} onChange={e => set(e.target.value)} onFocus={h.focus} onBlur={h.blur}>
+          <select
+            id={h.id}
+            aria-label={h.ariaLabel}
+            aria-required={h.ariaRequired}
+            value={v ?? ''}
+            onChange={e => set(e.target.value)}
+            onFocus={h.focus}
+            onBlur={h.blur}
+          >
             {field.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
         </SelectBox>
@@ -368,6 +375,7 @@ function renderInput(field: FormField, v: any, set: (x: any) => void, h: RenderH
           options={field.options}
           placeholder={field.placeholder}
           ariaLabel={h.ariaLabel ?? field.label}
+          ariaRequired={h.ariaRequired}
           onChange={set}
           onFocus={h.focus}
           onBlur={h.blur}

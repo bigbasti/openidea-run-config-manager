@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from "vitest";
 import { HttpHeadersEditor } from "./HttpHeadersEditor";
 import { EnvFilePreviewDialog } from "./EnvFilePreviewDialog";
 import { SelectOrCustom } from "./SelectOrCustom";
+import { Field } from "./Field";
+import type { FormField } from "../../shared/formSchema";
 
 function escape(target: Element | Window = window): boolean {
   return fireEvent.keyDown(target, { key: "Escape" });
@@ -54,7 +56,7 @@ describe("escape in page popups", () => {
   it("closes_the_select_option_list_only", () => {
     const options = [{ value: "build", label: "build", group: "Build" }, { value: "test", label: "test", group: "Verify" }];
     render(<SelectOrCustom value="" options={options} ariaLabel="Task" onChange={() => {}} />);
-    const trigger = screen.getByRole("combobox", { name: "Task" });
+    const trigger = screen.getByRole("button", { name: "Task" });
     fireEvent.click(trigger);
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(escape(trigger)).toBe(false);
@@ -64,6 +66,43 @@ describe("escape in page popups", () => {
   it("is_left_to_the_ide_when_no_popup_is_open", () => {
     const options = [{ value: "build", label: "build", group: "Build" }];
     render(<SelectOrCustom value="" options={options} ariaLabel="Task" onChange={() => {}} />);
-    expect(escape(screen.getByRole("combobox", { name: "Task" }))).toBe(true);
+    expect(escape(screen.getByRole("button", { name: "Task" }))).toBe(true);
+  });
+});
+
+describe("a required select-or-custom field", () => {
+  const field = (options: Array<{ value: string; label: string; group?: string }>): FormField =>
+    ({ kind: "selectOrCustom", key: "typeOptions.task", label: "Task", required: true, options });
+  const renderField = (f: FormField, value: string) =>
+    render(<Field field={f} values={{ typeOptions: { task: value } }} onChange={() => {}} />);
+
+  it("marks_its_native_select_required", () => {
+    renderField(field([{ value: "build", label: "build" }]), "build");
+    const select = screen.getByRole("combobox", { name: "Task" });
+    expect(select.tagName).toBe("SELECT");
+    expect(select.getAttribute("aria-required")).toBe("true");
+  });
+
+  it("marks_its_custom_text_input_required", () => {
+    renderField(field([{ value: "build", label: "build" }]), "my-task");
+    const input = screen.getByRole("textbox", { name: "Task" });
+    expect(input.getAttribute("aria-required")).toBe("true");
+  });
+
+  it("describes_its_dropdown_button_as_required", () => {
+    renderField(field([{ value: "build", label: "build", group: "Build" }]), "");
+    const trigger = screen.getByRole("button", { name: "Task" });
+    expect(trigger.getAttribute("aria-haspopup")).toBe("listbox");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(trigger.getAttribute("aria-required")).toBeNull();
+    const described = document.getElementById(trigger.getAttribute("aria-describedby") ?? "");
+    expect(described?.textContent).toBe("Required");
+    expect(described?.className).toBe("rcm-sr-only");
+  });
+
+  it("does_not_describe_an_optional_dropdown_button", () => {
+    const optional = { ...field([{ value: "build", label: "build", group: "Build" }]), required: false } as FormField;
+    renderField(optional, "");
+    expect(screen.getByRole("button", { name: "Task" }).getAttribute("aria-describedby")).toBeNull();
   });
 });

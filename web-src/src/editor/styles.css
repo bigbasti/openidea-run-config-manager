@@ -673,3 +673,15 @@ input.rcm-cell:not([type="checkbox"]):focus { box-shadow: inset 0 0 0 1px var(--
 .rcm-pair-label { flex-wrap: wrap; }
 .rcm-pair-label-part { display: inline-flex; align-items: center; gap: 4px; }
 .rcm-pair-sep { margin: 0 2px; color: var(--rcm-fg-muted); }
+/* Text for assistive technology only. */
+.rcm-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}

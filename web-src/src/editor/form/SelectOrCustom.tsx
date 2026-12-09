@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../../tree/icons';
 import { IconButton } from '../ui/IconButton';
 import { SelectBox } from '../ui/SelectBox';
@@ -44,6 +44,7 @@ interface Props {
 // filterable list.
 export function SelectOrCustom({ value, options, placeholder, ariaLabel, ariaRequired, onChange, onFocus, onBlur }: Props) {
   const storedIsOption = options.some(o => o.value === value);
+  const requiredId = useId();
   const [customMode, setCustomMode] = useState(!storedIsOption && value !== '');
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState('');
@@ -124,21 +125,21 @@ export function SelectOrCustom({ value, options, placeholder, ariaLabel, ariaReq
     // UX with a heavier one when it isn't warranted.
     return (
       <SelectBox>
-      <select
-        aria-label={ariaLabel}
-        aria-required={ariaRequired}
-        value={storedIsOption ? value : ''}
-        onChange={e => {
-          if (e.target.value === '__custom__') setCustomMode(true);
-          else onChange(e.target.value);
-        }}
-        onFocus={onFocus}
-        onBlur={onBlur}
-      >
-        {!storedIsOption && <option value="">(select)</option>}
-        {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-        <option value="__custom__">Custom…</option>
-      </select>
+        <select
+          aria-label={ariaLabel}
+          aria-required={ariaRequired}
+          value={storedIsOption ? value : ''}
+          onChange={e => {
+            if (e.target.value === '__custom__') setCustomMode(true);
+            else onChange(e.target.value);
+          }}
+          onFocus={onFocus}
+          onBlur={onBlur}
+        >
+          {!storedIsOption && <option value="">(select)</option>}
+          {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          <option value="__custom__">Custom…</option>
+        </select>
       </SelectBox>
     );
   }
@@ -185,9 +186,9 @@ export function SelectOrCustom({ value, options, placeholder, ariaLabel, ariaReq
         <button
           type="button"
           className="rcm-combo"
-          role="combobox"
           aria-label={ariaLabel}
-          aria-required={ariaRequired}
+          // A button cannot take aria-required: a hidden "Required" describes it instead.
+          aria-describedby={ariaRequired ? requiredId : undefined}
           aria-haspopup="listbox"
           aria-expanded={open}
           onClick={() => setOpen(o => !o)}
@@ -201,6 +202,7 @@ export function SelectOrCustom({ value, options, placeholder, ariaLabel, ariaReq
           <Glyph name="chevron" className="rcm-select-chevron" />
         </button>
         <IconButton icon="edit" label="Custom…" tooltip="Type a custom value" onClick={() => setCustomMode(true)} />
+        {ariaRequired && <span id={requiredId} className="rcm-sr-only">Required</span>}
       </div>
 
       {open && (
