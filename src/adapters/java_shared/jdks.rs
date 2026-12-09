@@ -7,7 +7,7 @@ use openidea_plugin::Project;
 use regex::Regex;
 use serde_json::{json, Value};
 
-use super::detect::parent;
+use super::fs::parent;
 use crate::probe;
 use crate::util::platform::{self, Platform};
 
@@ -39,7 +39,7 @@ impl JdkInfo {
 /// `<home>` of `<home>/bin/<tool>` (the TS `installHomeFromBin`).
 pub fn home_from_bin(bin: &str) -> Option<String> {
     let dir = parent(bin)?;
-    if !super::detect::base_name(&dir).eq_ignore_ascii_case("bin") {
+    if !super::fs::base_name(&dir).eq_ignore_ascii_case("bin") {
         return None;
     }
     parent(&dir)
@@ -50,7 +50,7 @@ pub fn sdk_home(sdk: &openidea_plugin::SdkInfo) -> String {
     if let Some(h) = sdk.home.as_deref().filter(|h| !h.is_empty()) {
         return h.to_string();
     }
-    let base = super::detect::base_name(&sdk.path).to_ascii_lowercase();
+    let base = super::fs::base_name(&sdk.path).to_ascii_lowercase();
     if ["java", "java.exe", "mvn", "mvn.cmd", "gradle", "gradle.bat"].contains(&base.as_str()) {
         if let Some(h) = home_from_bin(&sdk.path) {
             return h;

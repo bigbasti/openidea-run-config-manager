@@ -683,20 +683,28 @@ fn start_listing_and_tree_never_probe_or_run_ide_actions() {
             "typeOptions":{"launchMode":mode,"buildTool":tool,"gradleCommand":"./gradlew","profiles":"","mainClass":"com.x.App",
             "classpath":"x.jar","jdkPath":"/opt/jdk","module":"","gradlePath":"","mavenPath":"","buildRoot":"/p","rebuildOnSave":true}})
     };
+    let jv = |id: &str, mode: &str, tool: &str| {
+        json!({"id":id,"name":id,"type":"java","projectPath":"api","workspaceFolder":"p","env":{},"programArgs":"-v","vmArgs":"-Xmx1g",
+            "typeOptions":{"launchMode":mode,"buildTool":tool,"gradleCommand":"./gradlew","mainClass":"com.x.App","classpath":"x.jar",
+            "customArgs":"verify","jdkPath":"/opt/jdk","module":"","gradlePath":"","mavenPath":"","buildRoot":"/p","debugPort":5005,"colorOutput":true,
+            "rebuildOnSave":true,"recomputeClasspathOnRun":true}})
+    };
     let (host, project, reloads) = unlisted_host(Platform::Mac);
-    let file = json!({"version":"1.1.0","configurations":[sb("m","maven","maven"), sb("g","gradle","gradle"), sb("j","java-main","maven"), cc("a", None)]});
+    let file = json!({"version":"1.1.0","configurations":[sb("m","maven","maven"), sb("g","gradle","gradle"), sb("j","java-main","maven"), cc("a", None),
+        jv("jm","maven","maven"), jv("jg","gradle","gradle"), jv("jj","java-main","maven"), jv("jx","maven-custom","maven"), jv("jy","gradle-custom","gradle")]});
     host.add_file(".vscode/run.json", &serde_json::to_string_pretty(&file).unwrap());
     host.add_file("api/pom.xml", "<project/>");
     crate::util::calls::reset();
     let listed = crate::launch::scripts::execution_list(&project);
-    assert_eq!(listed.iter().filter(|c| !c.launch.config.id.ends_with(".watch")).count(), 4);
+    assert_eq!(listed.iter().filter(|c| !c.launch.config.id.ends_with(".watch")).count(), 9);
+    assert_eq!(listed.iter().filter(|c| c.launch.config.id.ends_with(".watch")).count(), 2, "only Spring Boot watches");
     crate::view::push_tree(&project);
     action(&host, "run", "cfg:m");
     host.set_execution_configurations(listed);
-    for id in ["g", "j", "a"] {
+    for id in ["g", "j", "a", "jm", "jg", "jj", "jx", "jy"] {
         action(&host, "run", &format!("cfg:{id}"));
     }
-    assert_eq!(host.configuration_runs().iter().filter(|r| !r.1.ends_with(".watch")).count(), 3);
+    assert_eq!(host.configuration_runs().iter().filter(|r| !r.1.ends_with(".watch")).count(), 8);
     for call in ["run_command", "start", "find_files", "sdks"] {
         assert_eq!(crate::util::calls::count(call), 0, "{call}");
     }

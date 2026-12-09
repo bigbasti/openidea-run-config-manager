@@ -12,14 +12,14 @@ use openidea_plugin::host::{self, Task};
 use openidea_plugin::Project;
 use regex::Regex;
 
-use super::detect::{gradle_module_prefix, BuildTool, Fs};
-use super::{gradle_program, java_env, maven_program, opts, path_word};
+use super::fs::{gradle_module_prefix, BuildTool, Fs};
+use super::{gradle_program, java_env, literal, maven_program, path_word, BuildOpts};
 use crate::launch::{render_script, LaunchSpec};
 use crate::model::RunConfig;
 use crate::proc::{run_script_watched, WatchError};
 use crate::util::hash::fnv1a64_hex;
 use crate::util::platform::{self, Platform};
-use crate::util::shell::{Seg, Word};
+use crate::util::shell::Word;
 use crate::vars::VarCtx;
 
 /// The init script of `gradleClasspath` (configuration-cache safe), verbatim.
@@ -46,15 +46,6 @@ const INIT_SCRIPT: &str = "
   ";
 
 static SENTINELS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"RCM_CP_BEGIN\s*\n([\s\S]*?)\n?RCM_CP_END").expect("regex"));
-
-fn literal(w: &Word) -> Option<String> {
-    w.0.iter()
-        .map(|s| match s {
-            Seg::Lit(l) => Some(l.as_str()),
-            Seg::Env(_) => None,
-        })
-        .collect()
-}
 
 /// `detectEffectiveBuildTool`: the build files at the build root decide; with both (or neither)
 /// the configured tool stays.
@@ -144,7 +135,7 @@ pub fn recompute_classpath(project: &Project, cfg: &RunConfig, helper: &str) -> 
     let p = platform::current();
     let fs = Fs::new(project);
     let root = fs.root.clone();
-    let o = opts(cfg);
+    let o = BuildOpts::of(cfg);
     let project_dir = p.join(&root, cfg.project_path());
     let vars = VarCtx { workspace_folder: root.clone(), cwd: project_dir.clone(), platform: p };
     let build_root = if o.build_root.trim().is_empty() { Word::lit(&project_dir) } else { path_word(&o.build_root, &vars) };
@@ -154,7 +145,7 @@ pub fn recompute_classpath(project: &Project, cfg: &RunConfig, helper: &str) -> 
     if effective != claimed {
         host::log(openidea_plugin::LogLevel::Warn, &format!("buildTool was {} but the build root looks like {}; using {}.", claimed.as_str(), effective.as_str(), effective.as_str()));
     }
-    let (env, path_prepend) = java_env(&o, &vars);
+    let (env, path_prepend) = java_env(&o.jdk_path, &vars);
     let w = Word::lit;
     match effective {
         BuildTool::Maven => {
@@ -162,7 +153,7 @@ pub fn recompute_classpath(project: &Project, cfg: &RunConfig, helper: &str) -> 
             let out_file = if p.is_windows() { Some(helper_file(&root, helper, "cp.txt")?) } else { None };
             let target = out_file.clone().unwrap_or_else(|| "/dev/stdout".to_string());
             let args = vec![w("-q"), w("dependency:build-classpath"), w("-DincludeScope=runtime"), w(&format!("-Dmdep.outputFile={target}"))];
-            let spec = LaunchSpec { cwd: w(&project_dir), env, path_prepend, program: maven_program(&o, &vars), args, files: vec![], on_exit: None };
+            let spec = LaunchSpec { cwd: w(&project_dir), env, path_prepend, program: maven_program(&o.maven_path, &vars), args, files: vec![], on_exit: None };
             let stdout = run(project, &spec, p, &progress)?;
             let deps = match out_file {
                 Some(f) => host::fs::read_file(&f).map_err(|e| format!("{f}: {e}"))?,
@@ -178,7 +169,7 @@ pub fn recompute_classpath(project: &Project, cfg: &RunConfig, helper: &str) -> 
             let task = format!("{prefix}{}__printRuntimeClasspath", if prefix.is_empty() { "" } else { ":" });
             let args = vec![w("-q"), w("--console=plain"), w("--init-script"), w(&init), w(&task)];
             let files = vec![(init.clone(), INIT_SCRIPT.to_string())];
-            let spec = LaunchSpec { cwd: build_root, env, path_prepend, program: gradle_program(&o, &vars), args, files, on_exit: None };
+            let spec = LaunchSpec { cwd: build_root, env, path_prepend, program: gradle_program(&o.gradle_command, &o.gradle_path, &vars), args, files, on_exit: None };
             let stdout = run(project, &spec, p, &progress)?.replace("\r\n", "\n");
             let raw = SENTINELS.captures(&stdout).and_then(|c| c.get(1)).map_or("", |m| m.as_str()).trim().to_string();
             Ok(if raw.is_empty() { "build/classes/java/main".to_string() } else { raw })

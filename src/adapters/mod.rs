@@ -7,6 +7,8 @@ use crate::launch::{LaunchCtx, LaunchSpec};
 use crate::model::RunConfig;
 
 pub mod custom_command;
+pub mod java;
+pub mod java_shared;
 pub mod npm;
 pub mod spring_boot;
 
@@ -60,7 +62,7 @@ pub trait Adapter: Sync {
     }
 }
 
-static REGISTRY: [&dyn Adapter; 3] = [&custom_command::CustomCommand, &npm::Npm, &spring_boot::SpringBoot];
+static REGISTRY: [&dyn Adapter; 4] = [&custom_command::CustomCommand, &npm::Npm, &spring_boot::SpringBoot, &java::Java];
 
 pub fn registry() -> &'static [&'static dyn Adapter] {
     &REGISTRY

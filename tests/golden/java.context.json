@@ -1,0 +1,36 @@
+{
+  "buildTool": "gradle",
+  "gradleCommand": "./gradlew",
+  "hasApplicationPlugin": true,
+  "mainClasses": [
+    {
+      "fqn": "com.example.tools.App",
+      "file": "/ws/demo/tools/src/main/java/com/example/tools/App.java",
+      "isSpringBoot": false
+    },
+    {
+      "fqn": "com.example.tools.internal.Importer",
+      "file": "/ws/demo/tools/src/main/java/com/example/tools/internal/Importer.java",
+      "isSpringBoot": false
+    }
+  ],
+  "jdks": [
+    {
+      "path": "/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home",
+      "version": "21.0.2"
+    },
+    {
+      "path": "/Users/u/.sdkman/candidates/java/17.0.9-zulu",
+      "version": "17.0.9",
+      "vendor": "Azul Systems, Inc."
+    }
+  ],
+  "gradleInstalls": [
+    "/Users/u/.gradle/wrapper/dists/gradle-8.5-bin/abc/gradle-8.5"
+  ],
+  "mavenInstalls": [
+    "/opt/homebrew/opt/maven/libexec"
+  ],
+  "buildRoot": "/ws/demo",
+  "classpath": "build/classes/java/main:build/libs/*"
+}

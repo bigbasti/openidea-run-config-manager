@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{json, Value};
 
-use super::detect::{Fs, EXCLUDE_DIRS};
+use super::fs::{Fs, EXCLUDE_DIRS};
 
 const MAX_FILES: usize = 2000;
 const MAX_DEPTH: usize = 10;

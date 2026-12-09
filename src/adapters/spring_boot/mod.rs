@@ -11,18 +11,14 @@ use super::{Adapter, Detection, FieldError, StreamingPatch};
 use crate::editor::{EditorActions, EditorSession};
 use crate::launch::{LaunchCtx, LaunchSpec};
 use crate::model::RunConfig;
-use crate::probe;
-use crate::util::platform::Platform;
-use crate::util::shell::{Seg, Word};
-use crate::vars::{resolve, split_args, VarCtx};
+use crate::util::shell::Word;
+use crate::vars::{resolve, VarCtx};
 
-pub mod build_path;
-pub mod build_tools;
-pub mod classpath;
 pub mod detect;
-pub mod jdks;
-pub mod main_classes;
 pub mod profiles;
+
+pub use crate::adapters::java_shared::{build_path, build_tools, classpath, jdks, main_classes};
+use crate::adapters::java_shared::{not_open_reply, recompute_classpath_reply, stream_installs, validate_project_path_reply, args_of, gradle_program, java_env, java_program, joined, literal, maven_program, path_word, prefixed};
 
 use detect::{BuildTool, Fs};
 
@@ -33,7 +29,7 @@ pub struct SpringBoot;
 pub(crate) const COLORED_LOG_PATTERN: &str = "%clr(%d{yyyy-MM-dd\\'T\\'HH:mm:ss.SSS}){faint}\u{a0}%clr(%5p)\u{a0}%clr([%t]){faint}\u{a0}%clr(%-40.40logger{39}){cyan}\u{a0}%clr(:){faint}\u{a0}%clr(%replace(%m){'(/[a-zA-Z0-9/._-]+)','\u{1b}[94m$1\u{1b}[0m'})\u{a0}%n%wEx";
 
 const LAUNCH_MODES: [&str; 3] = ["maven", "gradle", "java-main"];
-const WRAPPER: &str = "./gradlew";
+use crate::adapters::java_shared::WRAPPER;
 
 /// Fields whose options stream in after the form opens (the form's spinners).
 const JDK_FIELD: &str = "typeOptions.jdkPath";
@@ -79,115 +75,6 @@ pub fn opts(cfg: &RunConfig) -> Opts {
         launch_mode,
         build_tool,
     }
-}
-
-// ---- words ----
-
-/// Adjacent literals merged, empty ones dropped (so `Word::lit` comparisons hold).
-fn norm(segs: Vec<Seg>) -> Word {
-    let mut out: Vec<Seg> = Vec::new();
-    for s in segs {
-        match (s, out.last_mut()) {
-            (Seg::Lit(l), _) if l.is_empty() => {}
-            (Seg::Lit(l), Some(Seg::Lit(prev))) => prev.push_str(&l),
-            (s, _) => out.push(s),
-        }
-    }
-    Word(out)
-}
-
-fn prefixed(prefix: &str, w: Word) -> Word {
-    let mut segs = vec![Seg::Lit(prefix.to_string())];
-    segs.extend(w.0);
-    norm(segs)
-}
-
-fn joined(words: Vec<Word>, sep: &str) -> Word {
-    let mut segs = Vec::new();
-    for (i, w) in words.into_iter().enumerate() {
-        if i > 0 {
-            segs.push(Seg::Lit(sep.to_string()));
-        }
-        segs.extend(w.0);
-    }
-    norm(segs)
-}
-
-/// An install path: a leading `~` is the user's home, `${...}` resolve.
-pub(crate) fn path_word(raw: &str, vars: &VarCtx) -> Word {
-    let raw = raw.trim();
-    match raw.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
-            let mut segs = vec![Seg::Env(vars.platform.home_var().to_string())];
-            segs.extend(resolve(rest, vars).0);
-            norm(segs)
-        }
-        _ => resolve(raw, vars),
-    }
-}
-
-/// `<base>/<rel>` with the platform separator; trailing separators of `base` are dropped
-/// (`replace(/[/\\]$/, '')` of the TS code).
-fn sub_path(base: &Word, rel: &str, p: Platform) -> Word {
-    let sep = if p.is_windows() { '\\' } else { '/' };
-    let rel: String = rel.chars().map(|c| if c == '/' { sep } else { c }).collect();
-    let mut segs = base.0.clone();
-    match segs.last_mut() {
-        Some(Seg::Lit(l)) => {
-            let keep = l.trim_end_matches(['/', '\\']).len();
-            l.truncate(keep);
-            l.push(sep);
-            l.push_str(&rel);
-        }
-        _ => segs.push(Seg::Lit(format!("{sep}{rel}"))),
-    }
-    norm(segs)
-}
-
-/// `mavenBinary`: `<mavenPath>/bin/mvn` (Windows `mvn.cmd`), else `mvn` from `PATH`.
-pub(crate) fn maven_program(o: &Opts, vars: &VarCtx) -> Word {
-    let p = vars.platform;
-    if o.maven_path.trim().is_empty() {
-        Word::lit(&p.tool("mvn"))
-    } else {
-        sub_path(&path_word(&o.maven_path, vars), &format!("bin/{}", p.tool("mvn")), p)
-    }
-}
-
-/// `gradleBinary`: the wrapper of the working directory, `<gradlePath>/bin/gradle`, else `gradle`.
-pub(crate) fn gradle_program(o: &Opts, vars: &VarCtx) -> Word {
-    let p = vars.platform;
-    if o.gradle_command == WRAPPER {
-        // PowerShell runs a program of the current directory only with an explicit `.\`.
-        Word::lit(&if p.is_windows() { format!(".\\{}", p.tool("gradlew")) } else { WRAPPER.to_string() })
-    } else if o.gradle_path.trim().is_empty() {
-        Word::lit(&p.tool("gradle"))
-    } else {
-        sub_path(&path_word(&o.gradle_path, vars), &format!("bin/{}", p.tool("gradle")), p)
-    }
-}
-
-/// The JDK of the configuration: `JAVA_HOME` and `<jdk>/bin` first on `PATH` (nothing when blank).
-pub(crate) fn java_env(o: &Opts, vars: &VarCtx) -> (Vec<(String, Word)>, Vec<Word>) {
-    if o.jdk_path.trim().is_empty() {
-        return (vec![], vec![]);
-    }
-    let home = path_word(&o.jdk_path, vars);
-    let bin = sub_path(&home, "bin", vars.platform);
-    (vec![("JAVA_HOME".to_string(), home)], vec![bin])
-}
-
-fn args_of(raw: &str, vars: &VarCtx) -> Vec<Word> {
-    split_args(raw).iter().map(|a| resolve(a, vars)).collect()
-}
-
-fn literal(w: &Word) -> Option<String> {
-    w.0.iter()
-        .map(|s| match s {
-            Seg::Lit(l) => Some(l.as_str()),
-            Seg::Env(_) => None,
-        })
-        .collect()
 }
 
 /// `cfg` with another `typeOptions.classpath`.
@@ -280,26 +167,7 @@ impl Adapter for SpringBoot {
         if spring_info(&fs, &fs.abs(folder)).is_none() {
             return;
         }
-        let env = probe::env(project);
-        let found = jdks::detect_jdks(project, &env);
-        emit(StreamingPatch {
-            context_patch: json!({"jdks": found.iter().map(jdks::JdkInfo::path_only).collect::<Vec<_>>()}),
-            defaults_patch: found.first().map(|j| json!({"typeOptions": {"jdkPath": j.path}})),
-            resolved: vec![],
-        });
-        if found.is_empty() {
-            emit(StreamingPatch { context_patch: json!({}), defaults_patch: None, resolved: vec![JDK_FIELD.into()] });
-        } else {
-            let enriched: Vec<Value> = jdks::probe_versions(project, &found).iter().map(jdks::JdkInfo::to_json).collect();
-            emit(StreamingPatch { context_patch: json!({"jdks": enriched}), defaults_patch: None, resolved: vec![JDK_FIELD.into()] });
-        }
-        let bt = build_tools::detect_build_tools(project, &env);
-        let first = |v: &[String]| v.first().cloned().unwrap_or_default();
-        emit(StreamingPatch {
-            context_patch: json!({"gradleInstalls": bt.gradle_installs, "mavenInstalls": bt.maven_installs}),
-            defaults_patch: Some(json!({"typeOptions": {"gradlePath": first(&bt.gradle_installs), "mavenPath": first(&bt.maven_installs)}})),
-            resolved: vec![GRADLE_FIELD.into(), MAVEN_FIELD.into()],
-        });
+        stream_installs(project, JDK_FIELD, GRADLE_FIELD, MAVEN_FIELD, emit);
     }
 
     /// `SpringBootTypeOptionsSchema`: the enums and the `java-main` refinements.
@@ -342,7 +210,7 @@ impl Adapter for SpringBoot {
         let cwd = if build_mode && has_build_root { path_word(&o.build_root, &pre) } else { Word::lit(&project_dir) };
         let vars = VarCtx { cwd: literal(&cwd).unwrap_or_else(|| project_dir.clone()), ..pre };
 
-        let (mut env, path_prepend) = java_env(&o, &vars);
+        let (mut env, path_prepend) = java_env(&o.jdk_path, &vars);
         let mut tool_opts: Vec<Word> = Vec::new();
         if o.color_output {
             for (k, v) in [("FORCE_COLOR", "1"), ("CLICOLOR_FORCE", "1"), ("SPRING_OUTPUT_ANSI_ENABLED", "ALWAYS")] {
@@ -374,7 +242,7 @@ impl Adapter for SpringBoot {
                 if !vm.is_empty() {
                     args.push(prefixed("-Dspring-boot.run.jvmArguments=", resolve(vm, &vars)));
                 }
-                (maven_program(&o, &vars), args)
+                (maven_program(&o.maven_path, &vars), args)
             }
             "gradle" => {
                 // Multi-module: scope bootRun to the chosen module (`:api:bootRun`).
@@ -389,14 +257,10 @@ impl Adapter for SpringBoot {
                 if !run_args.is_empty() {
                     args.push(prefixed("--args=", joined(run_args, " ")));
                 }
-                (gradle_program(&o, &vars), args)
+                (gradle_program(&o.gradle_command, &o.gradle_path, &vars), args)
             }
             _ => {
-                let java = if o.jdk_path.trim().is_empty() {
-                    Word::lit(&p.tool("java"))
-                } else {
-                    sub_path(&path_word(&o.jdk_path, &vars), &format!("bin/{}", p.tool("java")), p)
-                };
+                let java = java_program(&o.jdk_path, &vars);
                 let mut args = args_of(cfg.vm_args(), &vars);
                 let cp = o.classpath.trim();
                 if !cp.is_empty() {
@@ -428,12 +292,12 @@ impl Adapter for SpringBoot {
         let cwd = if o.build_root.trim().is_empty() { Word::lit(&project_dir) } else { path_word(&o.build_root, &vars) };
         let prefix = literal(&cwd).map(|r| detect::gradle_module_prefix(&r, &project_dir)).unwrap_or_default();
         let task = |t: &str| Word::lit(&if prefix.is_empty() { t.to_string() } else { format!("{prefix}:{t}") });
-        let (env, path_prepend) = java_env(&o, &vars);
+        let (env, path_prepend) = java_env(&o.jdk_path, &vars);
         Some(LaunchSpec {
             cwd,
             env,
             path_prepend,
-            program: gradle_program(&o, &vars),
+            program: gradle_program(&o.gradle_command, &o.gradle_path, &vars),
             args: vec![Word::lit("-t"), Word::lit("--console=plain"), task("classes"), task("processResources")],
             files: vec![],
             on_exit: None,
@@ -463,58 +327,16 @@ impl Adapter for SpringBoot {
 struct Actions;
 static ACTIONS: Actions = Actions;
 
-fn error(message: String) -> Value {
-    json!({"cmd": "error", "message": message})
-}
-
-/// The form's values as a configuration (a cleared name or id does not stop the recompute).
-fn config_of(msg: &Value) -> Result<RunConfig, String> {
-    let mut v = msg.get("config").cloned().filter(Value::is_object).ok_or("no configuration in the message")?;
-    for (k, fallback) in [("id", "editor"), ("name", "configuration"), ("type", "spring-boot")] {
-        if v.get(k).and_then(Value::as_str).is_none_or(str::is_empty) {
-            v[k] = json!(fallback);
-        }
-    }
-    if !v.get("typeOptions").is_some_and(Value::is_object) {
-        v["typeOptions"] = json!({});
-    }
-    RunConfig::from_value(v)
-}
-
 impl EditorActions for Actions {
     fn on_message(&self, cmd: &str, msg: &Value, session: &mut EditorSession) -> Option<Vec<Value>> {
         if !matches!(cmd, "recomputeClasspath" | "detectPort" | "validateProjectPath") {
             return None;
         }
         let Some(project) = session.project() else {
-            return Some(vec![error("The project of this configuration is not open.".into())]);
+            return Some(not_open_reply());
         };
         Some(match cmd {
-            "recomputeClasspath" => {
-                let reply = config_of(msg).map_err(classpath::RecomputeError::Failed).and_then(|cfg| classpath::recompute_classpath(&project, &cfg, "editor"));
-                match reply {
-                    Ok(cp) => vec![json!({"cmd": "classpathComputed", "classpath": cp})],
-                    Err(classpath::RecomputeError::TimedOut { stderr, .. }) => {
-                        // `EditorPanel.ts`: a toast with the hint, the form banner, the stderr tail in the log.
-                        host::notify(
-                            openidea_plugin::NotificationLevel::Warning,
-                            "Run Configurations",
-                            "Recompute timed out. This is almost always the Gradle/Maven daemon warming up on first run — click \"Recompute classpath\" again; the retry normally finishes in a few seconds.",
-                        );
-                        let mut from = stderr.len().saturating_sub(2000);
-                        while !stderr.is_char_boundary(from) {
-                            from += 1;
-                        }
-                        host::log(LogLevel::Warn, &format!("recomputeClasspath timed out after 90s. Stderr tail:\n{}", &stderr[from..]));
-                        let more = if stderr.trim().is_empty() { "" } else { " See the plugin log for the build tool's last output." };
-                        vec![error(format!("Classpath recompute timed out — click Recompute again.{more}"))]
-                    }
-                    Err(e) => {
-                        host::log(LogLevel::Warn, &format!("recomputeClasspath: {e}"));
-                        vec![error(format!("Classpath recompute failed: {e}"))]
-                    }
-                }
-            }
+            "recomputeClasspath" => recompute_classpath_reply(&project, msg, "spring-boot"),
             "detectPort" => {
                 let cfg = msg.get("config").cloned().unwrap_or_default();
                 let rel = cfg.get("projectPath").and_then(Value::as_str).unwrap_or("");
@@ -525,11 +347,7 @@ impl EditorActions for Actions {
                     None => vec![],
                 }
             }
-            _ => {
-                let s = |k: &str| msg.get(k).and_then(Value::as_str).unwrap_or("");
-                let fs = Fs::new(&project);
-                vec![build_path::validate_build_project_path(&fs, s("projectPath"), s("buildTool")).reply(s("fieldKey"))]
-            }
+            _ => validate_project_path_reply(&project, msg),
         })
     }
 }

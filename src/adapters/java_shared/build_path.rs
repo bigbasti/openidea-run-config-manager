@@ -3,7 +3,7 @@
 
 use serde_json::{json, Value};
 
-use super::detect::{parent, Fs};
+use super::fs::{parent, Fs};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BuildPath {

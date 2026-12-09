@@ -170,6 +170,370 @@ Leave **off** for scripts that just print output — they get the prettifier plu
 }
 `;
 
+exports[`golden detection contexts > 'java' > the form built from the context matches the snapshot 1`] = `
+{
+  "advanced": [
+    {
+      "help": "Load environment variables from one or more \`.env\` files. Files are loaded fresh on every run, so editing a file takes effect without re-saving the config.
+
+Files are loaded **top-to-bottom** — when two files declare the same key, the later file wins. The "Environment variables" table below has the highest priority and overrides any values from \`.env\` files.
+
+**Merge order at launch:**
+- process env
+- \`.env\` files (top to bottom)
+- the table below
+- adapter overrides
+
+A missing file is highlighted in orange and skipped at run time (the launch continues).
+
+**Supported syntax:** \`KEY=value\`, \`# comments\`, single/double quotes, and a leading \`export \`. Inline \`\${OTHER}\` expansion is intentionally NOT supported — keep values literal.",
+      "key": "envFiles",
+      "kind": "envFileList",
+      "label": ".env files",
+    },
+    {
+      "examples": [
+        "JAVA_HOME=/opt/jdk-21",
+        "CONFIG_FILE=\${workspaceFolder}/conf",
+      ],
+      "help": "Merged on top of inherited env. Supports \`\${VAR}\` and \`\${env:VAR}\` (environment variables), \`\${workspaceFolder}\`, \`\${userHome}\`, and \`\${cwd}\` / \`\${projectPath}\`. Unresolved variables expand to an empty string at launch.",
+      "key": "env",
+      "kind": "kv",
+      "label": "Environment variables",
+    },
+    {
+      "dependsOn": {
+        "equals": [
+          "maven",
+          "gradle",
+          "java-main",
+        ],
+        "key": "typeOptions.launchMode",
+      },
+      "examples": [
+        "--config=app.yml",
+        "-v -n 100",
+      ],
+      "help": "Passed to the Java app. Supports \`\${VAR}\` and \`\${env:VAR}\` (environment variables), \`\${workspaceFolder}\`, \`\${userHome}\`, and \`\${cwd}\` / \`\${projectPath}\`. Unresolved variables expand to an empty string at launch.",
+      "inspectable": true,
+      "key": "programArgs",
+      "kind": "text",
+      "label": "Program args",
+      "placeholder": "--config=app.yml",
+    },
+    {
+      "dependsOn": {
+        "equals": "java-main",
+        "key": "typeOptions.launchMode",
+      },
+      "examples": [
+        "-Xmx1g",
+        "-Xmx2g -XX:+UseG1GC",
+        "-Dapp.home=\${workspaceFolder}",
+      ],
+      "help": "JVM flags applied directly to the \`java\` command line.
+
+Supports \`\${VAR}\` and \`\${env:VAR}\` (environment variables), \`\${workspaceFolder}\`, \`\${userHome}\`, and \`\${cwd}\` / \`\${projectPath}\`. Unresolved variables expand to an empty string at launch.",
+      "inspectable": true,
+      "key": "vmArgs",
+      "kind": "text",
+      "label": "VM args",
+      "placeholder": "-Xmx1g",
+    },
+    {
+      "help": "Configurations that must be started before this one.
+
+The runner walks the list **in order** — each dependency is started and waited on until it reaches a running state, then the delay (in seconds) elapses, then the next step runs.
+
+Recursive: a dependency with its own dependencies triggers them first. Cycles are detected at run time.",
+      "key": "dependsOn",
+      "kind": "dependencyList",
+      "label": "Depends on",
+      "options": [],
+    },
+    {
+      "help": "When **enabled** (default), the integrated terminal closes automatically once the process exits — either naturally or via the Stop button.
+
+When **disabled**, the terminal lingers after the process ends so you can scroll back through the logs; press any key to dismiss it.
+
+Useful for diagnosing crashes — the typical case where stopping a config blanked out the terminal before you could read the error.",
+      "inlineLabel": true,
+      "key": "closeTerminalOnExit",
+      "kind": "boolean",
+      "label": "Close terminal as soon as process ends",
+    },
+  ],
+  "common": [
+    {
+      "examples": [
+        "Import job",
+        "CLI tool",
+      ],
+      "help": "Display name shown in the sidebar. Purely cosmetic.",
+      "key": "name",
+      "kind": "text",
+      "label": "Name",
+      "placeholder": "My Java App",
+      "required": true,
+    },
+    {
+      "examples": [
+        "",
+        "backend",
+        "tools/importer",
+      ],
+      "help": "Path to the project root, relative to the workspace folder.",
+      "key": "projectPath",
+      "kind": "folderPath",
+      "label": "Project path",
+      "relativeTo": "workspaceFolder",
+      "validateBuildPath": "either",
+    },
+    {
+      "help": "How to start the app. Maven uses \`mvn exec:java\` (runs in the Maven JVM — vmArgs ignored). Gradle uses the \`run\` task from the \`application\` plugin (vmArgs also ignored; set them in \`applicationDefaultJvmArgs\` in build.gradle). java-main runs \`java -cp … MainClass\` directly and is the only mode where vmArgs work reliably. Detected build tool: gradle.",
+      "key": "typeOptions.launchMode",
+      "kind": "select",
+      "label": "Launch mode",
+      "options": [
+        {
+          "label": "Maven (mvn exec:java)",
+          "value": "maven",
+        },
+        {
+          "label": "Gradle (application plugin: run)",
+          "value": "gradle",
+        },
+        {
+          "label": "java -cp … MainClass",
+          "value": "java-main",
+        },
+        {
+          "label": "Maven — custom command",
+          "value": "maven-custom",
+        },
+        {
+          "label": "Gradle — custom command",
+          "value": "gradle-custom",
+        },
+      ],
+    },
+    {
+      "dependsOn": {
+        "equals": [
+          "maven-custom",
+          "gradle-custom",
+        ],
+        "key": "typeOptions.launchMode",
+      },
+      "examples": [
+        ":api:test --tests "com.example.*IT"",
+        "clean build -x test",
+        ":systemtest:systemtestDev --tests "de.telit.zebra.systemtest.exceptionbearbeitung.tests.*.intf.*"",
+      ],
+      "help": "Free-form command tail appended to the build-tool binary.
+
+Use this for ad-hoc invocations that don't fit the standard main-class / program-args split — e.g. running a specific Gradle test task with \`--tests\` filters. Quoted arguments are preserved.
+
+**Program args**, **VM args**, and **Main class** are all **ignored** in custom modes.",
+      "inspectable": true,
+      "key": "typeOptions.customArgs",
+      "kind": "textarea",
+      "label": "Custom command",
+      "placeholder": ":systemtest:systemtestDev --tests "de.telit.pkg.*Test"",
+      "required": true,
+      "rows": 2,
+    },
+  ],
+  "typeSpecific": [
+    {
+      "dependsOn": {
+        "equals": [
+          "gradle",
+          "gradle-custom",
+        ],
+        "key": "typeOptions.launchMode",
+      },
+      "help": "Which gradle binary to invoke. Detected: ./gradlew. Override if the wrapper is missing or out-of-date.",
+      "key": "typeOptions.gradleCommand",
+      "kind": "select",
+      "label": "Gradle command",
+      "options": [
+        {
+          "label": "./gradlew (wrapper)",
+          "value": "./gradlew",
+        },
+        {
+          "label": "gradle (system)",
+          "value": "gradle",
+        },
+      ],
+    },
+    {
+      "dependsOn": {
+        "equals": "gradle",
+        "key": "typeOptions.gradleCommand",
+      },
+      "examples": [
+        "/opt/gradle/gradle-8.5",
+        "/usr/share/gradle",
+      ],
+      "help": "Gradle install directory. Used only when "Gradle command" is "gradle" (system). Leave blank to use \`gradle\` from PATH.",
+      "key": "typeOptions.gradlePath",
+      "kind": "selectOrCustom",
+      "label": "Gradle installation",
+      "options": [
+        {
+          "label": "/Users/u/.gradle/wrapper/dists/gradle-8.5-bin/abc/gradle-8.5",
+          "value": "/Users/u/.gradle/wrapper/dists/gradle-8.5-bin/abc/gradle-8.5",
+        },
+      ],
+      "placeholder": "/opt/gradle/gradle-8.5",
+    },
+    {
+      "dependsOn": {
+        "equals": [
+          "maven",
+          "maven-custom",
+        ],
+        "key": "typeOptions.launchMode",
+      },
+      "examples": [
+        "/opt/maven/apache-maven-3.9.6",
+        "/usr/share/maven",
+      ],
+      "help": "Maven install directory. Leave blank to use \`mvn\` from PATH.",
+      "key": "typeOptions.mavenPath",
+      "kind": "selectOrCustom",
+      "label": "Maven installation",
+      "options": [
+        {
+          "label": "/opt/homebrew/opt/maven/libexec",
+          "value": "/opt/homebrew/opt/maven/libexec",
+        },
+      ],
+      "placeholder": "/opt/maven/apache-maven-3.9.6",
+    },
+    {
+      "dependsOn": {
+        "equals": [
+          "maven",
+          "gradle",
+          "maven-custom",
+          "gradle-custom",
+        ],
+        "key": "typeOptions.launchMode",
+      },
+      "help": "Absolute path to the Gradle/Maven project root. Detected: /ws/demo. Override only if auto-detection picked wrong.",
+      "key": "typeOptions.buildRoot",
+      "kind": "text",
+      "label": "Build root",
+      "placeholder": "(auto-detected)",
+    },
+    {
+      "examples": [
+        "/usr/lib/jvm/jdk-21",
+        "/opt/jdk-17",
+      ],
+      "help": "Java installation. In java-main mode we run \`<jdkPath>/bin/java\`; in maven/gradle modes we set JAVA_HOME. Leave blank to use \`java\` from PATH.",
+      "key": "typeOptions.jdkPath",
+      "kind": "selectOrCustom",
+      "label": "JDK",
+      "options": [
+        {
+          "label": "/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home — Java 21.0.2",
+          "value": "/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home",
+        },
+        {
+          "label": "/Users/u/.sdkman/candidates/java/17.0.9-zulu — Java 17.0.9 (Azul Systems, Inc.)",
+          "value": "/Users/u/.sdkman/candidates/java/17.0.9-zulu",
+        },
+      ],
+      "placeholder": "/path/to/jdk",
+    },
+    {
+      "dependsOn": {
+        "equals": [
+          "maven",
+          "java-main",
+        ],
+        "key": "typeOptions.launchMode",
+      },
+      "examples": [
+        "com.example.Main",
+        "com.example.cli.App",
+      ],
+      "help": "Scanned 2 candidate(s). Maven's exec:java takes this as -Dexec.mainClass; java-main runs it directly. In Gradle mode the class is read from \`application { mainClass }\` in build.gradle and this field is hidden.",
+      "key": "typeOptions.mainClass",
+      "kind": "selectOrCustom",
+      "label": "Main class",
+      "options": [
+        {
+          "label": "com.example.tools.App",
+          "value": "com.example.tools.App",
+        },
+        {
+          "label": "com.example.tools.internal.Importer",
+          "value": "com.example.tools.internal.Importer",
+        },
+      ],
+      "placeholder": "com.example.Main",
+      "required": true,
+    },
+    {
+      "action": {
+        "busyLabel": "Recomputing…",
+        "id": "recomputeClasspath",
+        "label": "Recompute classpath",
+      },
+      "dependsOn": {
+        "equals": "java-main",
+        "key": "typeOptions.launchMode",
+      },
+      "help": "Colon-separated on macOS/Linux, semicolon on Windows. Click "Recompute classpath" to populate from your build tool. Values containing "*" are a placeholder hint — recompute before saving.",
+      "key": "typeOptions.classpath",
+      "kind": "textarea",
+      "label": "Classpath",
+      "placeholder": "target/classes:lib/*",
+      "required": true,
+      "rows": 3,
+    },
+    {
+      "dependsOn": {
+        "equals": "gradle",
+        "key": "typeOptions.launchMode",
+      },
+      "examples": [
+        "api",
+        "tools/importer",
+      ],
+      "help": "For multi-module Gradle projects, the submodule name. Used to scope the run task as :<module>:run.",
+      "key": "typeOptions.module",
+      "kind": "text",
+      "label": "Module (optional)",
+      "placeholder": "api",
+    },
+    {
+      "examples": [
+        "8080",
+      ],
+      "help": "Informational — the app itself is responsible for binding.",
+      "key": "port",
+      "kind": "number",
+      "label": "Port (optional)",
+      "max": 65535,
+      "min": 1,
+    },
+    {
+      "help": "Sets \`FORCE_COLOR=1\` / \`CLICOLOR_FORCE=1\` so libraries that auto-detect TTY don't strip ANSI codes in the integrated terminal.",
+      "inlineLabel": true,
+      "key": "typeOptions.colorOutput",
+      "kind": "boolean",
+      "label": "Colored log output",
+    },
+  ],
+}
+`;
+
 exports[`golden detection contexts > 'npm' > the form built from the context matches the snapshot 1`] = `
 {
   "advanced": [
