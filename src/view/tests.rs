@@ -441,7 +441,7 @@ fn activate_subscribes_run_json() {
     assert_eq!(host.path_subscriptions().get("files-changed"), Some(&vec![".vscode/run.json".to_string()]));
 }
 
-const DOCKER_UNSUPPORTED: &str = "Running Docker configurations isn't supported in this build yet.";
+const HTTP_UNSUPPORTED: &str = "Running HTTP Requests configurations isn't supported in this build yet.";
 
 fn infos(host: &MockHost) -> Vec<String> {
     host.notifications().into_iter().filter(|n| n.level == openidea_plugin::NotificationLevel::Info).map(|n| n.body).collect()
@@ -453,11 +453,11 @@ fn errors(host: &MockHost) -> Vec<String> {
 
 #[test]
 fn unsupported_type_is_an_info_notice() {
-    let (host, project) = setup(vec![of_type("n", "docker"), of_type("s", "http-request")]);
+    let (host, project) = setup(vec![of_type("n", "http-request"), of_type("s", "http-request")]);
     host.set_execution_configurations(crate::launch::scripts::execution_list(&project));
     action(&host, "run", "cfg:n");
     action(&host, "restart", "cfg:s");
-    assert_eq!(infos(&host), [DOCKER_UNSUPPORTED, "Running HTTP Requests configurations isn't supported in this build yet."]);
+    assert_eq!(infos(&host), [HTTP_UNSUPPORTED, HTTP_UNSUPPORTED]);
     assert!(errors(&host).is_empty());
     assert!(RunState::load(ROOT).records.is_empty(), "no record left behind");
     assert!(host.configuration_runs().is_empty());
@@ -465,15 +465,15 @@ fn unsupported_type_is_an_info_notice() {
 
 #[test]
 fn group_run_reports_unsupported_types_as_info() {
-    let mut n1 = of_type("n1", "docker");
+    let mut n1 = of_type("n1", "http-request");
     n1["group"] = json!("G");
-    let mut n2 = of_type("n2", "docker");
+    let mut n2 = of_type("n2", "http-request");
     n2["group"] = json!("G");
     let (host, project) = setup(vec![n1, n2, cc("c", Some("G"))]);
     host.set_execution_configurations(crate::launch::scripts::execution_list(&project));
     action(&host, "run-group-parallel", "grp:G");
     assert_eq!(host.configuration_runs().len(), 1, "the supported member starts");
-    assert_eq!(infos(&host), [DOCKER_UNSUPPORTED], "one notice per type");
+    assert_eq!(infos(&host), [HTTP_UNSUPPORTED], "one notice per type");
     assert!(errors(&host).is_empty());
 }
 
@@ -722,6 +722,12 @@ fn start_listing_and_tree_never_probe_or_run_ide_actions() {
             "typeOptions":{"launchMode":mode,"goPath":go,"packagePath":"./cmd/server","testArgs":"./...","outputPath":"./bin/server",
             "customArgs":"vet ./...","buildRoot":"","race":true,"colorOutput":true}})
     };
+    // Docker: listing and tree never ask Docker; only a start looks the container up (the
+    // auto-relink of `Adapter::prepare`, one `docker ps`).
+    let dk = |id: &str| {
+        json!({"id":id,"name":id,"type":"docker","projectPath":"","workspaceFolder":"p","env":{},"programArgs":"","vmArgs":"",
+            "typeOptions":{"containerId":"0123456789ab","containerName":"shop-db"}})
+    };
     let (host, project, reloads) = unlisted_host(Platform::Mac);
     // Env files outside the project and with `${userHome}`: read only by a start.
     let mut a = cc("a", None);
@@ -734,12 +740,13 @@ fn start_listing_and_tree_never_probe_or_run_ide_actions() {
         jv("jm","maven","maven"), jv("jg","gradle","gradle"), jv("jj","java-main","maven"), jv("jx","maven-custom","maven"), jv("jy","gradle-custom","gradle"), qk("qm","maven"), qk("qg","gradle"),
         mg("mg"), gt("gw", "./gradlew"), gt("gs", "gradle"), tc("tg", "gradle"), tc("tm", "maven"),
         py("ps", "script", "/p/api/.venv"), py("pm", "module", "~/.pyenv/versions/3.12.1"), py("pf", "framework", ""), py("pt", "pytest", "/usr"), py("pc", "custom", "/opt/homebrew/bin/python3.12"),
-        go("gr", "run", "/usr/local/go"), go("gt", "test", ""), go("gb", "build", "~/sdk/go1.22.3"), go("gi", "install", ""), go("gc", "custom", "/opt/go")]});
+        go("gr", "run", "/usr/local/go"), go("gt", "test", ""), go("gb", "build", "~/sdk/go1.22.3"), go("gi", "install", ""), go("gc", "custom", "/opt/go"),
+        dk("dk")]});
     host.add_file(".vscode/run.json", &serde_json::to_string_pretty(&file).unwrap());
     host.add_file("api/pom.xml", "<project/>");
     crate::util::calls::reset();
     let listed = crate::launch::scripts::execution_list(&project);
-    assert_eq!(listed.iter().filter(|c| !c.launch.config.id.ends_with(".watch")).count(), 26);
+    assert_eq!(listed.iter().filter(|c| !c.launch.config.id.ends_with(".watch")).count(), 27);
     assert_eq!(listed.iter().filter(|c| c.launch.config.id.ends_with(".watch")).count(), 3, "Spring Boot and Gradle-built Tomcat watch");
     crate::view::push_tree(&project);
     assert_eq!(crate::util::calls::count("run_command"), 0, "listing and tree with outside env files");
@@ -756,6 +763,15 @@ fn start_listing_and_tree_never_probe_or_run_ide_actions() {
         assert_eq!(crate::util::calls::count(call), 0, "{call}");
     }
     assert_eq!(host.process_runs().len(), 3);
+    assert_eq!(reloads.get(), 0, "no execute_command");
+    // The Docker start: one `docker ps` under a watched process, nothing else.
+    crate::util::calls::reset();
+    action(&host, "run", "cfg:dk");
+    assert_eq!(crate::util::calls::count("start"), 1, "docker ps");
+    for call in ["run_command", "find_files", "sdks"] {
+        assert_eq!(crate::util::calls::count(call), 0, "{call}");
+    }
+    assert_eq!(host.configuration_runs().iter().filter(|r| !r.1.ends_with(".watch")).count(), 26);
     assert_eq!(reloads.get(), 0, "no execute_command");
 }
 

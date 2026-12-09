@@ -58,9 +58,9 @@ describe("openidea bridge (editor)", () => {
   it("unknown_kind_on_init_is_reported_and_closes", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     getVsCodeApi();
-    deliver({ cmd: "init", mode: "create", kind: "docker", context: {}, config: {} });
+    deliver({ cmd: "init", mode: "create", kind: "http-request", context: {}, config: {} });
     expect(received).toEqual([]);
-    expect(posted).toHaveBeenCalledWith(JSON.stringify({ cmd: "pageError", message: 'No form for configuration type "docker" yet.' }));
+    expect(posted).toHaveBeenCalledWith(JSON.stringify({ cmd: "pageError", message: 'No form for configuration type "http-request" yet.' }));
     expect(close).toHaveBeenCalledTimes(1);
     logged.mockRestore();
   });
@@ -68,8 +68,8 @@ describe("openidea bridge (editor)", () => {
   it("unknown_kind_on_schema_update_becomes_a_form_error", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     getVsCodeApi();
-    deliver({ cmd: "schemaUpdate", kind: "docker", context: {}, pending: [] });
-    expect(received).toEqual([{ cmd: "error", message: 'No form for configuration type "docker" yet.' }]);
+    deliver({ cmd: "schemaUpdate", kind: "http-request", context: {}, pending: [] });
+    expect(received).toEqual([{ cmd: "error", message: 'No form for configuration type "http-request" yet.' }]);
     expect(close).not.toHaveBeenCalled();
     logged.mockRestore();
   });

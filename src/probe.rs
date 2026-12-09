@@ -26,12 +26,18 @@ pub fn combined(out: &ProcessOutput) -> String {
 /// Runs `program args…` as one quoted command line through the platform shell.
 /// A non-zero exit is not an error (inspect `status`); host errors (e.g. `Denied`) are.
 pub fn run(project: &Project, program: &str, args: &[&str]) -> Result<ProcessOutput, Error> {
+    shell(project, &line(program, args))
+}
+
+/// The script [`run`] sends: `program args…` quoted for the platform shell. For callers that run
+/// it themselves under a watched process (`proc::run_script_watched`).
+pub fn line(program: &str, args: &[&str]) -> String {
     let p = platform::current();
     let mut parts = vec![Word::lit(program).render_arg(p)];
     parts.extend(args.iter().map(|a| Word::lit(a).render_arg(p)));
     let line = parts.join(" ");
     // PowerShell needs the call operator to run a quoted program name.
-    shell(project, &if p.is_windows() { format!("& {line}") } else { line })
+    if p.is_windows() { format!("& {line}") } else { line }
 }
 
 /// Runs a rendered launch script (`launch::render_script`) through the platform shell and returns

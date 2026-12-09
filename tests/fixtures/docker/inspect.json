@@ -1,0 +1,14 @@
+[
+  {
+    "Id": "b1c2d3e4f5a60000000000000000000000000000000000000000000000000001",
+    "Name": "/shop-db",
+    "Created": "2026-01-01T00:00:00Z",
+    "State": {"Status": "running"},
+    "Config": {"Image": "postgres:16", "Env": ["POSTGRES_USER=demo", "TZ=UTC"]},
+    "NetworkSettings": {"Ports": {"5432/tcp": [{"HostIp": "", "HostPort": "5432"}], "9187/tcp": null}},
+    "Mounts": [
+      {"Type": "volume", "Name": "shop-data", "Destination": "/var/lib/postgresql/data", "Mode": "z", "RW": true},
+      {"Type": "bind", "Source": "/srv/init", "Destination": "/docker-entrypoint-initdb.d", "RW": false}
+    ]
+  }
+]

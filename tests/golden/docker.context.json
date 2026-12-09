@@ -1,0 +1,30 @@
+{
+  "containers": [
+    {
+      "id": "b1c2d3e4f5a60000000000000000000000000000000000000000000000000001",
+      "name": "shop-db",
+      "image": "postgres:16",
+      "state": "running",
+      "status": "Up 3 hours",
+      "ports": "0.0.0.0:5432->5432/tcp"
+    },
+    {
+      "id": "c2d3e4f5a6b70000000000000000000000000000000000000000000000000002",
+      "name": "shop-cache",
+      "image": "redis:7",
+      "state": "exited",
+      "status": "Exited (0) 1 minute ago",
+      "ports": ""
+    },
+    {
+      "id": "d3e4f5a6b7c80000000000000000000000000000000000000000000000000003",
+      "name": "shop-api",
+      "image": "shop-api:latest",
+      "state": "running",
+      "status": "Up 5 minutes",
+      "ports": "0.0.0.0:8080->8080/tcp"
+    }
+  ],
+  "dockerAvailable": true,
+  "dockerError": null
+}

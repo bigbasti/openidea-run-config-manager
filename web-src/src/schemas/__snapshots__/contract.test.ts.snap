@@ -170,6 +170,85 @@ Leave **off** for scripts that just print output — they get the prettifier plu
 }
 `;
 
+exports[`golden detection contexts > 'docker' > the form built from the context matches the snapshot 1`] = `
+{
+  "advanced": [
+    {
+      "help": "Configurations that must be started before this one.
+
+The runner walks the list **in order** — each dependency is started and waited on until it reaches a running state, then the delay (in seconds) elapses, then the next step runs.
+
+Recursive: a dependency with its own dependencies triggers them first. Cycles are detected at run time.",
+      "key": "dependsOn",
+      "kind": "dependencyList",
+      "label": "Depends on",
+      "options": [],
+    },
+  ],
+  "common": [
+    {
+      "examples": [
+        "DB (dev)",
+        "redis",
+        "Mock SOAP",
+      ],
+      "help": "Display name shown in the sidebar. Prefilled from the container name when you pick one — overwrite for a friendlier label.",
+      "key": "name",
+      "kind": "text",
+      "label": "Name",
+      "placeholder": "postgres (dev)",
+      "required": true,
+    },
+  ],
+  "typeSpecific": [
+    {
+      "examples": [
+        "b1c2d3e4f5a6",
+        "c2d3e4f5a6b7",
+        "d3e4f5a6b7c8",
+      ],
+      "help": "Pick a container by name. The info panel below updates when you select.",
+      "key": "typeOptions.containerId",
+      "kind": "selectOrCustom",
+      "label": "Container",
+      "options": [
+        {
+          "description": "shop-api:latest  ·  Up 5 minutes",
+          "group": "Running",
+          "label": "shop-api",
+          "value": "d3e4f5a6b7c80000000000000000000000000000000000000000000000000003",
+        },
+        {
+          "description": "postgres:16  ·  Up 3 hours",
+          "group": "Running",
+          "label": "shop-db",
+          "value": "b1c2d3e4f5a60000000000000000000000000000000000000000000000000001",
+        },
+        {
+          "description": "redis:7  ·  Exited (0) 1 minute ago",
+          "group": "Stopped / other",
+          "label": "shop-cache",
+          "value": "c2d3e4f5a6b70000000000000000000000000000000000000000000000000002",
+        },
+      ],
+      "placeholder": "Pick a container, or paste an id",
+      "required": true,
+    },
+    {
+      "content": {
+        "banner": {
+          "kind": "muted",
+          "text": "Pick a container to see details.",
+        },
+      },
+      "key": "typeOptions.containerInfo",
+      "kind": "info",
+      "label": "Container details",
+    },
+  ],
+}
+`;
+
 exports[`golden detection contexts > 'go' > the form built from the context matches the snapshot 1`] = `
 {
   "advanced": [
