@@ -186,9 +186,13 @@ fn every_chain() -> Vec<(String, Orch)> {
         .collect()
 }
 
-/// Arms [`CHAIN_TIMER`] for the earliest deadline of all chains, or cancels it when none is left.
+/// Arms [`CHAIN_TIMER`] for the earliest deadline of the chains of the open projects, or cancels
+/// it when none is left. (A closed project's chain cannot be driven: an overdue one would make
+/// the timer fire again and again. It counts as stale when its root is run again.)
 fn arm() {
-    match every_chain().into_iter().filter_map(|(_, o)| o.deadline_ms).min() {
+    let open: Vec<String> = host::projects().unwrap_or_default().iter().filter_map(|p| p.root().ok()).map(|r| prefix(&r)).collect();
+    let next = every_chain().into_iter().filter(|(k, _)| open.iter().any(|p| k.starts_with(p))).filter_map(|(_, o)| o.deadline_ms).min();
+    match next {
         Some(at) => {
             let after = u32::try_from(at.saturating_sub(now_ms())).unwrap_or(u32::MAX).clamp(250, 86_400_000);
             if let Err(e) = host::schedule(CHAIN_TIMER, after) {
@@ -1098,5 +1102,16 @@ mod tests {
         assert!(errors(&host).is_empty(), "{:?}", errors(&host));
         assert!((0..20).all(|i| phase(&format!("s{i}")) == Some(RunPhase::Stopping)));
         assert!((0..20).all(|i| phase(&format!("r{i}")) == Some(RunPhase::Queued)), "no chain aborted");
+    }
+
+    #[test]
+    fn chains_of_a_closed_project_do_not_keep_the_timer_firing() {
+        let (host, project) = setup(vec![cc("a", &[("rcm:b", 0)], None), cc("b", &[], None)]);
+        state::set_now_for_test(1_000_000);
+        start_with_deps(&project, "a").unwrap();
+        host.set_project_root(None); // the project was closed
+        state::set_now_for_test(1_000_000 + u64::from(RUNNING_TIMEOUT_MS) + 1);
+        rearm();
+        assert!(!host.timers().contains_key(CHAIN_TIMER), "{:?}", host.timers());
     }
 }
