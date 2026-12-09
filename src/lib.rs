@@ -6,8 +6,10 @@ use openidea_plugin::{
 };
 
 pub mod model;
+pub mod envfile;
 pub mod store;
 pub mod util;
+pub mod vars;
 
 #[derive(Default)]
 pub struct Main;
