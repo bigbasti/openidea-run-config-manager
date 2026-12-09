@@ -390,7 +390,8 @@ fn members(project: &Project, path: &str) -> Vec<RunConfig> {
 
 fn active_ids(project: &Project) -> Vec<String> {
     let Ok(root) = project.root() else { return Vec::new() };
-    RunState::load(&root).records.iter().filter(|r| is_active(r)).map(|r| r.config_id.clone()).collect()
+    // Detached runs too: Stop is tried through the host first.
+    RunState::load(&root).records.iter().filter(|r| is_active(r) || r.is_detached()).map(|r| r.config_id.clone()).collect()
 }
 
 fn rename_group(project: &Project, path: &str) -> Result<(), String> {

@@ -146,7 +146,7 @@ fn phase_description(phase: RunPhase) -> Option<&'static str> {
         RunPhase::Failed => Some("Failed"),
         RunPhase::Skipped => Some("Skipped"),
         RunPhase::Stopping => Some("Stopping…"),
-        RunPhase::Detached => Some("Detached \u{2014} stop it in the Run tool window"),
+        RunPhase::Detached => Some("May be detached \u{2014} if Stop doesn't work, use the Run tool window"),
     }
 }
 
@@ -172,7 +172,7 @@ fn state_line(rec: &RunRecord) -> String {
         RunPhase::Queued => "Queued.".into(),
         RunPhase::Skipped => "Skipped.".into(),
         RunPhase::Stopping => "Stopping…".into(),
-        RunPhase::Detached => "Detached \u{2014} the plugin was reloaded and no longer controls this run. Stop it with the Stop button in the Run tool window, then Forget it here.".into(),
+        RunPhase::Detached => "May be detached \u{2014} the plugin was restarted since this run started. Stop is tried first; if the IDE no longer links the run to the plugin (it was reloaded), use the Stop button in the Run tool window, then Forget it here.".into(),
     }
 }
 
@@ -204,7 +204,7 @@ struct Builder<'a> {
 
 const IDLE: &[&str] = &["run", "edit", "clone", "delete"];
 const ACTIVE: &[&str] = &["restart", "stop", "edit", "clone", "delete"];
-const DETACHED: &[&str] = &["run", "forget", "edit", "clone", "delete"];
+const DETACHED: &[&str] = &["restart", "stop", "forget", "edit", "clone", "delete"];
 
 impl Builder<'_> {
     fn push(&mut self, row: Row) {
@@ -243,7 +243,8 @@ impl Builder<'_> {
         let key = format!("cfg:{}", cfg.id());
         let rec = self.runs.get(cfg.id());
         let active = rec.is_some_and(is_active);
-        self.any_running |= active;
+        // Stop All also tries detached runs.
+        self.any_running |= active || rec.is_some_and(RunRecord::is_detached);
         let mut tip = format!("{} ({})", cfg.name(), cfg.kind());
         if !cfg.project_path().is_empty() {
             tip.push_str(&format!("\nPath: {}", cfg.project_path()));
@@ -337,7 +338,7 @@ impl Builder<'_> {
                 icon: &icon,
                 state: rec.map(|r| r.phase),
                 children: recurse,
-                actions: if active { &["stop"] } else { &["run"] },
+                actions: if active || rec.is_some_and(RunRecord::is_detached) { &["stop"] } else { &["run"] },
                 ..base
             });
             if recurse {

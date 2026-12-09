@@ -53,17 +53,19 @@ export function menuFor(node: TreeNode): MenuEntry[][] {
     case "config": {
       const live = node.actions.includes("stop");
       const grouped = node.parent?.startsWith("grp:") ?? false;
+      // A detached run: Forget drops the row's run state (the Run tool window stops the process).
+      const forget = node.actions.includes("forget") ? [{ label: "Forget", action: "forget" }] : [];
       return [
         live
           ? [
               { label: "Stop", action: "stop" },
               { label: "Restart", action: "restart" },
+              ...forget,
             ]
           : [
               { label: "Run", action: "run" },
               { label: "Run in Terminal", action: "run-in-terminal" },
-              // A detached run: drop the row's run state (the Run tool window stops the process).
-              ...(node.actions.includes("forget") ? [{ label: "Forget", action: "forget" }] : []),
+              ...forget,
             ],
         node.buildActions.map((b) => ({ label: b.label, action: `build:${b.id}` })),
         [

@@ -20,8 +20,9 @@ pub enum RunPhase {
     Failed,
     Skipped,
     Stopping,
-    /// The host no longer links the run to the plugin (it reloaded the plugin and dropped its
-    /// operations): the process may still be alive, but only the Run tool window can stop it.
+    /// The run belongs to an earlier plugin instance, or the host answered Stop with "unknown run".
+    /// After a reload the host dropped its operations and only the Run tool window can stop it;
+    /// after a crash restart it still has them, so Stop is still tried first.
     Detached,
 }
 
@@ -52,6 +53,9 @@ pub struct RunRecord {
     /// of a plugin it reloads, so a run of an earlier instance can no longer be controlled.
     #[serde(default)]
     pub instance_id: String,
+    /// The phase before Stop, restored when no exit comes in time.
+    #[serde(default)]
+    pub before_stop: Option<RunPhase>,
 }
 
 /// Longest carried-over partial line.
@@ -73,6 +77,7 @@ impl RunRecord {
             tail: String::new(),
             terminal: false,
             instance_id: instance_id(),
+            before_stop: None,
         }
     }
 
@@ -92,7 +97,7 @@ impl RunRecord {
         !self.is_pending() && self.is_live() && self.phase != RunPhase::Detached
     }
 
-    /// The host lost the run (see [`RunPhase::Detached`]).
+    /// The host may have lost the run (see [`RunPhase::Detached`]).
     pub fn is_detached(&self) -> bool {
         self.phase == RunPhase::Detached
     }

@@ -753,7 +753,7 @@ fn stop_run_invalid_detaches_the_record_with_a_warning() {
 }
 
 #[test]
-fn detached_row_offers_forget_and_forget_removes_the_record() {
+fn detached_row_offers_stop_and_forget() {
     let mut parent = cc("p", None);
     parent["dependsOn"] = json!([{"ref":"rcm:a","delaySeconds":0}]);
     let (host, _project) = setup(vec![cc("a", None), parent]);
@@ -762,17 +762,24 @@ fn detached_row_offers_forget_and_forget_removes_the_record() {
     let model = last_tree(&host);
     let n = node(&model, "cfg:a");
     assert_eq!(n["state"], "detached");
-    assert_eq!(n["description"], "Detached \u{2014} stop it in the Run tool window");
-    assert_eq!(n["actions"], json!(["run", "forget", "edit", "clone", "delete"]));
+    assert_eq!(n["description"], "May be detached \u{2014} if Stop doesn't work, use the Run tool window");
+    assert_eq!(n["actions"], json!(["restart", "stop", "forget", "edit", "clone", "delete"]));
     assert!(n["tooltip"].as_str().unwrap().contains("Run tool window"));
-    assert_eq!(model["anyRunning"], false, "Stop All cannot stop it");
+    assert_eq!(model["anyRunning"], true, "Stop All covers it");
     let dep = node(&model, "dep:p:0");
     assert_eq!(dep["description"], "custom-command \u{b7} detached");
-    assert_eq!(dep["actions"], json!(["run"]));
+    assert_eq!(dep["actions"], json!(["stop"]));
+    // Stop goes to the host first; the mock no longer has `op-a`: it stays detached with the hint.
+    action(&host, "stop", "cfg:a");
+    assert_eq!(RunState::load(ROOT).get("a").unwrap().phase, RunPhase::Detached);
+    assert_eq!(warnings(&host).len(), 1);
+    // Stop All includes it.
+    host.answer_next_prompt(Some(&["ok"]));
+    send(&host, json!({"cmd":"toolbar","id":"stop-all"}));
+    assert_eq!(warnings(&host).len(), 2, "Stop All tried it too");
     action(&host, "forget", "cfg:a");
     assert!(RunState::load(ROOT).get("a").is_none());
     assert!(node(&last_tree(&host), "cfg:a").get("state").is_none());
-    assert!(host.stopped_runs().is_empty());
 }
 
 #[test]

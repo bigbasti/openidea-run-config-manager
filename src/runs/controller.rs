@@ -22,6 +22,8 @@ const STOP_TIMER_PREFIX: &str = "stop-timeout:";
 const STOP_TIMEOUT_MS: u32 = 15_000;
 const TITLE: &str = "Run Configurations";
 const RUN_WINDOW_HINT: &str = "Use the Stop button in the Run tool window.";
+/// Why a detached configuration is not started again.
+pub const DETACHED_RUN_HINT: &str = "it is still tracked as running (detached) \u{2014} Stop it first or Forget it";
 /// Records without an op id older than this are leftovers of an interrupted start.
 pub const LEFTOVER_MS: u64 = 30_000;
 
@@ -40,9 +42,7 @@ fn arm_heartbeat() {
 pub fn start(project: &Project, config_id: &str) -> Result<String, String> {
     let root = project.root().map_err(|e| e.to_string())?;
     let mut st = RunState::load(&root);
-    if st.get(config_id).is_some_and(RunRecord::is_active) {
-        return Err("already running".into());
-    }
+    refuse_busy(&st, config_id)?;
     let file = match ConfigStore::load(project) {
         Loaded::Ok(f) | Loaded::Broken { last_good: Some(f), .. } => f,
         Loaded::Missing => return Err("no run.json".into()),
@@ -123,6 +123,15 @@ fn launch(st: &mut RunState, cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx) -> 
     }
 }
 
+/// A configuration whose process is (or may still be) up is not started a second time.
+pub(crate) fn refuse_busy(st: &RunState, config_id: &str) -> Result<(), String> {
+    match st.get(config_id) {
+        Some(r) if r.is_active() => Err("already running".into()),
+        Some(r) if r.is_detached() => Err(DETACHED_RUN_HINT.into()),
+        _ => Ok(()),
+    }
+}
+
 /// Key of the terminal session of a configuration.
 pub fn terminal_key(ide_id: &str) -> String {
     format!("rcm:{ide_id}")
@@ -140,9 +149,7 @@ fn open_terminal(key: &str, title: &str, cmd: &Command) -> Result<String, Error>
 pub fn run_in_terminal(project: &Project, config_id: &str) -> Result<String, String> {
     let root = project.root().map_err(|e| e.to_string())?;
     let mut st = RunState::load(&root);
-    if st.get(config_id).is_some_and(RunRecord::is_active) {
-        return Err("already running".into());
-    }
+    refuse_busy(&st, config_id)?;
     let file = match ConfigStore::load(project) {
         Loaded::Ok(f) | Loaded::Broken { last_good: Some(f), .. } => f,
         Loaded::Missing => return Err("no run.json".into()),
@@ -259,6 +266,9 @@ pub fn stop(project: &Project, config_id: &str) -> Result<(), String> {
     match stopped {
         Ok(()) => {
             if let Some(r) = st.get_mut(config_id) {
+                if r.phase != RunPhase::Stopping {
+                    r.before_stop = Some(r.phase);
+                }
                 r.phase = RunPhase::Stopping;
             }
             st.save();
@@ -292,7 +302,7 @@ pub fn forget(project: &Project, config_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The stop timeout of a run fired: a run still `Stopping` did not exit and is `Running` again.
+/// The stop timeout of a run fired: a run still `Stopping` did not exit and gets its phase back.
 fn stop_timed_out(timer: &str) {
     let Some(rest) = timer.strip_prefix(STOP_TIMER_PREFIX) else { return };
     let Some((root_hash, id_hash)) = rest.split_once(':') else { return };
@@ -304,7 +314,7 @@ fn stop_timed_out(timer: &str) {
         }
         let mut st = RunState::load(&root);
         let Some(rec) = st.records.iter_mut().find(|r| fnv1a64_hex(&r.config_id) == id_hash && r.phase == RunPhase::Stopping) else { return };
-        rec.phase = RunPhase::Running;
+        rec.phase = rec.before_stop.take().unwrap_or(RunPhase::Running);
         rec.restart_pending = false;
         let id = rec.config_id.clone();
         st.save();
@@ -317,17 +327,15 @@ fn stop_timed_out(timer: &str) {
 pub fn restart(project: &Project, config_id: &str) -> Result<(), String> {
     let root = project.root().map_err(|e| e.to_string())?;
     let mut st = RunState::load(&root);
-    if st.get(config_id).is_some_and(RunRecord::is_detached) {
-        warn_user(&format!("Couldn't restart \"{}\": OpenIDEA no longer links this run to the plugin (the plugin was reloaded). {RUN_WINDOW_HINT}", config_name(project, config_id)));
-        return Ok(());
-    }
+    // A detached run is stopped through the host first, like a live one: after a crash restart
+    // the host still has it; after a reload Stop leaves it detached with the hint.
     match st.get_mut(config_id) {
-        Some(r) if r.is_active() => r.restart_pending = true,
+        Some(r) if r.is_up() => r.restart_pending = true,
         _ => return start(project, config_id).map(|_| ()),
     }
     st.save();
     stop(project, config_id)?;
-    // The host no longer knew the run: nothing will exit, start right away.
+    // The record went (a start that never reached the host): nothing will exit, start right away.
     if RunState::load(&root).get(config_id).is_none() {
         start(project, config_id)?;
     }
@@ -449,6 +457,11 @@ fn run_output(e: &RunOutputEvent) {
     }
     let Some((mut st, cfg_id)) = locate_output(&e.run_id, e.config_id.as_deref()) else { return };
     let Some(rec) = st.get_mut(&cfg_id) else { return };
+    if rec.is_detached() && rec.op_id == e.run_id {
+        heal(rec, &e.run_id);
+        st.save();
+        return;
+    }
     if !matches!(rec.phase, RunPhase::Starting | RunPhase::Running | RunPhase::Rebuilding | RunPhase::Failed) {
         return;
     }
@@ -478,12 +491,26 @@ fn run_output(e: &RunOutputEvent) {
     }
 }
 
+/// The host just named the operation of a `Detached` record: it still tracks the run (the instance
+/// was restarted after a crash, not reloaded), so the plugin controls it again.
+fn heal(r: &mut RunRecord, op_id: &str) {
+    if r.is_detached() && !op_id.is_empty() && r.op_id == op_id {
+        r.phase = RunPhase::Running;
+        r.instance_id = state::instance_id();
+    }
+}
+
 fn run_started(id: &str, config: &str) {
     let Some((_, mut st, cfg_id, m)) = locate(id, config) else { return };
     if m == Matched::Watch {
         return;
     }
     if let Some(r) = st.get_mut(&cfg_id) {
+        if r.is_detached() && r.op_id != id {
+            // Another run of the same configuration (started from the IDE): not ours.
+            return;
+        }
+        heal(r, id);
         r.run_id = Some(id.to_string());
         // With run.output the output scan decides when it is running.
         if r.phase == RunPhase::Starting && !caps::granted("run.output") {
@@ -503,6 +530,7 @@ fn run_exited(id: &str, config: &str, status: Option<i32>, killed: bool) {
         return;
     }
     let Some(rec) = st.get(&cfg_id).cloned() else { return };
+    host::cancel_schedule(&stop_timer(st.root(), &cfg_id));
     if let Some(w) = &rec.watch_op_id {
         let _ = stop_quiet(w);
     }
@@ -532,6 +560,7 @@ fn run_exited(id: &str, config: &str, status: Option<i32>, killed: bool) {
 fn terminal_exited(id: &str, key: &str, status: Option<i32>, closed: bool) {
     let Some((project, mut st, cfg_id, _)) = locate(id, key) else { return };
     let Some(rec) = st.get(&cfg_id).cloned().filter(|r| r.terminal) else { return };
+    host::cancel_schedule(&stop_timer(st.root(), &cfg_id));
     st.remove(&cfg_id);
     if rec.restart_pending {
         st.save();
@@ -853,7 +882,7 @@ mod tests {
     }
 
     #[test]
-    fn stopping_without_an_exit_returns_to_running_after_15s() {
+    fn stopping_without_an_exit_restores_the_phase_after_15s() {
         let (host, project) = setup();
         let op = start(&project, "a").unwrap();
         restart(&project, "a").unwrap();
@@ -862,27 +891,71 @@ mod tests {
         assert_eq!(host.timers().get(&timer), Some(&15_000));
         on_event(&host.fire_timer(&timer).unwrap());
         let rec = RunState::load(ROOT).get("a").cloned().unwrap();
-        assert_eq!((rec.phase, rec.restart_pending), (RunPhase::Running, false));
+        assert_eq!((rec.phase, rec.restart_pending), (RunPhase::Starting, false), "the phase it had before Stop");
         let w = warnings(&host);
         assert_eq!(w.len(), 1);
         assert!(w[0].starts_with("Couldn't stop \"a\"") && w[0].ends_with(HINT), "{w:?}");
-        // An exit in time: the timer finds nothing to do.
+        // An exit in time cancels the timer.
+        let mut st = RunState::load(ROOT);
+        st.get_mut("a").unwrap().phase = RunPhase::Running;
+        st.save();
         stop(&project, "a").unwrap();
+        assert!(host.timers().contains_key(&timer));
         on_event(&exited(&op, "rcm-a", 0, true));
-        on_event(&host.fire_timer(&timer).unwrap());
+        assert!(!host.timers().contains_key(&timer), "timer cancelled on exit");
         assert!(RunState::load(ROOT).records.is_empty());
         assert_eq!(warnings(&host).len(), 1);
+        // Terminal exits cancel it too.
+        run_in_terminal(&project, "a").unwrap();
+        stop(&project, "a").unwrap();
+        assert!(host.timers().contains_key(&timer));
+        let op = RunState::load(ROOT).get("a").unwrap().op_id.clone();
+        on_event(&ev("terminal-exited", json!({"id":op,"key":"rcm:rcm-a","status":130,"closed":false})));
+        assert!(!host.timers().contains_key(&timer));
+    }
+
+    /// After a crash restart the host still has the run (no `clear_plugin`): Stop reaches it.
+    #[test]
+    fn stop_of_a_detached_run_tries_the_host_first() {
+        let (host, project) = setup();
+        let op = start(&project, "a").unwrap();
+        reload(&host);
+        assert_eq!(RunState::load(ROOT).get("a").unwrap().phase, RunPhase::Detached);
+        stop(&project, "a").unwrap();
+        assert_eq!(host.stopped_runs(), vec![op.clone()]);
+        assert_eq!(RunState::load(ROOT).get("a").unwrap().phase, RunPhase::Stopping);
+        // No exit: back to Detached, not to a phase it never had.
+        on_event(&host.fire_timer(&stop_timer(ROOT, "a")).unwrap());
+        assert_eq!(RunState::load(ROOT).get("a").unwrap().phase, RunPhase::Detached);
+        stop(&project, "a").unwrap();
+        on_event(&exited(&op, "rcm-a", 143, true));
+        assert!(RunState::load(ROOT).records.is_empty());
     }
 
     #[test]
-    fn restart_of_a_detached_run_is_refused_with_the_hint() {
+    fn restart_of_a_detached_run_stops_it_first() {
+        let (host, project) = setup();
+        let op = start(&project, "a").unwrap();
+        reload(&host);
+        restart(&project, "a").unwrap();
+        assert_eq!(host.stopped_runs(), vec![op.clone()]);
+        let rec = RunState::load(ROOT).get("a").cloned().unwrap();
+        assert_eq!((rec.phase, rec.restart_pending), (RunPhase::Stopping, true));
+        on_event(&exited(&op, "rcm-a", 143, true));
+        assert_eq!(host.configuration_runs().len(), 2, "started again after the exit");
+        assert_eq!(RunState::load(ROOT).get("a").unwrap().phase, RunPhase::Starting);
+    }
+
+    #[test]
+    fn restart_of_a_lost_detached_run_keeps_it_with_the_hint() {
         let (host, project) = setup();
         start(&project, "a").unwrap();
         reload(&host);
+        crate::util::calls::fail_next_stop(Error::NotFound("no active run".into()));
         restart(&project, "a").unwrap();
-        assert!(host.stopped_runs().is_empty());
-        assert_eq!(host.configuration_runs().len(), 1);
-        assert_eq!(RunState::load(ROOT).get("a").unwrap().phase, RunPhase::Detached);
+        assert_eq!(host.configuration_runs().len(), 1, "no duplicate start");
+        let rec = RunState::load(ROOT).get("a").cloned().unwrap();
+        assert_eq!((rec.phase, rec.restart_pending), (RunPhase::Detached, false));
         let w = warnings(&host);
         assert_eq!(w.len(), 1);
         assert!(w[0].contains("\"a\"") && w[0].ends_with(HINT), "{w:?}");
@@ -905,13 +978,34 @@ mod tests {
     }
 
     #[test]
-    fn a_detached_run_does_not_block_a_new_start() {
+    fn start_of_a_detached_run_is_refused_with_a_hint() {
         let (host, project) = setup();
         start(&project, "a").unwrap();
         reload(&host);
+        let e = start(&project, "a").unwrap_err();
+        assert!(e.contains("still tracked as running") && e.contains("Stop it first or Forget it"), "{e}");
+        let e = run_in_terminal(&project, "a").unwrap_err();
+        assert!(e.contains("Stop it first or Forget it"), "{e}");
+        assert_eq!(host.configuration_runs().len(), 1);
+        assert_eq!(RunState::load(ROOT).get("a").unwrap().phase, RunPhase::Detached);
+    }
+
+    #[test]
+    fn events_of_its_own_operation_heal_a_detached_run() {
+        let (host, project) = setup();
+        caps::set(&["process:sh".to_string(), "run.output".to_string()]);
         let op = start(&project, "a").unwrap();
+        let op_b = start(&project, "b").unwrap();
+        reload(&host);
+        // Another run of the same configuration does not heal it.
+        on_event(&ev("run-started", json!({"id":"other","config":"rcm-a","debug":false})));
+        assert_eq!(RunState::load(ROOT).get("a").unwrap().phase, RunPhase::Detached);
+        on_event(&ev("run-started", json!({"id":op,"config":"rcm-a","debug":false})));
         let rec = RunState::load(ROOT).get("a").cloned().unwrap();
-        assert_eq!((rec.phase, rec.op_id), (RunPhase::Starting, op));
+        assert_eq!((rec.phase, rec.instance_id), (RunPhase::Running, state::instance_id()));
+        on_event(&output(&op_b, "rcm-b", "noise\n"));
+        let rec = RunState::load(ROOT).get("b").cloned().unwrap();
+        assert_eq!((rec.phase, rec.instance_id), (RunPhase::Running, state::instance_id()));
     }
 
     #[test]

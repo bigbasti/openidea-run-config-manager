@@ -209,9 +209,7 @@ pub fn start_with_deps(project: &Project, config_id: &str) -> Result<String, Str
         return controller::start(project, config_id);
     }
     let st = RunState::load(&root);
-    if st.get(config_id).is_some_and(RunRecord::is_active) {
-        return Err("already running".into());
-    }
+    controller::refuse_busy(&st, config_id)?;
     // A dependency that is up already is not restarted and its delay does not apply. One that is
     // starting (maybe for another chain) is not restarted either, but still awaited.
     let steps: Vec<Step> = steps
@@ -336,7 +334,7 @@ pub fn stop_group(project: &Project, path: &str) -> Result<(), String> {
     let st = RunState::load(&root);
     let targets: Vec<(String, String)> = members
         .iter()
-        .filter(|id| st.get(id).is_some_and(|r| r.is_active() || r.is_pending()))
+        .filter(|id| st.get(id).is_some_and(|r| r.is_up() || r.is_pending()))
         .map(|id| (id.clone(), name_of(&configs, id)))
         .collect();
     crate::view::commands::stop_each(&targets, |id| controller::stop(project, id))
@@ -837,6 +835,27 @@ mod tests {
         assert_eq!(host.stopped_runs().len(), 1);
         assert!(RunState::load(ROOT).get("b").is_none());
         assert!(host.storage().keys().all(|k| !k.starts_with("orch/")));
+    }
+
+    #[test]
+    fn stop_group_includes_detached_members() {
+        let (host, project) = setup(vec![cc("a", &[], Some("G")), cc("b", &[], Some("G"))]);
+        let op = controller::start(&project, "a").unwrap();
+        let mut st = RunState::load(ROOT);
+        st.get_mut("a").unwrap().phase = RunPhase::Detached;
+        st.save();
+        stop_group(&project, "G").unwrap();
+        assert_eq!(host.stopped_runs(), [op]);
+        assert_eq!(phase("a"), Some(RunPhase::Stopping));
+    }
+
+    #[test]
+    fn run_of_a_detached_root_with_dependencies_is_refused() {
+        let (host, project) = setup(vec![cc("a", &[("rcm:b", 0)], None), cc("b", &[], None)]);
+        detach("a");
+        let e = start_with_deps(&project, "a").unwrap_err();
+        assert!(e.contains("Stop it first or Forget it"), "{e}");
+        assert!(started_ids(&host).is_empty());
     }
 
     // ---- fix round: unlisted configurations, terminal runs, concurrent chains ----
