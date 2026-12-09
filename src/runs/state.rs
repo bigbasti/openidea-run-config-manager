@@ -68,6 +68,34 @@ pub struct RunRecord {
     /// http-request: the final response's headers were read; the output is not scanned any more.
     #[serde(default)]
     pub http_status_final: bool,
+    /// Random per launch; the launch script writes it into the run's pid file
+    /// (`launch-<fnv(root)>-<ide-id>_pid`), so a re-attach knows the file is this run's.
+    #[serde(default)]
+    pub launch_nonce: String,
+    /// docker: the container the run attached to (after the auto-relink).
+    #[serde(default)]
+    pub container: String,
+    /// Set when the run was re-attached after the host lost its operation (`runs::reattach`):
+    /// the plugin then stops it by process id or through Docker itself.
+    #[serde(default)]
+    pub control: Option<Control>,
+}
+
+/// A process the plugin knows by pid and start time (the start time tells a reused pid apart).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Proc {
+    pub pid: u32,
+    pub start: String,
+}
+
+/// How a re-attached run is controlled without the host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "via", rename_all = "lowercase")]
+pub enum Control {
+    /// The launch script's process (and the watch run's, if it has one).
+    Pid { main: Proc, #[serde(default)] watch: Option<Proc> },
+    /// A Docker container.
+    Docker { id: String },
 }
 
 /// Longest carried-over partial line.
@@ -94,6 +122,9 @@ impl RunRecord {
             http_status: None,
             http_in_headers: false,
             http_status_final: false,
+            launch_nonce: String::new(),
+            container: String::new(),
+            control: None,
         }
     }
 
@@ -118,6 +149,11 @@ impl RunRecord {
         self.phase == RunPhase::Detached
     }
 
+    /// Re-attached to a process by pid after a reload (shown as "Reattached").
+    pub fn is_reattached(&self) -> bool {
+        matches!(self.control, Some(Control::Pid { .. }))
+    }
+
     /// A process of this configuration is up, whether or not the plugin still controls it.
     pub fn is_up(&self) -> bool {
         self.is_active() || self.is_detached()
@@ -132,6 +168,11 @@ thread_local! {
 /// instance (reload, crash restart, idle reclaim) gets a new one.
 pub fn instance_id() -> String {
     INSTANCE.with(|i| i.borrow_mut().get_or_insert_with(|| uuid::Uuid::new_v4().simple().to_string()).clone())
+}
+
+/// A fresh random launch nonce.
+pub fn new_nonce() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
 }
 
 /// Simulates a new plugin instance.

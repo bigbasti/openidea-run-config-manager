@@ -5,7 +5,7 @@ use openidea_plugin::{
     host,
 };
 
-use super::{LaunchCtx, LaunchSpec, render_script};
+use super::{LaunchCtx, LaunchSpec, PidFile, render_launch};
 use crate::adapters;
 use crate::caps;
 use crate::envfile::parse_dotenv;
@@ -28,6 +28,14 @@ pub fn script_path(root: &str, ide_id: &str, p: Platform) -> Result<String, Erro
     let dir = host::fs::plugin_dir()?;
     let sep = if dir.contains('\\') { '\\' } else { '/' };
     Ok(format!("{dir}{sep}launch-{}-{ide_id}.{}", fnv1a64_hex(root), p.script_ext()))
+}
+
+/// The run's pid file `<plugin_dir>/launch-<fnv(root)>-<file_id>_pid` (`_` never appears in ide
+/// ids; `file_id` is the ide id, or `<ide-id>.watch`).
+pub fn pid_path(root: &str, file_id: &str) -> Result<String, Error> {
+    let dir = host::fs::plugin_dir()?;
+    let sep = if dir.contains('\\') { '\\' } else { '/' };
+    Ok(format!("{dir}{sep}launch-{}-{file_id}_pid", fnv1a64_hex(root)))
 }
 
 pub(crate) fn project_for(root: &str) -> Option<Project> {
@@ -60,15 +68,25 @@ fn write_with(project: &Project, cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx,
         adapter.launch(cfg, ctx)?
     };
     let id = if watch { format!("{ide_id}.watch") } else { ide_id.to_string() };
-    write_spec(project, cfg, &id, spec, cfg.name(), ctx)
+    // The nonce of the configuration's run, so a listing rewrites the script a start wrote unchanged.
+    let nonce = crate::runs::RunState::load(&ctx.root).get(cfg.id()).map(|r| r.launch_nonce.clone()).filter(|n| !n.is_empty());
+    let pid = match nonce {
+        Some(nonce) => Some(PidFile { path: pid_path(&ctx.root, &id).map_err(|e| e.to_string())?, nonce }),
+        None => None,
+    };
+    write_spec_with(project, cfg, &id, spec, cfg.name(), ctx, pid.as_ref())
 }
 
 /// Writes `spec` (with the env files and `env` of `cfg` in front of the spec's own env) as the
 /// script `launch-<fnv(root)>-<file_id>.<sh|ps1>` and returns its path. `title` is the script's
 /// first comment.
 pub fn write_spec(project: &Project, cfg: &RunConfig, file_id: &str, spec: LaunchSpec, title: &str, ctx: &LaunchCtx) -> Result<String, String> {
+    write_spec_with(project, cfg, file_id, spec, title, ctx, None)
+}
+
+fn write_spec_with(project: &Project, cfg: &RunConfig, file_id: &str, spec: LaunchSpec, title: &str, ctx: &LaunchCtx, pid: Option<&PidFile>) -> Result<String, String> {
     let spec = LaunchSpec { env: env_for(cfg, project, spec.env.clone()), ..spec };
-    let text = render_script(&spec, title, ctx.platform);
+    let text = render_launch(&spec, title, ctx.platform, pid);
     let path = script_path(&ctx.root, file_id, ctx.platform).map_err(|e| e.to_string())?;
     if ctx.platform.is_windows() {
         host::fs::write_bytes(&path, text.as_bytes())
@@ -157,6 +175,7 @@ pub fn execution_list(project: &Project) -> Vec<PluginExecutionConfiguration> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::launch::render_script;
     use crate::util::platform::set_for_test;
     use crate::util::shell::Seg;
     use openidea_plugin::mock::MockHost;
@@ -509,5 +528,110 @@ mod tests {
         s.on_exit = Some((Word::lit("d"), vec![]));
         assert!(render_script(&s, "T", Platform::Windows).contains("if ($null -eq $code) { $code = 1 }"));
         assert!(render_script(&files_spec(), "T", Platform::Mac).contains(" || exit 1\n"));
+    }
+
+    // ---- Task 24: the run's pid file ----
+
+    fn pid(path: &str) -> PidFile {
+        PidFile { path: path.into(), nonce: "n1".into() }
+    }
+
+    #[test]
+    fn pid_file_is_written_before_exec_unix() {
+        let u = render_launch(&spec(), "T", Platform::Mac, Some(&pid("/d/launch-x-rcm-a_pid")));
+        pos(&u, &[
+            "export B='2'",
+            "{ echo \"pid=$$\"; echo \"start=$(ps -o lstart= -p \"$$\" 2>/dev/null)\"; echo 'nonce=n1'; } > '/d/launch-x-rcm-a_pid' 2>/dev/null",
+            "exec 'node' 'x.js'",
+        ]);
+        // The trap form records the child (the shell stays to run the on-exit command).
+        let mut s = spec();
+        s.on_exit = Some((Word::lit("docker"), vec![Word::lit("stop"), Word::lit("c")]));
+        let t = render_launch(&s, "T", Platform::Linux, Some(&pid("/d/p_pid")));
+        pos(&t, &["child=$!", "{ echo \"pid=$child\"; echo \"start=$(ps -o lstart= -p \"$child\" 2>/dev/null)\"; echo 'nonce=n1'; } > '/d/p_pid' 2>/dev/null", "trap "]);
+        assert!(!t.contains("pid=$$"));
+        // Without a pid file nothing changes.
+        assert_eq!(render_launch(&spec(), "T", Platform::Mac, None), render_script(&spec(), "T", Platform::Mac));
+        assert!(!render_script(&spec(), "T", Platform::Mac).contains("_pid"));
+    }
+
+    #[test]
+    fn pid_file_is_written_before_the_program_windows() {
+        let line = "try { Set-Content -LiteralPath 'C:\\d\\launch-x-rcm-a_pid' -Encoding Ascii -Value @(\"pid=$PID\", ('start=' + (Get-Process -Id $PID).StartTime.ToString('o')), 'nonce=n1') } catch { }";
+        let w = render_launch(&spec(), "T", Platform::Windows, Some(&pid("C:\\d\\launch-x-rcm-a_pid")));
+        pos(&w, &["$env:B = '2'", line, "& 'node' 'x.js'"]);
+        let mut s = spec();
+        s.on_exit = Some((Word::lit("docker"), vec![Word::lit("stop")]));
+        let f = render_launch(&s, "T", Platform::Windows, Some(&pid("C:\\d\\launch-x-rcm-a_pid")));
+        pos(&f, &[line, "try {", "  & 'node' 'x.js'", "} finally {"]);
+    }
+
+    /// Runs `script` with the real /bin/sh and returns stdout.
+    fn sh_out(script: &str, dir: &std::path::Path) -> String {
+        let file = dir.join("s.sh");
+        std::fs::write(&file, script).unwrap();
+        let out = std::process::Command::new("/bin/sh").arg(&file).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).to_string()
+    }
+
+    fn field<'a>(text: &'a str, key: &str) -> &'a str {
+        text.lines().find_map(|l| l.strip_prefix(key)).unwrap_or_else(|| panic!("{key} missing in {text:?}"))
+    }
+
+    #[test]
+    fn real_sh_pid_file_names_the_exec_process_and_its_start_time() {
+        let dir = std::env::temp_dir().join(format!("rcm-pid-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pid_path = dir.join("launch-x-rcm-a_pid").to_string_lossy().to_string();
+        // The program prints its own pid and start time: after `exec` it is the shell's process.
+        let mut s = spec();
+        s.cwd = Word::lit(&dir.to_string_lossy());
+        s.env = vec![];
+        s.program = Word::lit("/bin/sh");
+        s.args = vec![Word::lit("-c"), Word::lit("echo \"$$\"; ps -o lstart= -p \"$$\"")];
+        let out = sh_out(&render_launch(&s, "T", Platform::Mac, Some(&pid(&pid_path))), &dir);
+        let file = std::fs::read_to_string(&pid_path).unwrap();
+        let mut lines = out.lines();
+        assert_eq!(field(&file, "pid="), lines.next().unwrap(), "{file}");
+        let start = field(&file, "start=");
+        assert!(!start.trim().is_empty(), "{file}");
+        assert_eq!(start.split_whitespace().collect::<Vec<_>>(), lines.next().unwrap().split_whitespace().collect::<Vec<_>>());
+        assert_eq!(field(&file, "nonce="), "n1");
+        // The trap form names the child, which is the program's process.
+        s.on_exit = Some((Word::lit("true"), vec![]));
+        let out = sh_out(&render_launch(&s, "T", Platform::Mac, Some(&pid(&pid_path))), &dir);
+        let file = std::fs::read_to_string(&pid_path).unwrap();
+        assert_eq!(field(&file, "pid="), out.lines().next().unwrap(), "{file}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scripts_of_a_started_run_carry_its_nonce() {
+        use crate::runs::{RunPhase, RunRecord, RunState};
+        for plat in BOTH {
+            let (h, p) = setup();
+            set_for_test(plat);
+            let mut c = cc("a", "ls");
+            c["typeOptions"]["command"] = json!("ls");
+            put(&h, vec![c]);
+            // No run: no pid file line.
+            let list = execution_list(&p);
+            let path = list[0].launch.config.args.last().unwrap().clone();
+            let read = |path: &str| String::from_utf8(host::fs::read_bytes(path).unwrap()).unwrap();
+            assert!(!read(&path).contains("nonce="), "{plat:?}");
+            // A run's record carries the nonce: the listing writes the same one (a listing between the
+            // start's write and the host's launch must not change it).
+            let mut st = RunState::load("/p");
+            let mut rec = RunRecord::new("a", "rcm-a", RunPhase::Running);
+            rec.launch_nonce = "abc123".into();
+            st.upsert(rec);
+            st.save();
+            execution_list(&p);
+            let text = read(&path);
+            assert!(text.contains("nonce=abc123"), "{plat:?}: {text}");
+            assert!(text.contains(&pid_path("/p", "rcm-a").unwrap()), "{plat:?}: {text}");
+            assert!(pid_path("/p", "rcm-a").unwrap().ends_with(&format!("launch-{}-rcm-a_pid", fnv1a64_hex("/p"))));
+            assert!(pid_path("/p", "rcm-a.watch").unwrap().ends_with("-rcm-a.watch_pid"));
+        }
     }
 }

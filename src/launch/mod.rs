@@ -39,8 +39,39 @@ fn command_line(program: &Word, args: &[Word], p: Platform) -> String {
     parts.join(" ")
 }
 
+/// The run's identity file (`<plugin_dir>/launch-<fnv(root)>-<ide-id>_pid`): the script writes
+/// `pid=`, `start=` (the process start time, which tells a reused pid apart) and `nonce=` lines
+/// right before the program runs, so a later plugin instance can re-attach to the run.
+pub struct PidFile {
+    pub path: String,
+    pub nonce: String,
+}
+
+/// Unix: `var` is `$` (the shell itself, kept by `exec`) or `child` (the trap form's child).
+fn pid_line_unix(var: &str, f: &PidFile, p: Platform) -> String {
+    format!(
+        "{{ echo \"pid=${var}\"; echo \"start=$(ps -o lstart= -p \"${var}\" 2>/dev/null)\"; echo {}; }} > {} 2>/dev/null",
+        Word::lit(&format!("nonce={}", f.nonce)).render(p),
+        Word::lit(&f.path).render(p)
+    )
+}
+
+/// PowerShell runs the program as its child, so the shell's own process (`$PID`) is the run's.
+fn pid_line_windows(f: &PidFile, p: Platform) -> String {
+    format!(
+        "try {{ Set-Content -LiteralPath {} -Encoding Ascii -Value @(\"pid=$PID\", ('start=' + (Get-Process -Id $PID).StartTime.ToString('o')), {}) }} catch {{ }}",
+        Word::lit(&f.path).render(p),
+        Word::lit(&format!("nonce={}", f.nonce)).render(p)
+    )
+}
+
 /// Renders the launch script. NUL characters never reach the file; the title is one line.
 pub fn render_script(spec: &LaunchSpec, title: &str, p: Platform) -> String {
+    render_launch(spec, title, p, None)
+}
+
+/// [`render_script`] that also writes the run's [`PidFile`].
+pub fn render_launch(spec: &LaunchSpec, title: &str, p: Platform, pid: Option<&PidFile>) -> String {
     let title: String = title.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     let env: Vec<&(String, Word)> = spec.env.iter().filter(|(k, _)| valid_env_name(k)).collect();
     let mut out: Vec<String> = Vec::new();
@@ -68,6 +99,9 @@ pub fn render_script(spec: &LaunchSpec, title: &str, p: Platform) -> String {
             let mut parts: Vec<String> = spec.path_prepend.iter().map(|w| w.render(p)).collect();
             parts.push("$env:PATH".into());
             out.push(format!("$env:PATH = {}", parts.join(" + ';' + ")));
+        }
+        if let Some(f) = pid {
+            out.push(pid_line_windows(f, p));
         }
         match exit {
             None => {
@@ -104,9 +138,17 @@ pub fn render_script(spec: &LaunchSpec, title: &str, p: Platform) -> String {
             out.push(format!("export PATH={}", parts.join(":")));
         }
         match exit {
-            None => out.push(format!("exec {main}")),
+            None => {
+                if let Some(f) = pid {
+                    out.push(pid_line_unix("$", f, p));
+                }
+                out.push(format!("exec {main}"));
+            }
             Some(exit) => {
                 out.push(format!("{main} <&0 & child=$!"));
+                if let Some(f) = pid {
+                    out.push(pid_line_unix("child", f, p));
+                }
                 out.push(format!(
                     "trap 'kill \"$child\" 2>/dev/null; wait \"$child\"; {}; exit 143' TERM INT HUP",
                     exit.replace('\'', "'\\''")
