@@ -129,14 +129,14 @@ impl RunFile {
         }
         let edited_options = edited_map.get("typeOptions").and_then(Value::as_object).expect("validated");
         if old_kind == edited.kind() {
-            let mut options = match merged.remove("typeOptions") {
-                Some(Value::Object(o)) => o,
-                _ => Map::new(),
-            };
-            for key in type_option_keys(edited.kind()) {
-                sync_key(&mut options, edited_options, key);
+            if !matches!(merged.get("typeOptions"), Some(Value::Object(_))) {
+                merged.insert("typeOptions".into(), Value::Object(Map::new()));
             }
-            merged.insert("typeOptions".into(), Value::Object(options));
+            if let Some(Value::Object(options)) = merged.get_mut("typeOptions") {
+                for key in type_option_keys(edited.kind()) {
+                    sync_key(options, edited_options, key);
+                }
+            }
         } else {
             // A different type has different options; the old ones no longer apply.
             merged.insert("typeOptions".into(), Value::Object(edited_options.clone()));
@@ -175,6 +175,12 @@ impl RunFile {
     fn set_stored_groups(&mut self, paths: Vec<String>) {
         let mut seen = HashSet::new();
         let deduped: Vec<Value> = paths.into_iter().filter(|p| seen.insert(p.clone())).map(Value::String).collect();
+        if deduped.is_empty() && !self.root.contains_key("groups") {
+            return;
+        }
+        if self.root.get("groups") == Some(&Value::Array(deduped.clone())) {
+            return;
+        }
         self.root.insert("groups".into(), Value::Array(deduped));
     }
 
@@ -197,8 +203,8 @@ impl RunFile {
         for p in self.stored_groups() {
             out.extend(ancestor_paths(&p));
         }
-        for entry in self.entries() {
-            if let Some(g) = entry.get("group").and_then(Value::as_str) {
+        for config in self.configs().0 {
+            if let Some(g) = config.group() {
                 out.extend(ancestor_paths(g.trim()));
             }
         }
@@ -394,6 +400,42 @@ mod tests {
         assert!(stored["typeOptions"].get("debugPort").is_none());
         assert!(stored.get("monitoring").is_some());
         assert!(stored["typeOptions"].get("customUiHint").is_some());
+    }
+
+    #[test]
+    fn same_type_upsert_keeps_key_order_with_key_after_type_options() {
+        let mut v = cc("a", "A", None);
+        v.as_object_mut().unwrap().insert("trailing".into(), json!({"x": 1}));
+        let mut f = RunFile::empty();
+        f.insert_new(v.clone());
+        let keys = |f: &RunFile| f.find("a").unwrap().to_value().as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        let before = keys(&f);
+        assert_eq!(before.last().unwrap(), "trailing");
+        v["name"] = json!("B");
+        v["typeOptions"]["command"] = json!("ls");
+        f.upsert(v).unwrap();
+        assert_eq!(keys(&f), before);
+        assert_eq!(f.find("a").unwrap().opt_str("command"), "ls");
+    }
+
+    #[test]
+    fn group_ops_do_not_add_groups_key_when_nothing_changes() {
+        let mut f = file_with(vec![cc("a", "A", Some("Old"))]);
+        f.rename_group("Old", "New");
+        assert_eq!(group_of(&f, "a").as_deref(), Some("New"));
+        assert!(!f.to_text().contains("\"groups\""));
+        f.delete_group("New");
+        assert!(!f.to_text().contains("\"groups\""));
+        let before = f.to_text();
+        f.rename_group("Nope", "Other");
+        assert_eq!(f.to_text(), before);
+    }
+
+    #[test]
+    fn groups_skips_invalid_entries() {
+        let mut f = RunFile::empty();
+        f.insert_new(json!({"id": "x", "group": "Ghost"}));
+        assert!(f.groups().is_empty());
     }
 
     #[test]
