@@ -88,7 +88,7 @@ fn reattached(host: &MockHost, alive: Rc<RefCell<bool>>) -> Rc<RefCell<Vec<Strin
         }
         if *alive.borrow() { "k0=Wed Dec 9 10:00:00 2026\n".into() } else { "k0=\n".into() }
     });
-    fire(host, &check_timer(ROOT));
+    fire(host, CHECK_TIMER);
     assert!(rec("a").unwrap().is_reattached());
     seen
 }
@@ -108,7 +108,7 @@ fn activation_schedules_the_check_and_never_probes() {
     let r = start_and_reload("a");
     assert_eq!(r.phase, RunPhase::Detached);
     assert!(!r.launch_nonce.is_empty());
-    assert!(host.timers().contains_key(&check_timer(ROOT)), "{:?}", host.timers());
+    assert!(host.timers().contains_key(CHECK_TIMER), "{:?}", host.timers());
     assert!(host.process_runs().is_empty());
 }
 
@@ -118,7 +118,7 @@ fn alive_with_the_same_start_time_is_reattached() {
     let r = start_and_reload("a");
     pid_file(&host, "rcm-a", 4242, START, &r.launch_nonce);
     let seen = answer(&host, "sh", |_| "k0=Wed Dec 9 10:00:00 2026\n".into());
-    fire(&host, &check_timer(ROOT));
+    fire(&host, CHECK_TIMER);
     let after = rec("a").unwrap();
     assert_eq!(after.phase, RunPhase::Running);
     assert!(after.is_reattached());
@@ -127,7 +127,7 @@ fn alive_with_the_same_start_time_is_reattached() {
     assert_eq!(seen.borrow().len(), 1, "one batched script");
     assert!(seen.borrow()[0].contains("echo \"k0=$(LC_ALL=C TZ=UTC0 ps -o lstart= -p 4242 2>/dev/null)\""), "{:?}", seen.borrow());
     assert!(host.tasks().iter().any(|t| t.title == "Re-attaching runs"), "inside a task");
-    assert!(host.timers().contains_key(&poll_timer(ROOT)));
+    assert!(host.timers().contains_key(POLL_TIMER));
     // A run started by this instance is not detached by a later activation of the same instance.
     on_activate();
     assert!(rec("a").unwrap().is_reattached());
@@ -140,10 +140,10 @@ fn a_reused_pid_or_a_gone_process_is_dropped() {
         let r = start_and_reload("a");
         pid_file(&host, "rcm-a", 4242, START, &r.launch_nonce);
         answer(&host, "sh", move |_| out.into());
-        fire(&host, &check_timer(ROOT));
+        fire(&host, CHECK_TIMER);
         assert!(rec("a").is_none(), "{out:?}");
         assert!(host.notifications().is_empty(), "a normal end, no toast");
-        assert!(!host.timers().contains_key(&poll_timer(ROOT)));
+        assert!(!host.timers().contains_key(POLL_TIMER));
     }
 }
 
@@ -153,7 +153,7 @@ fn a_pid_file_of_another_launch_drops_the_record_without_probing() {
     start_and_reload("a");
     pid_file(&host, "rcm-a", 4242, START, "other");
     let seen = answer(&host, "sh", |_| String::new());
-    fire(&host, &check_timer(ROOT));
+    fire(&host, CHECK_TIMER);
     assert!(rec("a").is_none());
     assert!(seen.borrow().is_empty());
 }
@@ -173,14 +173,14 @@ fn without_a_pid_file_or_nonce_the_record_stays_detached() {
     on_activate();
     pid_file(&host, "rcm-b", 4242, START, "");
     let seen = answer(&host, "sh", |_| "k0=Wed Dec 9 10:00:00 2026\n".into());
-    fire(&host, &check_timer(ROOT));
+    fire(&host, CHECK_TIMER);
     assert_eq!(rec("a").unwrap().phase, RunPhase::Detached);
     assert_eq!(rec("b").unwrap().phase, RunPhase::Detached);
     assert!(seen.borrow().is_empty(), "nothing to probe");
     // A pid file without a start time (no `ps` at launch) is not trusted either.
     pid_file(&host, "rcm-a", 4242, "", &rec("a").unwrap().launch_nonce);
     schedule_check(ROOT);
-    fire(&host, &check_timer(ROOT));
+    fire(&host, CHECK_TIMER);
     assert_eq!(rec("a").unwrap().phase, RunPhase::Detached);
     assert!(seen.borrow().is_empty());
 }
@@ -204,7 +204,7 @@ fn a_running_container_is_running_and_docker_stops_it() {
     let (host, project) = setup();
     docker_record("");
     let seen = answer(&host, "sh", |s| if s.contains("inspect") { "k0=true\n".into() } else { String::new() });
-    fire(&host, &check_timer(ROOT));
+    fire(&host, CHECK_TIMER);
     let r = rec("d").unwrap();
     assert_eq!(r.phase, RunPhase::Running);
     assert_eq!(r.control, Some(Control::Docker { id: "c1".into() }), "the configuration's container");
@@ -224,7 +224,7 @@ fn a_stopped_or_missing_container_is_dropped() {
         let (host, _) = setup();
         docker_record("c9");
         let seen = answer(&host, "sh", move |_| out.into());
-        fire(&host, &check_timer(ROOT));
+        fire(&host, CHECK_TIMER);
         assert!(rec("d").is_none(), "{out}");
         assert!(seen.borrow()[0].contains("c9"), "the run's own container first");
     }
@@ -275,7 +275,7 @@ fn windows_reattach_reads_the_powershell_start_time() {
     let r = start_and_reload("a");
     pid_file(&host, "rcm-a", 4242, "2026-12-09T10:00:00.0000000+01:00", &r.launch_nonce);
     let seen = answer(&host, "powershell", |_| "k0=2026-12-09T10:00:00.0000000+01:00\r\n".into());
-    fire(&host, &check_timer(ROOT));
+    fire(&host, CHECK_TIMER);
     assert!(rec("a").unwrap().is_reattached());
     assert!(seen.borrow()[0].contains("Get-Process -Id 4242"));
 }
@@ -289,8 +289,8 @@ fn a_process_that_survives_stop_is_stopping_until_the_poll_sees_it_end() {
     controller::stop(&project, "a").unwrap();
     assert_eq!(rec("a").unwrap().phase, RunPhase::Stopping);
     *alive.borrow_mut() = false;
-    fire(&host, &poll_timer(ROOT));
-    fire(&host, &poll_timer(ROOT)); // two misses in a row
+    fire(&host, POLL_TIMER);
+    fire(&host, POLL_TIMER); // two misses in a row
     assert!(rec("a").is_none());
 }
 
@@ -332,8 +332,8 @@ fn restart_waits_for_the_poll_when_the_process_lingers() {
     assert_eq!(rec("a").unwrap().phase, RunPhase::Stopping);
     assert_eq!(host.configuration_runs().len(), 1);
     *alive.borrow_mut() = false;
-    fire(&host, &poll_timer(ROOT));
-    fire(&host, &poll_timer(ROOT)); // two misses in a row
+    fire(&host, POLL_TIMER);
+    fire(&host, POLL_TIMER); // two misses in a row
     assert_eq!(host.configuration_runs().len(), 2, "started again");
     assert!(!rec("a").unwrap().is_reattached());
 }
@@ -344,22 +344,22 @@ fn the_poll_removes_ended_runs_and_keeps_live_ones() {
     let alive = Rc::new(RefCell::new(true));
     let seen = reattached(&host, alive.clone());
     let tasks = host.tasks().len();
-    fire(&host, &poll_timer(ROOT));
+    fire(&host, POLL_TIMER);
     assert!(rec("a").unwrap().is_reattached());
-    assert_eq!(host.timers().get(&poll_timer(ROOT)), Some(&10_000), "polls again in 10 s");
+    assert_eq!(host.timers().get(POLL_TIMER), Some(&10_000), "polls again in 10 s");
     *alive.borrow_mut() = false;
     // One miss (a transient `ps` failure, say) keeps tracking it.
-    fire(&host, &poll_timer(ROOT));
+    fire(&host, POLL_TIMER);
     assert!(rec("a").unwrap().is_reattached(), "one miss is not an end");
     *alive.borrow_mut() = true;
-    fire(&host, &poll_timer(ROOT));
+    fire(&host, POLL_TIMER);
     *alive.borrow_mut() = false;
-    fire(&host, &poll_timer(ROOT));
+    fire(&host, POLL_TIMER);
     assert!(rec("a").is_some(), "a hit in between resets the count");
-    fire(&host, &poll_timer(ROOT));
+    fire(&host, POLL_TIMER);
     assert!(rec("a").is_none(), "two misses in a row: ended");
     assert!(host.notifications().is_empty(), "no Failed toast");
-    assert!(!host.timers().contains_key(&poll_timer(ROOT)), "nothing left to poll");
+    assert!(!host.timers().contains_key(POLL_TIMER), "nothing left to poll");
     assert_eq!(seen.borrow().len(), 6, "one plain probe per poll");
     assert_eq!(host.tasks().len(), tasks, "the periodic poll never opens a progress task");
 }
@@ -385,11 +385,11 @@ fn a_reattached_run_is_detached_again_by_the_next_reload() {
     on_activate();
     let r = rec("a").unwrap();
     assert_eq!((r.phase, r.control), (RunPhase::Detached, None));
-    assert!(host.timers().contains_key(&check_timer(ROOT)));
+    assert!(host.timers().contains_key(CHECK_TIMER));
 }
 
 #[test]
-fn timers_are_per_project_and_bounded() {
+fn one_check_timer_for_every_project() {
     let (host, _) = setup();
     host.add_project("/q");
     for root in [ROOT, "/q"] {
@@ -404,13 +404,26 @@ fn timers_are_per_project_and_bounded() {
         schedule_check("/q");
     }
     let ours: Vec<String> = host.timers().into_keys().filter(|k| k.starts_with("reattach")).collect();
-    assert_eq!(ours, [check_timer(ROOT), check_timer("/q")].into_iter().collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>());
-    assert_ne!(check_timer(ROOT), check_timer("/q"));
+    assert_eq!(ours, [CHECK_TIMER]);
     // A project without detached runs schedules nothing.
+    host::cancel_schedule(CHECK_TIMER);
     host.add_project("/r");
     schedule_check("/r");
     schedule_poll("/r");
-    assert_eq!(host.timers().into_keys().filter(|k| k.starts_with("reattach")).count(), 2);
+    assert_eq!(host.timers().into_keys().filter(|k| k.starts_with("reattach")).count(), 0);
+    // When it fires, every project is checked (one probe script each).
+    let seen = answer(&host, "sh", |_| "k0=\n".into());
+    schedule_check(ROOT);
+    let mut st = RunState::load("/q");
+    st.get_mut("x").unwrap().launch_nonce = "n".into();
+    st.save();
+    let mut st = RunState::load(ROOT);
+    st.get_mut("x").unwrap().launch_nonce = "n".into();
+    st.save();
+    host.add_external_file(&pid_path(ROOT, "rcm-x").unwrap(), &format!("pid=7\nstart={START}\nnonce=n\n"));
+    host.add_external_file(&pid_path("/q", "rcm-x").unwrap(), &format!("pid=8\nstart={START}\nnonce=n\n"));
+    fire(&host, CHECK_TIMER);
+    assert_eq!(seen.borrow().len(), 2, "{:?}", seen.borrow());
 }
 
 /// The real shell: a live process with a matching start time is re-attached, Stop ends it.
@@ -430,7 +443,7 @@ fn real_shell_reattaches_and_stops_a_live_process() {
         let o = Command::new("/bin/sh").args(args).output().unwrap();
         Ok(ProcessOutput { status: o.status.code(), stdout: String::from_utf8_lossy(&o.stdout).into(), stderr: String::from_utf8_lossy(&o.stderr).into() })
     });
-    fire(&host, &check_timer(ROOT));
+    fire(&host, CHECK_TIMER);
     assert!(rec("a").unwrap().is_reattached(), "{:?}", rec("a"));
     crate::util::calls::fail_next_stop(openidea_plugin::Error::NotFound("x".into()));
     controller::stop(&project, "a").unwrap();
@@ -453,7 +466,7 @@ fn real_shell_does_not_adopt_a_reused_pid() {
         let o = Command::new("/bin/sh").args(args).output().unwrap();
         Ok(ProcessOutput { status: o.status.code(), stdout: String::from_utf8_lossy(&o.stdout).into(), stderr: String::new() })
     });
-    fire(&host, &check_timer(ROOT));
+    fire(&host, CHECK_TIMER);
     assert!(rec("a").is_none());
 }
 

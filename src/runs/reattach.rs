@@ -3,8 +3,8 @@
 //! A plugin reload drops every operation of the plugin on the host, so a live run becomes
 //! `Detached`: no exit event will come and the host cannot stop it. Every launch script writes the
 //! run's pid file (`launch::PidFile`: pid, process start time, launch nonce) right before the
-//! program runs. On activation and when the tree page is ready, a timer `reattach:<fnv(root)>`
-//! checks each detached record of the project:
+//! program runs. On activation and when the tree page is ready, the timer `reattach` checks each
+//! detached record of every open project:
 //! - docker: `docker inspect -f {{.State.Running}} <id>`: running ⇒ `Running`, controlled through
 //!   Docker; otherwise the record goes.
 //! - others: the pid file must carry the record's nonce and the pid must be alive with the stored
@@ -12,8 +12,10 @@
 //!   otherwise the record goes. A record without a nonce or pid file (started before this
 //!   version) stays detached.
 //!
-//! While a project has controlled records, the timer `reattach-poll:<fnv(root)>` checks them
-//! every 5 s and removes the ended ones (exit status unknown: a normal end). Stop terminates the
+//! While a project has controlled records, the timer `reattach-poll` checks them every 10 s
+//! ([`POLL_EVERY_MS`]) and removes the ended ones (exit status unknown: a normal end). Both timers
+//! are one per plugin (they sweep every open project), so they count twice against the host's
+//! limit of 16 pending timers however many projects are open. Stop terminates the
 //! process group (then KILL after 5 s), or runs `docker stop`. Everything that runs a process
 //! runs inside `host::begin_task`; the listing and the tree never probe.
 
@@ -26,12 +28,13 @@ use crate::launch::scripts::pid_path;
 use crate::probe;
 use crate::proc::run_script_watched;
 use crate::store::{ConfigStore, Loaded};
-use crate::util::hash::fnv1a64_hex;
 use crate::util::platform::{self, Platform};
 use crate::util::shell::Word;
 
-pub const CHECK_PREFIX: &str = "reattach:";
-pub const POLL_PREFIX: &str = "reattach-poll:";
+/// The re-attach check of every open project.
+pub const CHECK_TIMER: &str = "reattach";
+/// The exit poll of every open project.
+pub const POLL_TIMER: &str = "reattach-poll";
 const CHECK_AFTER_MS: u32 = 500;
 pub const POLL_EVERY_MS: u32 = 10_000;
 /// Cap of one liveness check (one batched script for the whole project).
@@ -45,53 +48,38 @@ fn log(level: LogLevel, msg: &str) {
     host::log(level, msg);
 }
 
-pub fn check_timer(root: &str) -> String {
-    format!("{CHECK_PREFIX}{}", fnv1a64_hex(root))
-}
-
-pub fn poll_timer(root: &str) -> String {
-    format!("{POLL_PREFIX}{}", fnv1a64_hex(root))
-}
-
-fn schedule(id: &str, after_ms: u32) {
+/// Schedules [`CHECK_TIMER`] or [`POLL_TIMER`] (the only ids this module uses).
+fn schedule(id: &'static str, after_ms: u32) {
     if let Err(e) = host::schedule(id, after_ms) {
         log(LogLevel::Warn, &format!("timer {id}: {e}"));
     }
 }
 
-/// Schedules the re-attach check of `root` when it has a detached record (one timer per project;
+/// Schedules the re-attach check when `root` has a detached record (one timer for every project;
 /// scheduling again replaces it). Never probes.
 pub fn schedule_check(root: &str) {
     if RunState::load(root).records.iter().any(|r| r.is_detached() && r.control.is_none()) {
-        schedule(&check_timer(root), CHECK_AFTER_MS);
+        schedule(CHECK_TIMER, CHECK_AFTER_MS);
     }
 }
 
-/// Keeps the exit poll of `root` running while it has a re-attached record.
+/// Keeps the exit poll running while `root` has a re-attached record.
 pub fn schedule_poll(root: &str) {
     if RunState::load(root).records.iter().any(|r| r.control.is_some()) {
-        schedule(&poll_timer(root), POLL_EVERY_MS);
+        schedule(POLL_TIMER, POLL_EVERY_MS);
     }
 }
 
-/// A re-attach timer fired.
+/// A re-attach timer fired: the check or the poll of every open project.
 pub fn on_timer(id: &str) {
-    let (hash, poll) = match (id.strip_prefix(POLL_PREFIX), id.strip_prefix(CHECK_PREFIX)) {
-        (Some(h), _) => (h, true),
-        (None, Some(h)) => (h, false),
-        _ => return,
-    };
-    let Ok(projects) = host::projects() else { return };
-    let Some((project, root)) = projects.into_iter().find_map(|p| {
-        let r = p.root().ok()?;
-        (fnv1a64_hex(&r) == hash).then_some((p, r))
-    }) else {
-        return;
-    };
-    if poll {
-        poll_now(&project, &root);
-    } else {
-        check_now(&project, &root);
+    let poll = id == POLL_TIMER;
+    for project in host::projects().unwrap_or_default() {
+        let Ok(root) = project.root() else { continue };
+        if poll {
+            poll_now(&project, &root);
+        } else {
+            check_now(&project, &root);
+        }
     }
 }
 
@@ -364,10 +352,10 @@ pub fn poll_now(project: &Project, root: &str) {
             if let Control::Pid { watch: Some(w), .. } = c {
                 leftovers.push(w);
             }
-            host::cancel_schedule(&super::controller::stop_timer(root, &id));
             st.remove(&id);
         }
         st.save();
+        super::controller::arm_stop_timer();
         if !leftovers.is_empty() {
             // The main process ended: its watcher goes with it, as `run_exited` stops the watch run.
             let _ = kill(project, &leftovers, "Stopping a watcher");

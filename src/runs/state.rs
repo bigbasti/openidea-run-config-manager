@@ -82,6 +82,9 @@ pub struct RunRecord {
     /// Exit polls in a row that did not find the re-attached process (two end the run).
     #[serde(default)]
     pub poll_misses: u8,
+    /// `Stopping`: when the stop counts as failed if no exit came (epoch ms).
+    #[serde(default)]
+    pub stop_deadline_ms: Option<u64>,
 }
 
 /// A process the plugin knows by pid and start time (the start time tells a reused pid apart).
@@ -129,6 +132,7 @@ impl RunRecord {
             container: String::new(),
             control: None,
             poll_misses: 0,
+            stop_deadline_ms: None,
         }
     }
 

@@ -11,12 +11,19 @@
 //! is ready as soon as its process has started (the host's run-started event) or is `Running` or
 //! `Rebuilding`. It does NOT wait for ready patterns, so dependencies that never signal readiness
 //! (java, custom commands) do not hang the chain. It gives up after [`RUNNING_TIMEOUT_MS`].
+//!
+//! Timers: every chain stores the deadline of its current stage (start timeout or delay), and ONE
+//! plugin-wide timer ([`CHAIN_TIMER`]) is armed for the earliest deadline of all chains. The host
+//! drops a plugin's timers when it reloads it, so activation re-arms it ([`rearm`]); a chain whose
+//! deadline passed meanwhile advances (delay) or times out as soon as it fires. A chain whose
+//! timer was lost anyway counts as stale once its deadline is [`STALE_GRACE_MS`] overdue: Run on
+//! its root starts it afresh, and Stop on the root (or Stop All) cancels it.
 
 use openidea_plugin::{host, NotificationLevel, Project};
 use serde::{Deserialize, Serialize};
 
 use super::controller;
-use super::state::{RunPhase, RunRecord, RunState};
+use super::state::{now_ms, RunPhase, RunRecord, RunState};
 use crate::launch::ids;
 use crate::model::RunConfig;
 use crate::store::{ConfigStore, Loaded};
@@ -25,6 +32,10 @@ use crate::view::tree::child_folders;
 
 /// How long a dependency may take to start before the chain is abandoned (the TS `RUNNING_TIMEOUT_MS`).
 pub const RUNNING_TIMEOUT_MS: u32 = 120_000;
+/// The one timer of all chains (of all projects): it fires at the earliest stored deadline.
+pub const CHAIN_TIMER: &str = "orch";
+/// A chain whose deadline is overdue by this much lost its timer: it may be started again.
+pub const STALE_GRACE_MS: u64 = 5_000;
 /// Shown for `launch:` / `task:` dependency refs.
 pub const UNSUPPORTED_REF: &str = "VS Code launch/task dependencies are not supported in OpenIDEA";
 
@@ -124,6 +135,10 @@ struct Orch {
     /// Name of the root configuration (or of the group when `group`).
     subject: String,
     group: bool,
+    /// Waiting: when the start times out; Delaying: when the delay is over (epoch ms). `None` in
+    /// chains stored by an earlier version ([`rearm`] fills it in).
+    #[serde(default)]
+    deadline_ms: Option<u64>,
 }
 
 fn prefix(root: &str) -> String {
@@ -150,23 +165,78 @@ fn save(root: &str, o: &Orch) {
     if let Ok(t) = serde_json::to_string(o) {
         let _ = host::storage::set(&key(root, &o.id), &t);
     }
+    arm();
 }
 
-/// Removes the chain and its pending timers.
+/// Removes the chain (and re-arms the timer for the chains that are left).
 fn clear(root: &str, o: &Orch) {
     let _ = host::storage::delete(&key(root, &o.id));
-    for step in 0..=o.cur {
-        host::cancel_schedule(&step_timer(root, &o.id, step));
-        host::cancel_schedule(&timeout_timer(root, &o.id, step));
+    arm();
+}
+
+/// Every stored chain of every project (also of projects that are not open now).
+fn every_chain() -> Vec<(String, Orch)> {
+    host::storage::keys("orch/")
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|k| {
+            let o = serde_json::from_str(&host::storage::get(&k).ok().flatten()?).ok()?;
+            Some((k, o))
+        })
+        .collect()
+}
+
+/// Arms [`CHAIN_TIMER`] for the earliest deadline of all chains, or cancels it when none is left.
+fn arm() {
+    match every_chain().into_iter().filter_map(|(_, o)| o.deadline_ms).min() {
+        Some(at) => {
+            let after = u32::try_from(at.saturating_sub(now_ms())).unwrap_or(u32::MAX).clamp(250, 86_400_000);
+            if let Err(e) = host::schedule(CHAIN_TIMER, after) {
+                host::log(openidea_plugin::LogLevel::Warn, &format!("orchestration timer: {e}"));
+            }
+        }
+        None => host::cancel_schedule(CHAIN_TIMER),
     }
 }
 
-fn step_timer(root: &str, id: &str, step: usize) -> String {
-    format!("orch:{}:{}:{step}", fnv1a64_hex(root), fnv1a64_hex(id))
+/// Activation: the host dropped the chain timer if it reloaded the plugin. Chains of an earlier
+/// version get their deadline; the timer is armed for the earliest one (an overdue chain is
+/// handled as soon as it fires).
+pub fn rearm() {
+    let now = now_ms();
+    for (k, mut o) in every_chain() {
+        if o.deadline_ms.is_none() {
+            o.deadline_ms = Some(match o.stage {
+                Stage::Delaying => now,
+                _ => now + u64::from(RUNNING_TIMEOUT_MS),
+            });
+            if let Ok(t) = serde_json::to_string(&o) {
+                let _ = host::storage::set(&k, &t);
+            }
+        }
+    }
+    arm();
 }
 
-fn timeout_timer(root: &str, id: &str, step: usize) -> String {
-    format!("orch:{}:{}:t{step}", fnv1a64_hex(root), fnv1a64_hex(id))
+/// The chain lost its timer (see the module docs).
+fn stale(o: &Orch) -> bool {
+    o.deadline_ms.is_none_or(|d| d.saturating_add(STALE_GRACE_MS) < now_ms())
+}
+
+/// Cancels the chain of root `id` (a configuration id, or `grp:<path>`): what it still had
+/// queued is skipped. `true` when there was one.
+pub fn cancel(root: &str, id: &str) -> bool {
+    let Some(o) = load(root, id) else { return false };
+    clear(root, &o);
+    skip_pending(root, o.steps.iter().skip(o.cur).map(|s| s.id.clone()).chain(o.finals.iter().cloned()));
+    true
+}
+
+/// Cancels every chain of the project (Stop All).
+pub fn cancel_all(root: &str) {
+    for o in load_all(root) {
+        cancel(root, &o.id);
+    }
 }
 
 fn configs_of(project: &Project) -> Result<Vec<RunConfig>, String> {
@@ -227,8 +297,13 @@ pub fn start_with_deps(project: &Project, config_id: &str) -> Result<String, Str
 
 #[allow(clippy::too_many_arguments)]
 fn begin(project: &Project, root: &str, configs: &[RunConfig], id: &str, steps: Vec<Step>, finals: Vec<String>, subject: String, group: bool) -> Result<(), String> {
-    if load(root, id).is_some() {
-        return Err("Its dependency chain is already starting. Stop it or wait for it to finish.".into());
+    if let Some(o) = load(root, id) {
+        if !stale(&o) {
+            return Err("Its dependency chain is already starting. Stop it or wait for it to finish.".into());
+        }
+        // Its timer was lost (a reload the activation could not recover from): start afresh.
+        host::log(openidea_plugin::LogLevel::Info, &format!("dependency chain of {id} was stuck; starting it again"));
+        clear(root, &o);
     }
     let mut st = RunState::load(root);
     let ide = ids::ide_ids(configs);
@@ -244,7 +319,7 @@ fn begin(project: &Project, root: &str, configs: &[RunConfig], id: &str, steps: 
         st.upsert(rec);
     }
     st.save();
-    let mut o = Orch { id: id.to_string(), steps, cur: 0, stage: Stage::Start, finals, subject, group };
+    let mut o = Orch { id: id.to_string(), steps, cur: 0, stage: Stage::Start, finals, subject, group, deadline_ms: None };
     drive(project, root, &mut o);
     Ok(())
 }
@@ -328,9 +403,7 @@ pub fn run_group(project: &Project, path: &str, sequential: bool) -> Result<(), 
 pub fn stop_group(project: &Project, path: &str) -> Result<(), String> {
     let root = project.root().map_err(|e| e.to_string())?;
     let (configs, members) = members_of(project, path)?;
-    if let Some(o) = load(&root, &format!("grp:{path}")) {
-        clear(&root, &o);
-    }
+    cancel(&root, &format!("grp:{path}"));
     let st = RunState::load(&root);
     let targets: Vec<(String, String)> = members
         .iter()
@@ -437,30 +510,31 @@ fn drive(project: &Project, root: &str, o: &mut Orch) {
                     }
                 }
                 o.stage = Stage::Waiting;
-                if let Err(e) = host::schedule(&timeout_timer(root, &o.id, o.cur), RUNNING_TIMEOUT_MS) {
-                    host::log(openidea_plugin::LogLevel::Warn, &format!("orchestration timeout timer: {e}"));
-                }
+                o.deadline_ms = Some(now_ms() + u64::from(RUNNING_TIMEOUT_MS));
             }
             Stage::Waiting => {
                 let rec = RunState::load(root).get(&o.steps[o.cur].id).cloned();
                 let id = o.steps[o.cur].id.clone();
                 match rec {
                     Some(r) if ready(&r) => {
+                        // The start timeout is over with this stage: only the delay (if any) is due.
                         let delay = o.steps[o.cur].delay;
                         if delay > 0 {
                             o.stage = Stage::Delaying;
-                            if let Err(e) = host::schedule(&step_timer(root, &o.id, o.cur), delay.saturating_mul(1000)) {
-                                abort(project, root, o, &id, &format!("cannot schedule the {delay}s delay: {e}"));
-                                return;
-                            }
-                        } else {
-                            o.cur += 1;
-                            o.stage = Stage::Start;
+                            o.deadline_ms = Some(now_ms() + u64::from(delay) * 1000);
                             continue;
                         }
+                        o.cur += 1;
+                        o.stage = Stage::Start;
+                        o.deadline_ms = None;
+                        continue;
                     }
                     Some(r) if r.phase == RunPhase::Failed => {
                         abort(project, root, o, &id, &exit_reason(Some(&r)));
+                        return;
+                    }
+                    Some(_) if o.deadline_ms.is_some_and(|d| d <= now_ms()) => {
+                        abort(project, root, o, &id, &format!("did not reach running state within {}s", RUNNING_TIMEOUT_MS / 1000));
                         return;
                     }
                     Some(_) => {}
@@ -479,18 +553,17 @@ fn drive(project: &Project, root: &str, o: &mut Orch) {
                     abort(project, root, o, &id, &exit_reason(Some(r)));
                     return;
                 }
+                if o.deadline_ms.is_none_or(|d| d <= now_ms()) {
+                    o.cur += 1;
+                    o.stage = Stage::Start;
+                    o.deadline_ms = None;
+                    continue;
+                }
                 save(root, o);
                 return;
             }
         }
     }
-}
-
-fn project_of(hash: &str) -> Option<(Project, String)> {
-    host::projects().ok()?.into_iter().find_map(|p| {
-        let r = p.root().ok()?;
-        (fnv1a64_hex(&r) == hash).then_some((p, r))
-    })
 }
 
 /// Re-examines the chains of every project after a run event.
@@ -510,33 +583,17 @@ pub fn poll_all() {
     }
 }
 
-/// A delay or timeout timer of a chain fired.
-pub fn on_timer(timer: &str) {
-    let Some(rest) = timer.strip_prefix("orch:") else { return };
-    let mut parts = rest.splitn(3, ':');
-    let (Some(hash), Some(chain), Some(step)) = (parts.next(), parts.next(), parts.next()) else { return };
-    let Some((project, root)) = project_of(hash) else { return };
-    let Some(mut o) = load_all(&root).into_iter().find(|o| fnv1a64_hex(&o.id) == chain) else { return };
-    if let Some(n) = step.strip_prefix('t').and_then(|n| n.parse::<usize>().ok()) {
-        if o.cur == n && o.stage == Stage::Waiting {
-            // One last look: the start may have been noticed just now.
-            drive(&project, &root, &mut o);
-            if load(&root, &o.id).is_some_and(|o2| o2.cur == n && o2.stage == Stage::Waiting) {
-                let id = o.steps[n].id.clone();
-                abort(&project, &root, &o, &id, &format!("did not reach running state within {}s", RUNNING_TIMEOUT_MS / 1000));
-            }
-        }
-    } else if step.parse::<usize>().is_ok_and(|n| o.cur == n && o.stage == Stage::Delaying) {
-        o.cur += 1;
-        o.stage = Stage::Start;
-        drive(&project, &root, &mut o);
-    }
+/// [`CHAIN_TIMER`] fired: every chain whose deadline passed advances (delay over) or times out.
+pub fn on_timer() {
+    poll_all();
+    arm();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::caps;
+    use crate::runs::state;
     use crate::launch::scripts::execution_list;
     use openidea_plugin::mock::MockHost;
     use openidea_plugin::Event;
@@ -655,15 +712,17 @@ mod tests {
     #[test]
     fn delay_uses_timer() {
         let (host, project) = setup(vec![cc("a", &[("rcm:b", 5)], None), cc("b", &[], None)]);
+        state::set_now_for_test(1_000_000);
         start_with_deps(&project, "a").unwrap();
-        assert!(host.timers().keys().all(|k| !k.ends_with(":0")), "no delay timer before the dependency is up");
+        assert_eq!(host.timers().get(CHAIN_TIMER), Some(&RUNNING_TIMEOUT_MS), "the start timeout, not a delay");
         started("b");
-        let timer = step_timer(ROOT, "a", 0);
-        assert_eq!(host.timers().get(&timer), Some(&5000));
+        assert_eq!(host.timers().get(CHAIN_TIMER), Some(&5000), "the start timeout gave way to the delay");
         assert_eq!(started_ids(&host), ["rcm-b"], "root waits for the delay");
-        let e = host.fire_timer(&timer).unwrap();
+        state::set_now_for_test(1_005_000);
+        let e = host.fire_timer(CHAIN_TIMER).unwrap();
         controller::on_event(&e);
         assert_eq!(started_ids(&host), ["rcm-b", "rcm-a"]);
+        assert!(!host.timers().contains_key(CHAIN_TIMER), "no chain left, no timer");
     }
 
     #[test]
@@ -673,7 +732,7 @@ mod tests {
         started("b");
         start_with_deps(&project, "a").unwrap();
         assert_eq!(started_ids(&host), ["rcm-b", "rcm-a"], "b once, then a without waiting out the delay");
-        assert!(host.timers().keys().all(|k| !k.starts_with("orch:")));
+        assert!(!host.timers().contains_key(CHAIN_TIMER));
     }
 
     fn detach(id: &str) {
@@ -691,7 +750,7 @@ mod tests {
         start_with_deps(&project, "a").unwrap();
         assert_eq!(started_ids(&host), ["rcm-a"], "the detached b is not started again");
         assert_eq!(phase("b"), Some(RunPhase::Detached));
-        assert!(host.timers().keys().all(|k| !k.starts_with("orch:")));
+        assert!(!host.timers().contains_key(CHAIN_TIMER));
     }
 
     #[test]
@@ -756,10 +815,11 @@ mod tests {
     #[test]
     fn start_timeout_aborts() {
         let (host, project) = setup(vec![cc("a", &[("rcm:b", 0)], None), cc("b", &[], None)]);
+        state::set_now_for_test(1_000_000);
         start_with_deps(&project, "a").unwrap();
-        let t = timeout_timer(ROOT, "a", 0);
-        assert_eq!(host.timers().get(&t), Some(&RUNNING_TIMEOUT_MS));
-        let e = host.fire_timer(&t).unwrap();
+        assert_eq!(host.timers().get(CHAIN_TIMER), Some(&RUNNING_TIMEOUT_MS));
+        state::set_now_for_test(1_000_000 + u64::from(RUNNING_TIMEOUT_MS));
+        let e = host.fire_timer(CHAIN_TIMER).unwrap();
         controller::on_event(&e);
         assert!(errors(&host)[0].contains("did not reach running state within 120s"));
         assert_eq!(phase("a"), Some(RunPhase::Skipped));
@@ -797,7 +857,7 @@ mod tests {
         started("b");
         started("c");
         assert_eq!(started_ids(&host), ["rcm-a", "rcm-b", "rcm-c"]);
-        assert!(host.timers().keys().all(|k| !k.starts_with("orch:") || k.contains(":t")), "no delays");
+        assert!(!host.timers().contains_key(CHAIN_TIMER), "no delays, chain done");
     }
 
     #[test]
@@ -942,5 +1002,101 @@ mod tests {
         started("x");
         assert_eq!(started_ids(&host), ["rcm-x", "rcm-a", "rcm-b"]);
         assert!(host.storage().keys().all(|k| !k.starts_with("orch/")));
+    }
+
+    // ---- final review: I1 chains after a reload, I2 timer budget ----
+
+    /// The host drops every timer of a plugin it reloads (`clear_plugin`); the new instance
+    /// activates with a fresh heartbeat.
+    fn reload_dropping_timers(host: &MockHost) {
+        for t in host.timers().into_keys() {
+            host::cancel_schedule(&t);
+        }
+        state::new_instance_for_test();
+        let _ = host::storage::set("heartbeat-ms", &state::now_ms().to_string());
+        controller::on_activate();
+    }
+
+    fn fire_chain_timers(host: &MockHost) {
+        for t in host.timers().into_keys().filter(|k| k.starts_with("orch")) {
+            let e = host.fire_timer(&t).unwrap();
+            controller::on_event(&e);
+        }
+    }
+
+    #[test]
+    fn reload_during_a_delay_rearms_the_chain() {
+        let (host, project) = setup(vec![cc("a", &[("rcm:b", 5)], None), cc("b", &[], None)]);
+        state::set_now_for_test(1_000_000);
+        start_with_deps(&project, "a").unwrap();
+        started("b");
+        reload_dropping_timers(&host);
+        assert!(host.timers().keys().any(|k| k.starts_with("orch")), "re-armed: {:?}", host.timers());
+        state::set_now_for_test(1_006_000);
+        fire_chain_timers(&host);
+        assert_eq!(started_ids(&host), ["rcm-b", "rcm-a"], "the root starts after the delay");
+        assert!(host.storage().keys().all(|k| !k.starts_with("orch/")));
+    }
+
+    #[test]
+    fn reload_while_waiting_rearms_the_chain() {
+        let (host, project) = setup(vec![cc("a", &[("rcm:b", 0)], None), cc("b", &[], None)]);
+        state::set_now_for_test(1_000_000);
+        start_with_deps(&project, "a").unwrap();
+        reload_dropping_timers(&host);
+        assert!(host.timers().keys().any(|k| k.starts_with("orch")), "re-armed: {:?}", host.timers());
+        // b's run belongs to the earlier instance (detached, so up as far as the chain cares).
+        fire_chain_timers(&host);
+        assert_eq!(started_ids(&host), ["rcm-b", "rcm-a"]);
+        assert!(host.storage().keys().all(|k| !k.starts_with("orch/")));
+    }
+
+    #[test]
+    fn a_stuck_chain_can_be_run_again_or_stopped_from_its_root() {
+        // Run again once the chain is overdue (its timer is gone for good).
+        let (host, project) = setup(vec![cc("a", &[("rcm:b", 5), ("rcm:c", 0)], None), cc("b", &[], None), cc("c", &[], None)]);
+        state::set_now_for_test(1_000_000);
+        start_with_deps(&project, "a").unwrap();
+        started("b");
+        for t in host.timers().into_keys() {
+            host::cancel_schedule(&t);
+        }
+        assert!(start_with_deps(&project, "a").is_err(), "not stuck yet: still refused");
+        state::set_now_for_test(1_000_000 + 60_000);
+        start_with_deps(&project, "a").unwrap();
+        assert_eq!(started_ids(&host), ["rcm-b", "rcm-c"], "a fresh chain: b is up, c starts");
+        // Stop on the root cancels a chain that is under way.
+        let (host, project) = setup(vec![cc("a", &[("rcm:b", 0)], None), cc("b", &[], None)]);
+        start_with_deps(&project, "a").unwrap();
+        controller::stop(&project, "a").unwrap();
+        assert!(host.storage().keys().all(|k| !k.starts_with("orch/")), "chain cancelled");
+        assert!(RunState::load(ROOT).get("a").is_none());
+        started("b");
+        assert_eq!(started_ids(&host), ["rcm-b"], "the root is not started any more");
+    }
+
+    /// I2: the host allows 16 pending timers per plugin. Every chain and every stop shares one
+    /// timer, so many chains with delays and Stop on many runs stay far below it.
+    #[test]
+    fn many_chains_and_stops_stay_within_the_timer_budget() {
+        let mut configs = Vec::new();
+        for i in 0..20 {
+            configs.push(cc(&format!("r{i}"), &[(&format!("rcm:d{i}"), 3)], None));
+            configs.push(cc(&format!("d{i}"), &[], None));
+            configs.push(cc(&format!("s{i}"), &[], None));
+        }
+        let (host, project) = setup(configs);
+        for i in 0..20 {
+            start_with_deps(&project, &format!("r{i}")).unwrap();
+            controller::start(&project, &format!("s{i}")).unwrap();
+        }
+        for i in 0..20 {
+            started(&format!("d{i}"));
+            controller::stop(&project, &format!("s{i}")).unwrap();
+        }
+        assert!(host.timers().len() <= 16, "{} timers: {:?}", host.timers().len(), host.timers());
+        assert!(errors(&host).is_empty(), "{:?}", errors(&host));
+        assert!((0..20).all(|i| phase(&format!("s{i}")) == Some(RunPhase::Stopping)));
+        assert!((0..20).all(|i| phase(&format!("r{i}")) == Some(RunPhase::Queued)), "no chain aborted");
     }
 }

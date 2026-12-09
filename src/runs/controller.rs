@@ -14,12 +14,13 @@ use crate::adapters;
 use crate::launch::{LaunchCtx, env_files, ids};
 use crate::model::RunConfig;
 use crate::store::{ConfigStore, Loaded};
-use crate::util::hash::fnv1a64_hex;
 use crate::util::platform;
 
 const HEARTBEAT_TIMER: &str = "heartbeat";
 const HEARTBEAT_EVERY_MS: u32 = 60_000;
-const STOP_TIMER_PREFIX: &str = "stop-timeout:";
+/// The one stop-timeout timer of the plugin: it fires at the earliest `stop_deadline_ms` of the
+/// `Stopping` records of every open project.
+pub(crate) const STOP_TIMER: &str = "stop-timeout";
 /// A stopped run that has not exited after this long is shown as running again.
 const STOP_TIMEOUT_MS: u32 = 15_000;
 const TITLE: &str = "Run Configurations";
@@ -237,9 +238,35 @@ fn start_watcher(cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx, st: &mut RunSta
     }
 }
 
-/// Timer that returns a `Stopping` run to `Running` when no exit came.
-pub(crate) fn stop_timer(root: &str, config_id: &str) -> String {
-    format!("{STOP_TIMER_PREFIX}{}:{}", fnv1a64_hex(root), fnv1a64_hex(config_id))
+/// Marks `r` as `Stopping` with its stop deadline.
+fn mark_stopping(r: &mut RunRecord) {
+    if r.phase != RunPhase::Stopping {
+        r.before_stop = Some(r.phase);
+    }
+    r.phase = RunPhase::Stopping;
+    r.stop_deadline_ms = Some(now_ms() + u64::from(STOP_TIMEOUT_MS));
+}
+
+/// Arms [`STOP_TIMER`] for the earliest stop deadline of all open projects, or cancels it when no
+/// stop is pending.
+pub(crate) fn arm_stop_timer() {
+    let next = host::projects()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|p| p.root().ok())
+        .flat_map(|root| RunState::load(&root).records)
+        .filter(|r| r.phase == RunPhase::Stopping)
+        .filter_map(|r| r.stop_deadline_ms)
+        .min();
+    match next {
+        Some(at) => {
+            let after = u32::try_from(at.saturating_sub(now_ms())).unwrap_or(u32::MAX).clamp(250, STOP_TIMEOUT_MS);
+            if let Err(e) = host::schedule(STOP_TIMER, after) {
+                log(LogLevel::Warn, &format!("stop timeout timer: {e}"));
+            }
+        }
+        None => host::cancel_schedule(STOP_TIMER),
+    }
 }
 
 /// The configuration's name for messages (its id when run.json cannot be read).
@@ -276,7 +303,15 @@ fn stop_quiet(op: &str) -> Result<(), Error> {
 pub fn stop(project: &Project, config_id: &str) -> Result<(), String> {
     let root = project.root().map_err(|e| e.to_string())?;
     let mut st = RunState::load(&root);
-    let Some(rec) = st.get(config_id).cloned() else { return Err("not running".into()) };
+    // Stop on the root of a dependency chain that is still starting cancels the chain (also one
+    // that got stuck: the way out of it).
+    let cancelled = super::orchestrator::cancel(&root, config_id);
+    if cancelled {
+        st = RunState::load(&root);
+    }
+    let Some(rec) = st.get(config_id).cloned() else {
+        return if cancelled { Ok(()) } else { Err("not running".into()) };
+    };
     if rec.is_pending() || rec.op_id.is_empty() {
         // A queued or skipped placeholder, or a start that never reached the host: dropping it
         // cancels the wait.
@@ -295,17 +330,12 @@ pub fn stop(project: &Project, config_id: &str) -> Result<(), String> {
     match stopped {
         Ok(()) => {
             if let Some(r) = st.get_mut(config_id) {
-                if r.phase != RunPhase::Stopping {
-                    r.before_stop = Some(r.phase);
-                }
-                r.phase = RunPhase::Stopping;
+                mark_stopping(r);
                 // The host still has the run (a crash restart, not a reload): it reports the exit.
                 r.control = None;
             }
             st.save();
-            if let Err(e) = host::schedule(&stop_timer(&root, config_id), STOP_TIMEOUT_MS) {
-                log(LogLevel::Warn, &format!("stop timeout timer: {e}"));
-            }
+            arm_stop_timer();
             Ok(())
         }
         Err(e) if matches!(e, Error::NotFound(_) | Error::Invalid(_)) && rec.control.is_some() => {
@@ -313,21 +343,16 @@ pub fn stop(project: &Project, config_id: &str) -> Result<(), String> {
             let control = rec.control.clone().unwrap_or(state::Control::Docker { id: String::new() });
             match reattach::stop_controlled(project, &config_name(project, config_id), &control)? {
                 true => {
-                    host::cancel_schedule(&stop_timer(&root, config_id));
                     st.remove(config_id);
                     st.save();
+                    arm_stop_timer();
                 }
                 false => {
                     if let Some(r) = st.get_mut(config_id) {
-                        if r.phase != RunPhase::Stopping {
-                            r.before_stop = Some(r.phase);
-                        }
-                        r.phase = RunPhase::Stopping;
+                        mark_stopping(r);
                     }
                     st.save();
-                    if let Err(e) = host::schedule(&stop_timer(&root, config_id), STOP_TIMEOUT_MS) {
-                        log(LogLevel::Warn, &format!("stop timeout timer: {e}"));
-                    }
+                    arm_stop_timer();
                     reattach::schedule_poll(&root);
                 }
             }
@@ -358,25 +383,29 @@ pub fn forget(project: &Project, config_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The stop timeout of a run fired: a run still `Stopping` did not exit and gets its phase back.
-fn stop_timed_out(timer: &str) {
-    let Some(rest) = timer.strip_prefix(STOP_TIMER_PREFIX) else { return };
-    let Some((root_hash, id_hash)) = rest.split_once(':') else { return };
-    let Ok(projects) = host::projects() else { return };
-    for p in projects {
+/// [`STOP_TIMER`] fired: every run still `Stopping` past its deadline did not exit and gets its
+/// phase back (a record of an earlier version without a deadline counts as overdue).
+fn stop_timed_out() {
+    let now = now_ms();
+    for p in host::projects().unwrap_or_default() {
         let Ok(root) = p.root() else { continue };
-        if fnv1a64_hex(&root) != root_hash {
+        let mut st = RunState::load(&root);
+        let mut overdue = Vec::new();
+        for rec in st.records.iter_mut().filter(|r| r.phase == RunPhase::Stopping && r.stop_deadline_ms.is_none_or(|d| d <= now)) {
+            rec.phase = rec.before_stop.take().unwrap_or(RunPhase::Running);
+            rec.restart_pending = false;
+            rec.stop_deadline_ms = None;
+            overdue.push(rec.config_id.clone());
+        }
+        if overdue.is_empty() {
             continue;
         }
-        let mut st = RunState::load(&root);
-        let Some(rec) = st.records.iter_mut().find(|r| fnv1a64_hex(&r.config_id) == id_hash && r.phase == RunPhase::Stopping) else { return };
-        rec.phase = rec.before_stop.take().unwrap_or(RunPhase::Running);
-        rec.restart_pending = false;
-        let id = rec.config_id.clone();
         st.save();
-        warn_user(&format!("Couldn't stop \"{}\": it did not exit within {} s. {RUN_WINDOW_HINT}", config_name(&p, &id), STOP_TIMEOUT_MS / 1000));
-        return;
+        for id in overdue {
+            warn_user(&format!("Couldn't stop \"{}\": it did not exit within {} s. {RUN_WINDOW_HINT}", config_name(&p, &id), STOP_TIMEOUT_MS / 1000));
+        }
     }
+    arm_stop_timer();
 }
 
 /// Stops and starts again once the host reports the exit.
@@ -442,9 +471,9 @@ fn locate(op_id: &str, config: &str) -> Option<(Project, RunState, String, Match
 pub fn on_event(event: &Event) {
     match event {
         Event::Timer(id) if id == HEARTBEAT_TIMER => heartbeat(),
-        Event::Timer(id) if id.starts_with("orch:") => super::orchestrator::on_timer(id),
-        Event::Timer(id) if id.starts_with(STOP_TIMER_PREFIX) => stop_timed_out(id),
-        Event::Timer(id) if id.starts_with(reattach::CHECK_PREFIX) || id.starts_with(reattach::POLL_PREFIX) => reattach::on_timer(id),
+        Event::Timer(id) if id == super::orchestrator::CHAIN_TIMER => super::orchestrator::on_timer(),
+        Event::Timer(id) if id == STOP_TIMER => stop_timed_out(),
+        Event::Timer(id) if id == reattach::CHECK_TIMER || id == reattach::POLL_TIMER => reattach::on_timer(id),
         Event::Other { kind, .. } if kind == "run-started" => match event.run_started() {
             Some(e) => {
                 run_started(&e.id, &e.config);
@@ -694,7 +723,6 @@ fn run_exited(id: &str, config: &str, status: Option<i32>, killed: bool) {
         return;
     }
     let Some(rec) = st.get(&cfg_id).cloned() else { return };
-    host::cancel_schedule(&stop_timer(st.root(), &cfg_id));
     if let Some(w) = &rec.watch_op_id {
         let _ = stop_quiet(w);
     }
@@ -705,6 +733,9 @@ fn run_exited(id: &str, config: &str, status: Option<i32>, killed: bool) {
     if rec.restart_pending {
         st.remove(&cfg_id);
         st.save();
+        if rec.phase == RunPhase::Stopping {
+            arm_stop_timer();
+        }
         if let Err(e) = start(&project, &cfg_id) {
             log(LogLevel::Warn, &format!("restart of {cfg_id} failed: {e}"));
         }
@@ -720,6 +751,9 @@ fn run_exited(id: &str, config: &str, status: Option<i32>, killed: bool) {
         st.remove(&cfg_id);
     }
     st.save();
+    if rec.phase == RunPhase::Stopping {
+        arm_stop_timer();
+    }
 }
 
 /// A terminal run ended: like a run exit. Closing the tab, or an exit after Stop (Ctrl-C), is not
@@ -727,8 +761,11 @@ fn run_exited(id: &str, config: &str, status: Option<i32>, killed: bool) {
 fn terminal_exited(id: &str, key: &str, status: Option<i32>, closed: bool) {
     let Some((project, mut st, cfg_id, _)) = locate(id, key) else { return };
     let Some(rec) = st.get(&cfg_id).cloned().filter(|r| r.terminal) else { return };
-    host::cancel_schedule(&stop_timer(st.root(), &cfg_id));
     st.remove(&cfg_id);
+    if rec.phase == RunPhase::Stopping {
+        st.save();
+        arm_stop_timer();
+    }
     if rec.restart_pending {
         st.save();
         if let Err(e) = run_in_terminal(&project, &cfg_id) {
@@ -752,6 +789,8 @@ fn heartbeat() {
     if any {
         arm_heartbeat();
     }
+    // Same-instance activation (idle reclaim): a pending stop keeps its timeout.
+    arm_stop_timer();
 }
 
 /// Activation: subscribe to run events and drop records of a previous IDE session.
@@ -773,6 +812,9 @@ pub fn on_activate() {
         }
         return;
     }
+    // The host dropped this plugin's timers if it reloaded it: chains get theirs back (a chain
+    // whose delay or timeout passed meanwhile moves on as soon as it fires).
+    super::orchestrator::rearm();
     let Ok(projects) = host::projects() else { return };
     let me = state::instance_id();
     for p in &projects {
@@ -789,6 +831,7 @@ pub fn on_activate() {
         for r in st.records.iter_mut().filter(|r| !r.op_id.is_empty() && r.instance_id != me && r.is_active()) {
             log(LogLevel::Info, &format!("run of {} belongs to an earlier plugin instance; detached", r.config_id));
             r.phase = RunPhase::Detached;
+            r.stop_deadline_ms = None;
             r.restart_pending = false;
             // Re-attached by an earlier instance: checked again like any detached run.
             r.control = None;
@@ -1083,11 +1126,12 @@ mod tests {
     #[test]
     fn stopping_without_an_exit_restores_the_phase_after_15s() {
         let (host, project) = setup();
+        state::set_now_for_test(1_000_000);
         let op = start(&project, "a").unwrap();
         restart(&project, "a").unwrap();
-        let timer = stop_timer(ROOT, "a");
-        assert_eq!(timer, format!("stop-timeout:{}:{}", crate::util::hash::fnv1a64_hex(ROOT), crate::util::hash::fnv1a64_hex("a")));
+        let timer = STOP_TIMER.to_string();
         assert_eq!(host.timers().get(&timer), Some(&15_000));
+        state::set_now_for_test(1_015_000);
         on_event(&host.fire_timer(&timer).unwrap());
         let rec = RunState::load(ROOT).get("a").cloned().unwrap();
         assert_eq!((rec.phase, rec.restart_pending), (RunPhase::Starting, false), "the phase it had before Stop");
@@ -1117,6 +1161,7 @@ mod tests {
     #[test]
     fn stop_of_a_detached_run_tries_the_host_first() {
         let (host, project) = setup();
+        state::set_now_for_test(1_000_000);
         let op = start(&project, "a").unwrap();
         reload(&host);
         assert_eq!(RunState::load(ROOT).get("a").unwrap().phase, RunPhase::Detached);
@@ -1124,7 +1169,8 @@ mod tests {
         assert_eq!(host.stopped_runs(), vec![op.clone()]);
         assert_eq!(RunState::load(ROOT).get("a").unwrap().phase, RunPhase::Stopping);
         // No exit: back to Detached, not to a phase it never had.
-        on_event(&host.fire_timer(&stop_timer(ROOT, "a")).unwrap());
+        state::set_now_for_test(1_020_000);
+        on_event(&host.fire_timer(STOP_TIMER).unwrap());
         assert_eq!(RunState::load(ROOT).get("a").unwrap().phase, RunPhase::Detached);
         stop(&project, "a").unwrap();
         on_event(&exited(&op, "rcm-a", 143, true));

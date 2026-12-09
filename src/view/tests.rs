@@ -1105,6 +1105,6 @@ fn ready_schedules_the_reattach_check_without_probing() {
     send(&host, json!({"cmd":"toolbar","id":"refresh"}));
     assert!(host.process_runs().is_empty());
     assert_eq!(crate::util::calls::count("run_command") + crate::util::calls::count("start"), 0);
-    assert!(host.timers().contains_key(&crate::runs::reattach::check_timer(ROOT)), "{:?}", host.timers());
+    assert!(host.timers().contains_key(crate::runs::reattach::CHECK_TIMER), "{:?}", host.timers());
     assert_eq!(RunState::load(ROOT).get("a").unwrap().phase, RunPhase::Detached, "checked later, by the timer");
 }
