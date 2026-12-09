@@ -6,6 +6,13 @@
 //! preview, shows as `"${X}"`). Two consequences: query values that are references are not
 //! percent-encoded (the TS code resolved them first), and a Basic header made from references is
 //! sent through `--basic -u user:pass` instead of a precomputed base64 header.
+//!
+//! Secrets never reach curl's argument list in a run (argv is readable by every local user, e.g.
+//! `/proc/<pid>/cmdline`): headers (credentials, tokens, API keys and user headers alike), `-u`,
+//! the OAuth client id and secret, and a URL that carries an API key go into [`Built`]'s
+//! `*_config` lists. The run's helper script writes them, values expanded, to a curl config file
+//! readable only by the user and passes it with `-K` ([`super`]). The copy preview keeps them
+//! inline. Bodies stay arguments.
 
 use crate::model::RunConfig;
 use crate::util::platform::Platform;
@@ -27,6 +34,42 @@ pub enum Target {
 pub struct Built {
     pub token: Option<Vec<Word>>,
     pub request: Vec<Word>,
+    /// Run only: secret-bearing options of the token request as curl config entries
+    /// (`(long option, value)`, e.g. `("header", "Authorization: …")`).
+    pub token_config: Vec<(&'static str, Word)>,
+    /// Run only: the same for the request.
+    pub request_config: Vec<(&'static str, Word)>,
+}
+
+/// Collects arguments; secret-bearing options go to `config` for a run, inline for the preview.
+struct Out {
+    target: Target,
+    args: Vec<Word>,
+    config: Vec<(&'static str, Word)>,
+}
+
+impl Out {
+    fn new(target: Target) -> Self {
+        Out { target, args: Vec::new(), config: Vec::new() }
+    }
+
+    /// `flag value` (preview) or the config entry `option = value` (run).
+    fn secret(&mut self, option: &'static str, flag: &str, value: Word) {
+        if self.target == Target::Run {
+            self.config.push((option, value));
+        } else {
+            self.args.extend([lit(flag), value]);
+        }
+    }
+
+    fn header(&mut self, name: &str, value: Word) {
+        self.secret("header", "-H", cat(&[lit(&format!("{name}: ")), value]));
+    }
+
+    /// A generated header that holds no secret (`Content-Type`, `Accept`): always an argument.
+    fn plain_header(&mut self, name: &str, value: &str) {
+        self.args.extend([lit("-H"), lit(&format!("{name}: {value}"))]);
+    }
 }
 
 fn lit(s: &str) -> Word {
@@ -126,15 +169,14 @@ fn form_key(key: &Word) -> Word {
     }).collect())
 }
 
-fn header(name: &str, value: Word) -> [Word; 2] {
-    [lit("-H"), cat(&[lit(&format!("{name}: ")), value])]
-}
-
 /// `Authorization: Basic …` as a header when both parts are literal, else `--basic -u user:pass`.
-fn basic(user: Word, pass: Word) -> Vec<Word> {
+fn basic(out: &mut Out, user: Word, pass: Word) {
     match (plain(&user), plain(&pass)) {
-        (Some(u), Some(p)) => header("Authorization", lit(&format!("Basic {}", base64(format!("{u}:{p}").as_bytes())))).to_vec(),
-        _ => vec![lit("--basic"), lit("-u"), cat(&[user, lit(":"), pass])],
+        (Some(u), Some(p)) => out.header("Authorization", lit(&format!("Basic {}", base64(format!("{u}:{p}").as_bytes())))),
+        _ => {
+            out.args.push(lit("--basic"));
+            out.secret("user", "-u", cat(&[user, lit(":"), pass]));
+        }
     }
 }
 
@@ -150,38 +192,42 @@ pub fn method_of(cfg: &RunConfig) -> String {
 }
 
 /// `grant_type=client_credentials` against the token endpoint (`fetchClientCredentialsToken`).
-fn token_args(cfg: &RunConfig, vars: &VarCtx, target: Target) -> Vec<Word> {
+fn token_args(cfg: &RunConfig, vars: &VarCtx, target: Target) -> Out {
     let r = |f: &str| resolve(&sub(cfg, "authOAuthClientCredentials", f), vars);
     let (id, secret, scope) = (r("clientId"), r("clientSecret"), r("scope"));
     let by_header = sub(cfg, "authOAuthClientCredentials", "clientAuth") != "body";
-    let mut a: Vec<Word> = Vec::new();
+    let mut a = Out::new(target);
     if target == Target::Run {
-        a.extend([lit("-sS"), lit("--fail")]);
+        a.args.extend([lit("-sS"), lit("--fail")]);
     }
-    a.extend([lit("-X"), lit("POST"), r("tokenUrl")]);
+    a.args.extend([lit("-X"), lit("POST"), r("tokenUrl")]);
     if by_header {
         // RFC 6749 §2.3.1: id and secret are form-encoded before they are joined.
-        a.extend(basic(encoded(&id), encoded(&secret)));
+        basic(&mut a, encoded(&id), encoded(&secret));
     }
-    a.extend(header("Content-Type", lit("application/x-www-form-urlencoded")));
-    a.extend(header("Accept", lit("application/json")));
-    a.extend([lit("--data-urlencode"), lit("grant_type=client_credentials")]);
-    if !by_header {
+    a.plain_header("Content-Type", "application/x-www-form-urlencoded");
+    a.plain_header("Accept", "application/json");
+    if by_header {
+        a.args.extend([lit("--data-urlencode"), lit("grant_type=client_credentials")]);
+    } else {
+        // With the id and secret in the config file, the grant type goes there too: the body
+        // keeps its field order (config entries come before the arguments that follow `-K`).
+        a.secret("data-urlencode", "--data-urlencode", lit("grant_type=client_credentials"));
         if !is_empty(&id) {
-            a.extend([lit("--data-urlencode"), cat(&[lit("client_id="), id])]);
+            a.secret("data-urlencode", "--data-urlencode", cat(&[lit("client_id="), id]));
         }
         if !is_empty(&secret) {
-            a.extend([lit("--data-urlencode"), cat(&[lit("client_secret="), secret])]);
+            a.secret("data-urlencode", "--data-urlencode", cat(&[lit("client_secret="), secret]));
         }
     }
     let scope_text = plain(&scope).map(|s| s.trim().to_string());
     if scope_text.as_deref() != Some("") {
-        a.extend([lit("--data-urlencode"), cat(&[lit("scope="), scope])]);
+        a.args.extend([lit("--data-urlencode"), cat(&[lit("scope="), scope])]);
     }
     if !flag(cfg, "verifyTls", true) {
-        a.push(lit("--insecure"));
+        a.args.push(lit("--insecure"));
     }
-    a.extend([lit("--max-time"), lit(&max_time(cfg))]);
+    a.args.extend([lit("--max-time"), lit(&max_time(cfg))]);
     a
 }
 
@@ -189,7 +235,8 @@ pub fn build(cfg: &RunConfig, vars: &VarCtx, target: Target) -> Built {
     let method = method_of(cfg);
     let kind = cfg.opt_str("authKind");
     let oauth = kind == "oauth-client-credentials";
-    let mut a: Vec<Word> = Vec::new();
+    let mut out = Out::new(target);
+    let a = &mut out.args;
     if target == Target::Run {
         a.push(lit("-sS"));
         if method != "HEAD" {
@@ -238,7 +285,12 @@ pub fn build(cfg: &RunConfig, vars: &VarCtx, target: Target) -> Built {
         }
         url = cat(&joined);
     }
-    a.push(url);
+    // An API key in the query makes the URL a secret too.
+    if api_in_query && target == Target::Run {
+        out.config.push(("url", url));
+    } else {
+        out.args.push(url);
+    }
 
     // User headers win over the generated Content-Type and Authorization.
     let user = rows(cfg, "headers", vars);
@@ -249,25 +301,24 @@ pub fn build(cfg: &RunConfig, vars: &VarCtx, target: Target) -> Built {
             "basic" => {
                 let u = resolve(&sub(cfg, "authBasic", "username"), vars);
                 if !is_empty(&u) {
-                    a.extend(basic(u, resolve(&sub(cfg, "authBasic", "password"), vars)));
+                    basic(&mut out, u, resolve(&sub(cfg, "authBasic", "password"), vars));
                 }
             }
             "bearer" => {
                 let t = resolve(&sub(cfg, "authBearer", "token"), vars);
                 if !is_empty(&t) {
-                    a.extend(header("Authorization", cat(&[lit("Bearer "), t])));
+                    out.header("Authorization", cat(&[lit("Bearer "), t]));
                 }
             }
             "oauth-client-credentials" => {
                 let token = if target == Target::Preview { lit("<access_token>") } else { Word(vec![Seg::Env(TOKEN_VAR.into())]) };
-                a.extend(header("Authorization", cat(&[lit("Bearer "), token])));
+                out.header("Authorization", cat(&[lit("Bearer "), token]));
             }
             _ => {}
         }
     }
     if api_key && !api_in_query && !plain(&api_name).is_some_and(|n| overridden(&n.to_lowercase())) {
-        a.push(lit("-H"));
-        a.push(cat(&[api_name, lit(": "), api_value]));
+        out.secret("header", "-H", cat(&[api_name, lit(": "), api_value]));
     }
     let content_type = match body_kind {
         "json" => Some("application/json"),
@@ -277,11 +328,12 @@ pub fn build(cfg: &RunConfig, vars: &VarCtx, target: Target) -> Built {
         _ => None,
     };
     if let Some(ct) = content_type.filter(|_| has_body && !overridden("content-type")) {
-        a.extend(header("Content-Type", lit(ct)));
+        out.plain_header("Content-Type", ct);
     }
     for r in user {
-        a.extend([lit("-H"), cat(&[r.key, lit(": "), r.value])]);
+        out.secret("header", "-H", cat(&[r.key, lit(": "), r.value]));
     }
+    let a = &mut out.args;
 
     match body_kind {
         "json" | "raw" | "xml" if has_body => a.extend([lit("--data-raw"), body]),
@@ -304,7 +356,12 @@ pub fn build(cfg: &RunConfig, vars: &VarCtx, target: Target) -> Built {
     }
     a.extend([lit("--max-time"), lit(&max_time(cfg))]);
 
-    Built { token: oauth.then(|| token_args(cfg, vars, target)), request: a }
+    let token = oauth.then(|| token_args(cfg, vars, target));
+    let (token, token_config) = match token {
+        Some(t) => (Some(t.args), t.config),
+        None => (None, Vec::new()),
+    };
+    Built { token, request: out.args, token_config, request_config: out.config }
 }
 
 /// A command line for display and copying: flags, methods and numbers bare, the rest quoted.

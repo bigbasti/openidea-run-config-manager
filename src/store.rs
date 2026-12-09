@@ -64,6 +64,8 @@ impl ConfigStore {
         };
         f(&mut file)?;
         Self::save(project, &file).map_err(|e| format!("cannot write run.json: {e}"))?;
+        // A removed configuration (or one whose id changed) leaves no secrets behind.
+        crate::launch::cleanup::after_change(project, &file.configs().0);
         Ok(file)
     }
 }

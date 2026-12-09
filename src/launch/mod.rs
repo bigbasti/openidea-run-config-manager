@@ -3,6 +3,7 @@
 use crate::util::platform::Platform;
 use crate::util::shell::Word;
 
+pub mod cleanup;
 pub mod ids;
 pub mod env_files;
 pub mod scripts;

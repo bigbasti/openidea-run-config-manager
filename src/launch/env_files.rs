@@ -97,13 +97,45 @@ pub fn vars_for(cfg: &RunConfig, root: &str) -> VarCtx {
     VarCtx { workspace_folder: root.to_string(), cwd: p.join(root, cfg.project_path()), platform: p }
 }
 
-fn cache_key(root: &str, raw: &str, loc: &EnvLoc) -> String {
+/// `envcache/<fnv(root)>/`: the cache entries of one project.
+pub fn cache_prefix(root: &str) -> String {
+    format!("{CACHE_PREFIX}{}/", fnv1a64_hex(root))
+}
+
+/// The cache entry of an env file of a project (one per project, so a project's entries can be
+/// evicted when no configuration of it refers to them any more).
+pub fn cache_key(root: &str, raw: &str, loc: &EnvLoc) -> String {
     let id = match loc {
         EnvLoc::Outside(abs) => abs.clone(),
         // The expanded path is only known after a probe: keyed by what the configuration says.
         EnvLoc::Expand | EnvLoc::Inside(_) => format!("{root}\n{raw}"),
     };
-    format!("{CACHE_PREFIX}{}", fnv1a64_hex(&id))
+    format!("{}{}", cache_prefix(root), fnv1a64_hex(&id))
+}
+
+/// The cache keys the env files of `configs` use (files inside the project are never cached).
+pub fn referenced_keys(configs: &[RunConfig], root: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    for cfg in configs {
+        let vars = vars_for(cfg, root);
+        for raw in cfg.env_files() {
+            match locate(&raw, &vars, root) {
+                EnvLoc::Inside(_) => {}
+                loc => keys.push(cache_key(root, &raw, &loc)),
+            }
+        }
+    }
+    keys
+}
+
+/// Entries of the earlier layout (`envcache/<fnv>`, not scoped to a project): dropped once, so a
+/// start reads such a file again.
+pub fn drop_legacy_cache() {
+    for k in host::storage::keys(CACHE_PREFIX).unwrap_or_default() {
+        if !k[CACHE_PREFIX.len()..].contains('/') {
+            let _ = host::storage::delete(&k);
+        }
+    }
 }
 
 /// The text of an env file without probing the machine (listing, tree, script writes): inside the

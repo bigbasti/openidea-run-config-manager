@@ -3,9 +3,12 @@
 //! `src/adapters/http-request/HttpRequestAdapter.ts`, `services/buildCurlCommand.ts` and the request
 //! building of `services/HttpRequestRunner.ts` ([`curl`]).
 //!
-//! Secrets: header, body and auth values are arguments of the curl command in the launch script (as
-//! env values are exports there); they never reach the plugin log. `${env:X}` references stay
-//! references the shell expands.
+//! Secrets: headers and auth values (and a URL with an API key) are written by a helper script to a
+//! curl config file next to it (mode 0600, removed when curl is done) and passed with `-K`, so
+//! they are never arguments of curl that other local users could read from the process list
+//! ([`curl`]). The helper script itself, like every launch script, holds them in the plugin
+//! directory (owner-only). Bodies stay arguments. Nothing reaches the plugin log. `${env:X}`
+//! references stay references the shell expands.
 //! OAuth 2 client credentials: the token request and the request run from a helper script next to
 //! the launch script (`sh` on macOS/Linux, `powershell` on Windows), which exports the token for the
 //! request.
@@ -102,10 +105,12 @@ impl Adapter for HttpRequest {
         let cwd = Word::lit(&ctx.root);
         let curl_program = p.tool("curl");
         let notice = !cfg.opt_str("assertScript").trim().is_empty();
-        if built.token.is_none() && !notice {
+        let secrets = !built.request_config.is_empty() || !built.token_config.is_empty();
+        if built.token.is_none() && !notice && !secrets {
             return Ok(LaunchSpec { cwd, env: vec![], path_prepend: vec![], program: Word::lit(&curl_program), args: built.request, files: vec![], on_exit: None });
         }
-        // A helper script: the OAuth token step and/or the note about the assert script.
+        // A helper script: the curl config file of the secrets, the OAuth token step and/or the
+        // note about the assert script.
         let line = |args: &[Word]| args.iter().map(|a| a.render_arg(p)).collect::<Vec<_>>().join(" ");
         let request_line = line(&built.request);
         let token_line = built.token.as_deref().map(line);
@@ -115,26 +120,40 @@ impl Adapter for HttpRequest {
         let base = format!("{dir}{sep}launch-{}-{}_http", crate::util::hash::fnv1a64_hex(&ctx.root), ctx.ide_id);
         let var = curl::TOKEN_VAR;
         let note = Word::lit(ASSERT_NOTICE).render(p);
+        let k = |entries: &[(&'static str, Word)]| if entries.is_empty() { String::new() } else { CONFIG_FLAG.to_string() };
         if p.is_windows() {
             let file = format!("{base}.ps1");
             let mut lines = vec!["$PSNativeCommandArgumentPassing = 'Legacy'".to_string()];
             if notice {
                 lines.push(format!("Write-Host {note}"));
             }
+            if secrets {
+                lines.extend(ps_config_prelude());
+            }
+            lines.push("$code = 1".to_string());
+            lines.push("try {".to_string());
             if let Some(token_line) = &token_line {
+                lines.extend(ps_write_config(&built.token_config));
                 lines.extend([
-                    format!("$resp = (& {curl_program} {token_line} | Out-String)"),
-                    "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }".to_string(),
+                    format!("$resp = (& {curl_program}{} {token_line} | Out-String)", k(&built.token_config)),
+                    "if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE } else {".to_string(),
                     "$tok = $null".to_string(),
                     "try { $tok = ($resp | ConvertFrom-Json).access_token } catch { }".to_string(),
-                    "if ([string]::IsNullOrEmpty($tok)) { [Console]::Error.WriteLine('OAuth: the token response has no access_token.'); exit 1 }".to_string(),
+                    "if ([string]::IsNullOrEmpty($tok)) { [Console]::Error.WriteLine('OAuth: the token response has no access_token.'); $code = 1 } else {".to_string(),
                     format!("$env:{var} = $tok"),
                 ]);
             }
+            lines.extend(ps_write_config(&built.request_config));
+            lines.extend([format!("& {curl_program}{} {request_line}", k(&built.request_config)), "$code = $LASTEXITCODE".to_string()]);
+            if token_line.is_some() {
+                lines.extend(["}".to_string(), "}".to_string()]);
+            }
             lines.extend([
-                format!("& {curl_program} {request_line}"),
-                "if ($null -eq $LASTEXITCODE) { exit 1 }".to_string(),
-                "exit $LASTEXITCODE".to_string(),
+                "} finally {".to_string(),
+                "if ($rcmCfg) { Remove-Item -LiteralPath $rcmCfg -Force -ErrorAction SilentlyContinue }".to_string(),
+                "}".to_string(),
+                "if ($null -eq $code) { exit 1 }".to_string(),
+                "exit $code".to_string(),
             ]);
             let text = lines.join("\r\n") + "\r\n";
             let args = vec![w("-NoProfile"), w("-NonInteractive"), w("-File"), w(&file)];
@@ -145,15 +164,26 @@ impl Adapter for HttpRequest {
             if notice {
                 text.push_str(&format!("printf '%s\\n' {note}\n"));
             }
+            if secrets {
+                text.push_str(SH_CONFIG_PRELUDE);
+            }
             if let Some(token_line) = &token_line {
+                text.push_str(&sh_write_config(&built.token_config));
                 text.push_str(&format!(
-                    "resp=$({curl_program} {token_line}) || exit $?\n\
+                    "resp=$({curl_program}{} {token_line}) || exit $?\n\
                      {var}=$(printf '%s' \"$resp\" | tr -d '\\r\\n' | sed -n 's/.*\"access_token\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p')\n\
                      [ -n \"${var}\" ] || {{ echo 'OAuth: the token response has no access_token.' >&2; exit 1; }}\n\
-                     export {var}\n"
+                     export {var}\n",
+                    k(&built.token_config)
                 ));
             }
-            text.push_str(&format!("exec {curl_program} {request_line}\n"));
+            if secrets {
+                // Not `exec`: the shell stays to remove the config file when curl is done.
+                text.push_str(&sh_write_config(&built.request_config));
+                text.push_str(&format!("{curl_program}{} {request_line}\nexit $?\n", k(&built.request_config)));
+            } else {
+                text.push_str(&format!("exec {curl_program} {request_line}\n"));
+            }
             Ok(LaunchSpec { cwd, env: vec![], path_prepend: vec![], program: w("sh"), args: vec![w(&file)], files: vec![(file, text)], on_exit: None })
         }
     }
@@ -161,6 +191,56 @@ impl Adapter for HttpRequest {
     fn editor_actions(&self) -> Option<&dyn EditorActions> {
         Some(&ACTIONS)
     }
+}
+
+// ---- the curl config file of a run's secrets ----
+
+/// curl's option that reads the config file the helper wrote.
+const CONFIG_FLAG: &str = r#" -K "$rcmCfg""#;
+
+/// sh: the config file lives next to the helper (`<plugin_dir>/launch-…_http.cfg`, a directory
+/// only the user can open), is created with mode 0600 (`umask 077`) and removed when the helper
+/// ends, however it ends (EXIT, and INT/TERM turned into exits). Values are written with
+/// `printf '%s'` (never as an argument of curl) and quoted for curl's config syntax: `\` and `"`
+/// escaped, CR/LF dropped (they would start a new option).
+const SH_CONFIG_PRELUDE: &str = "umask 077\n\
+rcmCfg=\"${0%.sh}.cfg\"\n\
+trap 'rm -f \"$rcmCfg\"' EXIT\n\
+trap 'exit 130' INT\n\
+trap 'exit 143' TERM\n\
+rcm_cq() { printf '%s' \"$1\" | tr -d '\\r\\n' | sed -e 's/\\\\/\\\\\\\\/g' -e 's/\"/\\\\\"/g'; }\n";
+
+/// sh: (re)writes the config file with `entries` (empty: nothing written).
+fn sh_write_config(entries: &[(&'static str, Word)]) -> String {
+    if entries.is_empty() {
+        return String::new();
+    }
+    let p = Platform::Mac;
+    let mut out = String::from("{\n");
+    for (option, value) in entries {
+        out.push_str(&format!("printf '%s = \"%s\"\\n' {option} \"$(rcm_cq {})\"\n", value.render(p)));
+    }
+    out.push_str("} > \"$rcmCfg\" || exit 1\n");
+    out
+}
+
+/// PowerShell: the config file next to the helper (`.cfg` for `.ps1`) in the plugin directory
+/// (owner-only ACL), removed in `finally`; values quoted for curl like on sh.
+fn ps_config_prelude() -> Vec<String> {
+    vec![
+        "$rcmCfg = [IO.Path]::ChangeExtension($PSCommandPath, '.cfg')".to_string(),
+        "function RcmCq([string]$v) { (($v -replace \"[`r`n]\", '') -replace '\\\\', '\\\\') -replace '\"', '\\\"' }".to_string(),
+    ]
+}
+
+/// PowerShell: (re)writes the config file with `entries` (UTF-8 without BOM).
+fn ps_write_config(entries: &[(&'static str, Word)]) -> Vec<String> {
+    if entries.is_empty() {
+        return Vec::new();
+    }
+    let p = Platform::Windows;
+    let lines: Vec<String> = entries.iter().map(|(option, value)| format!("('{option} = \"' + (RcmCq {}) + '\"')", value.render(p))).collect();
+    vec![format!("[IO.File]::WriteAllLines($rcmCfg, [string[]]@({}))", lines.join(", "))]
 }
 
 // ---- editor messages ----

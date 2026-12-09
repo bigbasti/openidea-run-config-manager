@@ -877,6 +877,7 @@ pub fn on_activate() {
             log(LogLevel::Warn, &format!("subscribe {k:?}: {e}"));
         }
     }
+    crate::launch::env_files::drop_legacy_cache();
     let fresh = state::read_heartbeat().is_some_and(|hb| now_ms().saturating_sub(hb) <= state::STALE_MS);
     if !fresh {
         // Every project's records, including those of projects that are not open now.

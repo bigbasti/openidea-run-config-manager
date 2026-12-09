@@ -169,6 +169,8 @@ pub fn execution_list(project: &Project) -> Vec<PluginExecutionConfiguration> {
             }
         }
     }
+    // Files of configurations that are gone: emptied (a plugin-directory name check, no probe).
+    super::cleanup::prune_scripts(&base.root, &configs);
     out
 }
 

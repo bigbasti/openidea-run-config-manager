@@ -1,5 +1,4 @@
 use super::*;
-use crate::util::shell::Seg;
 use openidea_plugin::mock::MockHost;
 
 fn base() -> Value {
@@ -321,10 +320,47 @@ fn variable_references_become_shell_expansions_in_the_launch_script() {
     let s = HttpRequest
         .launch(&cfg(json!({"authKind": "bearer", "authBearer": {"token": "${env:TOK}"}, "url": "${workspaceFolder}/x"})), &ctx_for(Platform::Mac))
         .unwrap();
-    assert!(s.args.iter().any(|a| a.0.contains(&Seg::Env("TOK".into()))));
-    assert!(s.args.contains(&Word::lit("/ws/x")));
-    let script = crate::launch::render_script(&s, "t", Platform::Mac);
-    assert!(script.contains("'Authorization: Bearer '\"${TOK}\""), "{script}");
+    let text = &s.files[0].1;
+    assert!(text.contains("curl -K \"$rcmCfg\" '-sS' '-i' '/ws/x'"), "{text}");
+    assert!(text.contains("\"$(rcm_cq 'Authorization: Bearer '\"${TOK}\")\""), "{text}");
+}
+
+/// I6: what a run sends as credentials (or any header) never is an argument of curl: argv is
+/// readable by every local user. The helper writes it to a 0600 config file passed with `-K`.
+#[test]
+fn secrets_never_reach_curl_arguments() {
+    let _h = MockHost::install();
+    let cases = [
+        json!({"authKind": "basic", "authBasic": {"username": "u", "password": "pw-SECRET"}}),
+        json!({"authKind": "basic", "authBasic": {"username": "u", "password": "${env:PW}SECRET"}}),
+        json!({"authKind": "bearer", "authBearer": {"token": "tok-SECRET"}}),
+        json!({"authKind": "apiKey", "authApiKey": {"name": "X-Key", "value": "key-SECRET", "location": "header"}}),
+        json!({"authKind": "apiKey", "authApiKey": {"name": "key", "value": "key-SECRET", "location": "query"}}),
+        json!({"headers": [row("X-Token", "hdr-SECRET", true)]}),
+        oauth(json!({"clientId": "id", "clientSecret": "cs-SECRET"})),
+        oauth(json!({"clientId": "id", "clientSecret": "cs-SECRET", "clientAuth": "body"})),
+    ];
+    for p in [Platform::Mac, Platform::Windows] {
+        for c in &cases {
+            let s = HttpRequest.launch(&cfg(c.clone()), &ctx_for(p)).unwrap();
+            assert!(s.args.iter().all(|a| !a.render(p).contains("SECRET") && !a.render(p).contains(&b64("u:pw-SECRET"))), "{p:?} {c}");
+            let text = &s.files.first().unwrap_or_else(|| panic!("{p:?} {c}: no helper")).1;
+            let curl_lines: Vec<&str> = text.lines().filter(|l| l.contains("curl")).collect();
+            assert!(!curl_lines.is_empty(), "{text}");
+            for l in &curl_lines {
+                assert!(!l.contains("SECRET") && !l.contains(&b64("u:pw-SECRET")) && l.contains("-K \"$rcmCfg\""), "{p:?} {c}: {l}");
+            }
+            if p.is_windows() {
+                assert!(text.contains("$rcmCfg = [IO.Path]::ChangeExtension($PSCommandPath, '.cfg')") && text.contains("Remove-Item -LiteralPath $rcmCfg"), "{text}");
+            } else {
+                let umask = text.find("umask 077").unwrap();
+                assert!(umask < text.find("> \"$rcmCfg\"").unwrap() && text.contains("trap 'rm -f \"$rcmCfg\"' EXIT"), "{text}");
+            }
+        }
+    }
+    // Without anything secret the request runs as before, without a helper.
+    let s = HttpRequest.launch(&cfg(json!({"method": "POST", "bodyKind": "json", "bodyRaw": "{}"})), &ctx_for(Platform::Mac)).unwrap();
+    assert_eq!(s.program, Word::lit("curl"));
 }
 
 fn plugin_file(ext: &str, root: &str) -> String {
@@ -342,20 +378,22 @@ fn oauth_runs_a_helper_script() {
     assert_eq!((s.program.clone(), s.args.clone()), (Word::lit("sh"), vec![Word::lit(&file)]));
     let text = &s.files[0].1;
     assert_eq!(s.files[0].0, file);
-    assert!(text.starts_with("#!/bin/sh\nresp=$(curl '-sS' '--fail' '-X' 'POST' 'https://auth.example.com/token' "), "{text}");
-    assert!(text.contains("'--basic' '-u' 'id:'\"${SECRET}\""), "{text}");
-    assert!(text.contains("export RCM_OAUTH_TOKEN\nexec curl '-sS' '-i'"), "{text}");
-    assert!(text.contains("'Authorization: Bearer '\"${RCM_OAUTH_TOKEN}\""), "{text}");
+    assert!(text.contains("\nresp=$(curl -K \"$rcmCfg\" '-sS' '--fail' '-X' 'POST' 'https://auth.example.com/token' "), "{text}");
+    assert!(text.contains("'--basic'") && text.contains("printf '%s = \"%s\"\\n' user \"$(rcm_cq 'id:'\"${SECRET}\")\""), "{text}");
+    assert!(text.contains("export RCM_OAUTH_TOKEN\n{\n"), "{text}");
+    assert!(text.contains("\"$(rcm_cq 'Authorization: Bearer '\"${RCM_OAUTH_TOKEN}\")\""), "{text}");
+    assert!(text.ends_with("curl -K \"$rcmCfg\" '-sS' '-i' 'https://example.com/api' '-L' '--max-redirs' '5' '--max-time' '30'\nexit $?\n"), "{text}");
 
     let s = HttpRequest.launch(&c, &ctx_for(Platform::Windows)).unwrap();
     let file = plugin_file(".ps1", "C:\\ws");
     assert_eq!(s.program, Word::lit("powershell"));
     assert_eq!(s.args, ["-NoProfile", "-NonInteractive", "-File", file.as_str()].map(Word::lit));
     let text = &s.files[0].1;
-    assert!(text.contains("$resp = (& curl.exe '-sS' '--fail' '-X' 'POST' 'https://auth.example.com/token' "), "{text}");
+    assert!(text.contains("$resp = (& curl.exe -K \"$rcmCfg\" '-sS' '--fail' '-X' 'POST' 'https://auth.example.com/token' "), "{text}");
     assert!(text.contains("ConvertFrom-Json") && text.contains("$env:RCM_OAUTH_TOKEN = $tok"), "{text}");
-    assert!(text.contains("& curl.exe '-sS' '-i'") && text.ends_with("exit $LASTEXITCODE\r\n"), "{text}");
-    assert!(text.contains("$env:SECRET"));
+    assert!(text.contains("& curl.exe -K \"$rcmCfg\" '-sS' '-i'") && text.ends_with("exit $code\r\n"), "{text}");
+    assert!(text.contains("(RcmCq ('id:' + $env:SECRET))"), "{text}");
+    assert!(text.contains("(RcmCq ('Authorization: Bearer ' + $env:RCM_OAUTH_TOKEN))"), "{text}");
 }
 
 #[test]
@@ -458,7 +496,9 @@ fn run_script(c: &RunConfig, env: &[(&str, &str)]) -> (String, i32) {
         cmd.env(k, v);
     }
     let out = cmd.output().unwrap();
+    let left: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.ends_with(".cfg")).collect();
     let _ = std::fs::remove_dir_all(&dir);
+    assert!(left.is_empty(), "the curl config file is removed: {left:?}");
     (String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr), out.status.code().unwrap_or(-1))
 }
 
@@ -481,6 +521,23 @@ fn real_curl_prints_status_line_headers_and_body() {
     assert!(request.starts_with("POST /things?q=a%20b HTTP/1.1"), "{request}");
     assert!(request.contains("Authorization: Bearer s3cret") && request.contains("Content-Type: application/json"), "{request}");
     assert!(request.ends_with("{\"k\": \"it's\"}"), "{request}");
+}
+
+/// I6: values are quoted for curl's config syntax: quotes and backslashes arrive as they are, a
+/// line break cannot start another option.
+#[test]
+fn real_curl_config_file_keeps_odd_values_intact() {
+    let _h = MockHost::install();
+    if !have_curl() {
+        return;
+    }
+    let (port, server) = serve(vec!["HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"]);
+    let c = cfg(json!({"url": format!("http://127.0.0.1:{port}/x"), "authKind": "bearer", "authBearer": {"token": "${env:RCM_T_TOKEN}"}}));
+    let (out, code) = run_script(&c, &[("RCM_T_TOKEN", "a\"b\\c\nurl = \"http://127.0.0.1:1/evil\"")]);
+    assert_eq!(code, 0, "{out}");
+    let request = &server.join().unwrap()[0];
+    assert!(request.starts_with("GET /x "), "{request}");
+    assert!(request.contains("Authorization: Bearer a\"b\\curl = \"http://127.0.0.1:1/evil\"\r\n"), "{request}");
 }
 
 #[test]
