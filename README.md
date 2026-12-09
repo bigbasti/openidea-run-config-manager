@@ -21,7 +21,9 @@ Requirements: Rust with the `wasm32-wasip2` target and the `openidea-plugin` CLI
     `README.md` — to `<stage>.tmp`, then swaps them into the stage directory in one step), then
     reload the plugin from disk (Settings > Plugins).
   - `RCM_STAGE_DIR` overrides the stage directory (default
-    `$HOME/.rcm-openidea-dev/bigbasti.run-config-manager`).
+    `$HOME/.rcm-openidea-dev/bigbasti.run-config-manager`). It must be missing, empty, or an earlier
+    stage of this plugin, and may neither contain the worktree nor lie inside it; anything else is
+    refused before anything is built or deleted.
 
 `web/` and `dist/` are build output and git-ignored. `openidea-plugin check` needs `web/tree.html` and
 `web/editor.html` to exist because the manifest references them.
