@@ -26,13 +26,19 @@ impl Word {
         self.render_inner(p, true)
     }
 
+    /// Merges adjacent literals. An `Env` whose name is not a plain identifier is
+    /// never interpolated into shell text: it becomes the inert literal `${env:NAME}`.
     fn merged(&self) -> Vec<Seg> {
         let mut out: Vec<Seg> = Vec::new();
         for s in &self.0 {
-            match (s, out.last_mut()) {
+            let s = match s {
+                Seg::Env(n) if !valid_env_name(n) => Seg::Lit(format!("${{env:{n}}}")),
+                other => other.clone(),
+            };
+            match (&s, out.last_mut()) {
                 (Seg::Lit(a), _) if a.is_empty() => {}
                 (Seg::Lit(a), Some(Seg::Lit(b))) => b.push_str(a),
-                _ => out.push(s.clone()),
+                _ => out.push(s),
             }
         }
         out
@@ -40,10 +46,12 @@ impl Word {
 
     fn render_inner(&self, p: Platform, native_arg: bool) -> String {
         let segs = self.merged();
+        let win = p.is_windows();
         if segs.is_empty() {
-            return "''".to_string();
+            // PowerShell (Legacy) drops an empty native argument; `""` survives.
+            return if win && native_arg { "'\"\"'" } else { "''" }.to_string();
         }
-        if !p.is_windows() {
+        if !win {
             return segs
                 .iter()
                 .map(|s| match s {
@@ -52,30 +60,35 @@ impl Word {
                 })
                 .collect();
         }
+        // PowerShell wraps an argument containing whitespace in quotes itself, so a
+        // trailing backslash run must be doubled to not escape that closing quote.
+        let has_ws = segs.iter().any(|s| matches!(s, Seg::Lit(l) if l.chars().any(char::is_whitespace)));
+        let last = segs.len() - 1;
         let parts: Vec<String> = segs
             .iter()
-            .map(|s| match s {
+            .enumerate()
+            .map(|(i, s)| match s {
                 Seg::Lit(l) => {
-                    let l = if native_arg { msvcrt_escape(l) } else { l.clone() };
+                    let l = if native_arg { msvcrt_escape(l, has_ws && i == last) } else { l.clone() };
                     format!("'{}'", ps_double_quotes(&l))
                 }
-                Seg::Env(n) => ps_env(n),
+                Seg::Env(n) => format!("$env:{n}"),
             })
             .collect();
         if parts.len() == 1 {
-            parts.into_iter().next().unwrap()
+            let one = parts.into_iter().next().unwrap();
+            // A lone unset variable would be $null and dropped as a native argument.
+            if native_arg && matches!(segs[0], Seg::Env(_)) { format!("\"{one}\"") } else { one }
         } else {
             format!("({})", parts.join(" + "))
         }
     }
 }
 
-fn ps_env(name: &str) -> String {
-    if name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        format!("$env:{name}")
-    } else {
-        format!("${{env:{name}}}")
-    }
+fn valid_env_name(n: &str) -> bool {
+    let mut cs = n.chars();
+    matches!(cs.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
+        && cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// PowerShell treats the typographic single quotes as quote characters too; double each.
@@ -91,7 +104,7 @@ fn ps_double_quotes(s: &str) -> String {
 }
 
 /// Each `"` becomes `\"`; backslashes directly before it are doubled.
-fn msvcrt_escape(s: &str) -> String {
+fn msvcrt_escape(s: &str, double_trailing: bool) -> String {
     let mut out = String::with_capacity(s.len());
     let mut bs = 0usize;
     for c in s.chars() {
@@ -109,7 +122,7 @@ fn msvcrt_escape(s: &str) -> String {
             }
         }
     }
-    out.extend(std::iter::repeat('\\').take(bs));
+    out.extend(std::iter::repeat('\\').take(if double_trailing { bs * 2 } else { bs }));
     out
 }
 
@@ -177,6 +190,43 @@ mod tests {
         assert_eq!(r("C:\\dir\\"), r#"'C:\dir\'"#);
         // plain render (assignments) is not escaped
         assert_eq!(Word::lit("say \"hi\"").render(Platform::Windows), "'say \"hi\"'");
+    }
+
+    #[test]
+    fn ps_native_trailing_backslash_with_whitespace() {
+        let r = |s: &str| Word::lit(s).render_arg(Platform::Windows);
+        assert_eq!(r("C:\\my dir\\"), r#"'C:\my dir\\'"#);
+        assert_eq!(r("-Dout=C:\\Program Files\\x\\"), r#"'-Dout=C:\Program Files\x\\'"#);
+        assert_eq!(r("C:\\dir\\"), r#"'C:\dir\'"#);
+        // plain render is untouched
+        assert_eq!(Word::lit("C:\\my dir\\").render(Platform::Windows), r#"'C:\my dir\'"#);
+    }
+
+    #[test]
+    fn ps_native_empty_and_lone_env_args() {
+        assert_eq!(Word::lit("").render_arg(Platform::Windows), "'\"\"'");
+        assert_eq!(Word(vec![]).render_arg(Platform::Windows), "'\"\"'");
+        assert_eq!(Word(vec![Seg::Env("X".into())]).render_arg(Platform::Windows), "\"$env:X\"");
+        assert_eq!(Word(vec![Seg::Env("X".into())]).render_arg(Platform::Mac), "\"${X}\"");
+        // assignments keep the plain forms
+        assert_eq!(Word::lit("").render(Platform::Windows), "''");
+        assert_eq!(Word(vec![Seg::Env("X".into())]).render(Platform::Windows), "$env:X");
+    }
+
+    #[test]
+    fn invalid_env_names_render_inert() {
+        let evil = "a}; touch /tmp/rcm_pwned_x; :{";
+        let w = Word(vec![Seg::Env(evil.into())]);
+        let _ = std::fs::remove_file("/tmp/rcm_pwned_x");
+        let out = Command::new("sh")
+            .args(["-c", &format!("printf %s {}", w.render(Platform::Mac))])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("${{env:{evil}}}"));
+        assert!(!std::path::Path::new("/tmp/rcm_pwned_x").exists());
+        assert_eq!(w.render(Platform::Windows), format!("'${{env:{evil}}}'"));
+        assert_eq!(Word(vec![Seg::Env("".into())]).render_arg(Platform::Windows), "'${env:}'");
+        assert_eq!(Word(vec![Seg::Env("1A".into())]).render(Platform::Linux), "'${env:1A}'");
     }
 
     #[test]
