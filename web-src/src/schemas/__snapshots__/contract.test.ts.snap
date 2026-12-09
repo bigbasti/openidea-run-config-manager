@@ -376,3 +376,391 @@ Leave blank to use whatever \`node\` is on \`PATH\` when the IDE started.",
   ],
 }
 `;
+
+exports[`golden detection contexts > 'spring-boot' > the form built from the context matches the snapshot 1`] = `
+{
+  "advanced": [
+    {
+      "help": "Load environment variables from one or more \`.env\` files. Files are loaded fresh on every run, so editing a file takes effect without re-saving the config.
+
+Files are loaded **top-to-bottom** — when two files declare the same key, the later file wins. The "Environment variables" table below has the highest priority and overrides any values from \`.env\` files.
+
+**Merge order at launch:**
+- process env
+- \`.env\` files (top to bottom)
+- the table below
+- adapter overrides
+
+A missing file is highlighted in orange and skipped at run time (the launch continues).
+
+**Supported syntax:** \`KEY=value\`, \`# comments\`, single/double quotes, and a leading \`export \`. Inline \`\${OTHER}\` expansion is intentionally NOT supported — keep values literal.",
+      "key": "envFiles",
+      "kind": "envFileList",
+      "label": ".env files",
+    },
+    {
+      "examples": [
+        "SPRING_PROFILES_ACTIVE=dev",
+        "JAVA_HOME=/opt/jdk-21",
+        "DB_URL=\${DB_URL}",
+      ],
+      "help": "Merged on top of inherited env.
+
+**Note:** \`JAVA_OPTS\` is NOT read by Gradle / Spring Boot \`bootRun\` — it's a convention of shell wrappers (\`catalina.sh\`, \`maven\`) only. Put JVM flags in the **VM args** field above (they're injected via \`JAVA_TOOL_OPTIONS\` for gradle mode).
+
+Supports \`\${VAR}\` and \`\${env:VAR}\` (environment variables), \`\${workspaceFolder}\`, \`\${userHome}\`, and \`\${cwd}\` / \`\${projectPath}\`. Unresolved variables expand to an empty string at launch.",
+      "key": "env",
+      "kind": "kv",
+      "label": "Environment variables",
+    },
+    {
+      "examples": [
+        "--server.port=8081",
+        "--debug",
+        "--config=\${workspaceFolder}/conf",
+      ],
+      "help": "Passed to the Spring Boot app. Supports \`\${VAR}\` and \`\${env:VAR}\` (environment variables), \`\${workspaceFolder}\`, \`\${userHome}\`, and \`\${cwd}\` / \`\${projectPath}\`. Unresolved variables expand to an empty string at launch.",
+      "inspectable": true,
+      "key": "programArgs",
+      "kind": "text",
+      "label": "Program args",
+      "placeholder": "--server.port=8081",
+    },
+    {
+      "examples": [
+        "-Xmx1g",
+        "-Xmx2g -XX:+UseG1GC",
+        "-Dapp.home=\${workspaceFolder}",
+      ],
+      "help": "JVM flags.
+
+**Applied as:**
+- directly in \`java-main\` mode
+- wrapped in \`-Dspring-boot.run.jvmArguments\` for Maven
+- injected via \`JAVA_TOOL_OPTIONS\` for Gradle (\`bootRun\` has no first-class \`vmArgs\` channel, but the forked JVM honors \`JAVA_TOOL_OPTIONS\`)
+
+Supports \`\${VAR}\` and \`\${env:VAR}\` (environment variables), \`\${workspaceFolder}\`, \`\${userHome}\`, and \`\${cwd}\` / \`\${projectPath}\`. Unresolved variables expand to an empty string at launch.",
+      "inspectable": true,
+      "key": "vmArgs",
+      "kind": "text",
+      "label": "VM args",
+      "placeholder": "-Xmx1g",
+    },
+    {
+      "help": "Configurations that must be started before this one.
+
+The runner walks the list **in order** — each dependency is started and waited on until it reaches a running state, then the delay (in seconds) elapses, then the next step runs.
+
+Recursive: a dependency with its own dependencies triggers them first. Cycles are detected at run time.",
+      "key": "dependsOn",
+      "kind": "dependencyList",
+      "label": "Depends on",
+      "options": [],
+    },
+    {
+      "help": "When **enabled** (default), the integrated terminal closes automatically once the process exits — either naturally or via the Stop button.
+
+When **disabled**, the terminal lingers after the process ends so you can scroll back through the logs; press any key to dismiss it.
+
+Useful for diagnosing crashes — the typical case where stopping a config blanked out the terminal before you could read the error.",
+      "inlineLabel": true,
+      "key": "closeTerminalOnExit",
+      "kind": "boolean",
+      "label": "Close terminal as soon as process ends",
+    },
+  ],
+  "common": [
+    {
+      "examples": [
+        "API server",
+        "Backend dev",
+      ],
+      "help": "Display name shown in the sidebar. Purely cosmetic.",
+      "key": "name",
+      "kind": "text",
+      "label": "Name",
+      "placeholder": "My Spring App",
+      "required": true,
+    },
+    {
+      "examples": [
+        "",
+        "backend",
+        "services/api",
+      ],
+      "help": "Path to the Spring Boot project root, relative to the workspace folder.",
+      "key": "projectPath",
+      "kind": "folderPath",
+      "label": "Project path",
+      "relativeTo": "workspaceFolder",
+      "validateBuildPath": "either",
+    },
+    {
+      "help": "How to start the app. Maven/Gradle invoke the build tool's Spring Boot task (slower but picks up source changes). java-main runs the compiled class directly — fastest, but you must build first. Detected build tool: gradle.",
+      "key": "typeOptions.launchMode",
+      "kind": "select",
+      "label": "Launch mode",
+      "options": [
+        {
+          "label": "Maven (mvn spring-boot:run)",
+          "value": "maven",
+        },
+        {
+          "label": "Gradle (bootRun)",
+          "value": "gradle",
+        },
+        {
+          "label": "java -cp ... MainClass",
+          "value": "java-main",
+        },
+      ],
+    },
+    {
+      "examples": [
+        "dev",
+        "dev,local",
+        "prod",
+      ],
+      "help": "Detected 2 profile(s) from application-*.{properties,yml,yaml}. Check the ones you want active; add custom ones in the text field.",
+      "key": "typeOptions.profiles",
+      "kind": "csvChecklist",
+      "label": "Active profiles",
+      "options": [
+        {
+          "label": "dev",
+          "value": "dev",
+        },
+        {
+          "label": "prod",
+          "value": "prod",
+        },
+      ],
+      "placeholder": "Custom profiles (comma-separated)",
+    },
+  ],
+  "typeSpecific": [
+    {
+      "dependsOn": {
+        "equals": "gradle",
+        "key": "typeOptions.launchMode",
+      },
+      "help": "Which gradle binary to invoke. Detected: ./gradlew. Override if the wrapper is missing or out-of-date.",
+      "key": "typeOptions.gradleCommand",
+      "kind": "select",
+      "label": "Gradle command",
+      "options": [
+        {
+          "label": "./gradlew (wrapper)",
+          "value": "./gradlew",
+        },
+        {
+          "label": "gradle (system)",
+          "value": "gradle",
+        },
+      ],
+    },
+    {
+      "dependsOn": {
+        "equals": "gradle",
+        "key": "typeOptions.gradleCommand",
+      },
+      "examples": [
+        "/opt/gradle/gradle-8.5",
+        "/usr/share/gradle",
+      ],
+      "help": "Gradle install directory. Used only when "Gradle command" is set to "gradle" (system). Leave blank to use "gradle" from PATH. Auto-detected installs appear in the dropdown.",
+      "key": "typeOptions.gradlePath",
+      "kind": "selectOrCustom",
+      "label": "Gradle installation",
+      "options": [
+        {
+          "label": "/Users/u/.gradle/wrapper/dists/gradle-8.5-bin/abc/gradle-8.5",
+          "value": "/Users/u/.gradle/wrapper/dists/gradle-8.5-bin/abc/gradle-8.5",
+        },
+      ],
+      "placeholder": "/opt/gradle/gradle-7.6.2",
+    },
+    {
+      "dependsOn": {
+        "equals": "maven",
+        "key": "typeOptions.launchMode",
+      },
+      "examples": [
+        "/opt/maven/apache-maven-3.9.6",
+        "/usr/share/maven",
+      ],
+      "help": "Maven install directory. Leave blank to use "mvn" from PATH.",
+      "key": "typeOptions.mavenPath",
+      "kind": "selectOrCustom",
+      "label": "Maven installation",
+      "options": [
+        {
+          "label": "/opt/homebrew/opt/maven/libexec",
+          "value": "/opt/homebrew/opt/maven/libexec",
+        },
+      ],
+      "placeholder": "/opt/maven/apache-maven-3.9.6",
+    },
+    {
+      "dependsOn": {
+        "equals": [
+          "maven",
+          "gradle",
+          "java-main",
+        ],
+        "key": "typeOptions.launchMode",
+      },
+      "help": "Absolute path to the Gradle/Maven project root (where settings.gradle / reactor pom.xml lives). Detected: /ws/demo. Override only if auto-detection picked wrong.",
+      "key": "typeOptions.buildRoot",
+      "kind": "text",
+      "label": "Build root",
+      "placeholder": "(auto-detected)",
+    },
+    {
+      "examples": [
+        "/usr/lib/jvm/jdk-21",
+        "/opt/jdk-17",
+      ],
+      "help": "Java installation used for this config. Always shown (no longer just for \`java-main\`) — Maven / Gradle also need the right JDK to compile sources that target newer Java releases.
+
+**Applied as:**
+- the \`java\` binary when \`launchMode=java-main\`
+- \`JAVA_HOME\` for the \`./gradlew\` / \`mvn\` child process (build-time compilation, \`bootRun\`, tests, classpath recompute)
+
+Leave blank to inherit \`JAVA_HOME\` from the shell that launched the IDE.",
+      "key": "typeOptions.jdkPath",
+      "kind": "selectOrCustom",
+      "label": "JDK",
+      "options": [
+        {
+          "label": "/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home — Java 21.0.2",
+          "value": "/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home",
+        },
+        {
+          "label": "/Users/u/.sdkman/candidates/java/17.0.9-zulu — Java 17.0.9 (Azul Systems, Inc.)",
+          "value": "/Users/u/.sdkman/candidates/java/17.0.9-zulu",
+        },
+      ],
+      "placeholder": "/path/to/jdk",
+    },
+    {
+      "dependsOn": {
+        "equals": "java-main",
+        "key": "typeOptions.launchMode",
+      },
+      "examples": [
+        "com.example.MyApp",
+        "com.example.Server",
+      ],
+      "help": "Scanned 2 candidate(s). 🚀 marks @SpringBootApplication classes.",
+      "key": "typeOptions.mainClass",
+      "kind": "selectOrCustom",
+      "label": "Main class",
+      "options": [
+        {
+          "label": "🚀 com.example.api.ApiApplication",
+          "value": "com.example.api.ApiApplication",
+        },
+        {
+          "label": "com.example.api.tools.Cli",
+          "value": "com.example.api.tools.Cli",
+        },
+      ],
+      "placeholder": "com.example.MyApp",
+      "required": true,
+    },
+    {
+      "action": {
+        "busyLabel": "Recomputing…",
+        "id": "recomputeClasspath",
+        "label": "Recompute classpath",
+        "sideToggle": {
+          "help": "When enabled, the classpath is rebuilt by the build tool every time you start this configuration, and the saved value above is overwritten with the result.
+
+Use this when your project picks up new dependencies frequently — without it, a saved classpath can go stale (missing a newly-added jar, or pinning an upgraded library to its old version) and the app launches against the wrong classes.
+
+**Cost:** each launch waits for the recompute, which adds the build tool's startup time (Gradle/Maven daemon: a few seconds; cold daemon: up to a minute).",
+          "key": "typeOptions.recomputeClasspathOnRun",
+          "label": "Recompute classpath on each run",
+        },
+      },
+      "dependsOn": {
+        "equals": "java-main",
+        "key": "typeOptions.launchMode",
+      },
+      "help": "Colon-separated on macOS/Linux, semicolon on Windows. Click "Recompute classpath" to populate from your build tool. Values containing "*" are a placeholder hint — recompute before saving.",
+      "key": "typeOptions.classpath",
+      "kind": "textarea",
+      "label": "Classpath",
+      "placeholder": "target/classes:lib/*",
+      "required": true,
+      "rows": 3,
+    },
+    {
+      "examples": [
+        "api",
+        "services/auth",
+      ],
+      "help": "For multi-module projects, the submodule name or relative path. Purely informational in v1.",
+      "key": "typeOptions.module",
+      "kind": "text",
+      "label": "Module (optional)",
+      "placeholder": "api",
+    },
+    {
+      "examples": [
+        "8080",
+        "8081",
+      ],
+      "help": "Informational — the app itself is responsible for binding.",
+      "key": "port",
+      "kind": "number",
+      "label": "Port (optional)",
+      "max": 65535,
+      "min": 1,
+    },
+    {
+      "dependsOn": {
+        "equals": [
+          "gradle",
+          "java-main",
+        ],
+        "key": "typeOptions.launchMode",
+      },
+      "help": "Launches a second Gradle task in continuous mode alongside the app: \`./gradlew -t :<module>:classes :<module>:processResources\`.
+
+Edits to Java sources and resource files (\`application*.properties\`, templates, \`static/\`) trigger a recompile → DevTools picks up the classpath change and warm-restarts the Spring context.
+
+**Requirements** (all three must hold for hot reload to actually fire):
+- \`org.springframework.boot:spring-boot-devtools\` on the classpath. Best declared as \`developmentOnly\` in \`build.gradle\` so it's excluded from production artifacts.
+- \`bootRun\` must fork a separate JVM (the Spring Boot plugin's default) so DevTools can restart the app without bringing down Gradle.
+- For multi-module projects: edits to **sibling** modules the app depends on won't be picked up by \`:<module>:classes\` alone. If you need cross-module hot-reload, replace this shortcut with a manually-authored Gradle Task config that runs \`-t build -x test -x check\` from the build root.
+
+If hot reload isn't working, open the \`(watch)\` terminal and verify Gradle is actually rebuilding on your save — if it is but the app doesn't reload, the issue is DevTools on the classpath, not the watcher.
+
+Requires **Gradle** — Maven mode has no built-in watch task.",
+      "inlineLabel": true,
+      "key": "typeOptions.rebuildOnSave",
+      "kind": "boolean",
+      "label": "Rebuild on save (hot reload)",
+      "warning": undefined,
+      "warningDependsOn": {
+        "equals": true,
+        "key": "typeOptions.rebuildOnSave",
+      },
+    },
+    {
+      "help": "Forces ANSI colors in the terminal by setting spring.output.ansi.enabled=ALWAYS plus FORCE_COLOR=1 / CLICOLOR_FORCE=1 env vars. Libraries that auto-detect TTY will stop stripping color codes. Also injects -Dlogging.pattern.console=… via JAVA_TOOL_OPTIONS so Spring Boot's default Logback console appender emits %clr(…) ANSI wrappers.",
+      "inlineLabel": true,
+      "key": "typeOptions.colorOutput",
+      "kind": "boolean",
+      "label": "Colored log output",
+      "warning": "A custom logback / log4j2 config was found in src/main/resources with its own <pattern>. Our colored-output pattern is injected via -Dlogging.pattern.console, which the project's file overrides. The FORCE_COLOR env vars are still set (so libraries like Spring Boot banner / child processes still colour their output), but the main log line format comes from your logback file. Either reference \${LOG_PATTERN} in your custom pattern, or delete the custom logback file to fall back to Spring Boot's default.",
+      "warningDependsOn": {
+        "equals": true,
+        "key": "typeOptions.colorOutput",
+      },
+    },
+  ],
+}
+`;

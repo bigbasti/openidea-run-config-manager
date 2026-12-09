@@ -46,9 +46,9 @@ pub fn start(project: &Project, config_id: &str) -> Result<String, String> {
         .map(|(_, i)| i)
         .ok_or_else(|| format!("unknown configuration {config_id}"))?;
     let cfg = configs.iter().find(|c| c.id() == config_id).ok_or_else(|| format!("unknown configuration {config_id}"))?;
-    if adapters::adapter(cfg.kind()).is_none() {
+    let Some(adapter) = adapters::adapter(cfg.kind()) else {
         return Err(adapters::unsupported_message(cfg.kind()));
-    }
+    };
 
     let mut rec = RunRecord::new(config_id, &ide_id, RunPhase::Preparing);
     rec.kind = cfg.kind().to_string();
@@ -60,6 +60,17 @@ pub fn start(project: &Project, config_id: &str) -> Result<String, String> {
         root: root.clone(),
         platform: platform::current(),
     };
+    // `prepareLaunch` work on the machine (Spring Boot: recompute the classpath). A failure is
+    // reported and the stored configuration runs.
+    let prepared = match adapter.prepare(project, cfg, &ctx) {
+        Ok(c) => c,
+        Err(e) => {
+            log(LogLevel::Warn, &e);
+            host::notify(openidea_plugin::NotificationLevel::Warning, "Run Configurations", &e);
+            None
+        }
+    };
+    let cfg = prepared.as_ref().unwrap_or(cfg);
     if let Err(e) = write_script(cfg, &ide_id, &ctx, false) {
         st.remove(config_id);
         st.save();
@@ -842,6 +853,48 @@ mod tests {
             files: vec![],
             on_exit: None,
         }
+    }
+
+    fn spring_setup(answer: &'static str, status: i32) -> (MockHost, Project) {
+        let host = MockHost::install().with_capabilities(&["process:sh", "project.read", "project.write", "events", "storage"]);
+        host.set_project_root(Some(ROOT));
+        caps::set(&["process:sh".to_string()]);
+        platform::set_for_test(platform::Platform::Mac);
+        host.on_process("sh", move |_, _| Ok(openidea_plugin::ProcessOutput { status: Some(status), stdout: answer.into(), stderr: "boom".into() }));
+        let sb = json!({"id":"s","name":"api","type":"spring-boot","projectPath":"api","workspaceFolder":"p","env":{},"programArgs":"","vmArgs":"",
+            "typeOptions":{"launchMode":"java-main","buildTool":"maven","gradleCommand":"./gradlew","profiles":"","mainClass":"com.x.App",
+            "classpath":"stale.jar","jdkPath":"","module":"","gradlePath":"","mavenPath":"","buildRoot":"","recomputeClasspathOnRun":true}});
+        host.add_file(".vscode/run.json", &json!({"version":"1.1.0","configurations":[sb]}).to_string());
+        host.add_file("api/pom.xml", "<project/>");
+        let project = host.invocation().project().expect("project");
+        host.set_execution_configurations(execution_list(&project));
+        (host, project)
+    }
+
+    fn written_script(ide_id: &str) -> String {
+        let path = crate::launch::scripts::script_path(ROOT, ide_id, platform::Platform::Mac).unwrap();
+        host::fs::read_file(&path).unwrap()
+    }
+
+    #[test]
+    fn start_recomputes_the_classpath_before_writing_the_script() {
+        let (host, project) = spring_setup("/m2/a.jar\n", 0);
+        start(&project, "s").unwrap();
+        let script = written_script("rcm-s");
+        assert!(script.contains("'-cp' '/p/api/target/classes:/m2/a.jar' 'com.x.App'"), "{script}");
+        assert!(host.tasks().iter().any(|t| t.title.contains("classpath") && t.ended));
+        // The stored configuration keeps its classpath.
+        assert!(project.read_file(".vscode/run.json").unwrap().contains("stale.jar"));
+    }
+
+    #[test]
+    fn failed_recompute_launches_the_stored_classpath_and_tells_the_user() {
+        let (host, project) = spring_setup("", 1);
+        start(&project, "s").unwrap();
+        assert!(written_script("rcm-s").contains("'-cp' 'stale.jar'"));
+        let n = host.notifications();
+        assert!(n.iter().any(|n| n.level == openidea_plugin::NotificationLevel::Warning && n.body.contains("api") && n.body.contains("boom")), "{:?}", n.iter().map(|n| &n.body).collect::<Vec<_>>());
+        assert_eq!(host.configuration_runs()[0].1, "rcm-s");
     }
 
     #[test]

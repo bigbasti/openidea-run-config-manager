@@ -453,11 +453,11 @@ fn errors(host: &MockHost) -> Vec<String> {
 
 #[test]
 fn unsupported_type_is_an_info_notice() {
-    let (host, project) = setup(vec![of_type("n", "go"), of_type("s", "spring-boot")]);
+    let (host, project) = setup(vec![of_type("n", "go"), of_type("s", "tomcat")]);
     host.set_execution_configurations(crate::launch::scripts::execution_list(&project));
     action(&host, "run", "cfg:n");
     action(&host, "restart", "cfg:s");
-    assert_eq!(infos(&host), [GO_UNSUPPORTED, "Running Spring Boot configurations isn't supported in this build yet."]);
+    assert_eq!(infos(&host), [GO_UNSUPPORTED, "Running Tomcat configurations isn't supported in this build yet."]);
     assert!(errors(&host).is_empty());
     assert!(RunState::load(ROOT).records.is_empty(), "no record left behind");
     assert!(host.configuration_runs().is_empty());

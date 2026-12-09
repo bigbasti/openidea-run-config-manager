@@ -32,6 +32,12 @@ pub fn run(project: &Project, program: &str, args: &[&str]) -> Result<ProcessOut
     shell(project, &if p.is_windows() { format!("& {line}") } else { line })
 }
 
+/// Runs a rendered launch script (`launch::render_script`) through the platform shell and returns
+/// its output; the BOM a script file carries is dropped. A non-zero exit is not an error.
+pub fn run_script(project: &Project, script: &str) -> Result<ProcessOutput, Error> {
+    shell(project, script.trim_start_matches('\u{feff}'))
+}
+
 /// Expands a leading `~` / `%USERPROFILE%` through [`home`] (probed only when needed).
 fn expand_home(project: &Project, path: &str) -> String {
     let rest = if let Some(r) = path.strip_prefix('~') {

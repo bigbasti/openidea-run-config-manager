@@ -8,6 +8,7 @@ use crate::model::RunConfig;
 
 pub mod custom_command;
 pub mod npm;
+pub mod spring_boot;
 
 /// `DetectionResult` of `RuntimeAdapter.ts`.
 #[derive(Clone, Debug, PartialEq)]
@@ -47,13 +48,19 @@ pub trait Adapter: Sync {
     fn watch_launch(&self, _cfg: &RunConfig, _ctx: &LaunchCtx) -> Option<LaunchSpec> {
         None
     }
+    /// `prepareLaunch` work that needs the machine (e.g. recomputing a classpath). Runs in `start`
+    /// before the launch script is written; `Ok(Some(cfg))` replaces the configuration for this
+    /// launch only. An error is reported and the stored configuration is launched.
+    fn prepare(&self, _project: &Project, _cfg: &RunConfig, _ctx: &LaunchCtx) -> Result<Option<RunConfig>, String> {
+        Ok(None)
+    }
     /// Type-specific messages of the editor page, for types that have some.
     fn editor_actions(&self) -> Option<&dyn crate::editor::EditorActions> {
         None
     }
 }
 
-static REGISTRY: [&dyn Adapter; 2] = [&custom_command::CustomCommand, &npm::Npm];
+static REGISTRY: [&dyn Adapter; 3] = [&custom_command::CustomCommand, &npm::Npm, &spring_boot::SpringBoot];
 
 pub fn registry() -> &'static [&'static dyn Adapter] {
     &REGISTRY
