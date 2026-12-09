@@ -187,9 +187,11 @@ fn action(project: &Project, action: &str, key: &str) -> Result<(), String> {
         ("run", Target::Config(id)) => runs::start_with_deps(project, &id).map(|_| ()),
         ("stop", Target::Config(id)) => runs::stop(project, &id),
         ("restart", Target::Config(id)) => runs::restart(project, &id),
-        ("edit" | "fix", Target::Config(_) | Target::Invalid(_)) => {
-            not_yet("The configuration editor");
-            Ok(())
+        ("edit" | "fix", Target::Config(id)) => crate::editor::open_edit(project, &find_config(project, &id)?),
+        ("edit" | "fix", Target::Invalid(i)) => {
+            let file = current_file(project).ok_or("run.json cannot be read")?;
+            let raw = file.raw_entry(i).ok_or("entry not found")?.clone();
+            crate::editor::open_fix(project, i, &raw)
         }
         ("clone", Target::Config(id)) => clone(project, &id),
         ("delete", Target::Config(id)) => delete(project, &id),
@@ -357,10 +359,7 @@ fn add_item(project: &Project, path: &str) -> Result<(), String> {
                 Ok(())
             })
         }
-        Some("new") => {
-            not_yet("The configuration editor");
-            Ok(())
-        }
+        Some("new") => crate::editor::open_create(project, Some(path)),
         _ => Ok(()),
     }
 }
@@ -430,10 +429,7 @@ fn delete_group(project: &Project, path: &str) -> Result<(), String> {
 
 fn toolbar(project: &Project, id: &str) -> Result<(), String> {
     match id {
-        "add" => {
-            not_yet("The configuration editor");
-            Ok(())
-        }
+        "add" => crate::editor::open_create(project, None),
         "auto-create" => {
             not_yet("Auto-creating configurations");
             Ok(())

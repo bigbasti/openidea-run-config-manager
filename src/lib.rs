@@ -11,6 +11,8 @@ pub mod caps;
 pub mod launch;
 pub mod runs;
 pub mod model;
+pub mod probe;
+pub mod editor;
 pub mod envfile;
 pub mod store;
 pub mod util;
@@ -36,6 +38,7 @@ impl Plugin for Main {
         let mut changed_files: Vec<String> = Vec::new();
         for e in events {
             match e {
+                Event::Timer(id) if id == editor::SLOW_TIMER => editor::on_timer(),
                 Event::FilesChanged(batch) => match batch.project.clone().or_else(|| ctx.project().and_then(|p| p.root().ok())) {
                     Some(root) => changed_files.push(root),
                     None => changed_files.extend(projects.iter().filter_map(|p| p.root().ok())),
@@ -75,6 +78,9 @@ fn run_signature(project: &Project) -> Vec<(String, runs::RunPhase, Option<i32>)
 
 impl Views for Main {
     fn render(&mut self, view: &str, _viewport: Option<Viewport>, _ctx: &Invocation) -> Result<View, Error> {
+        if view == editor::DIALOG {
+            return Ok(View::message("The configuration editor is shown by the plugin's page."));
+        }
         if view != view::VIEW {
             return Err(Error::NotFound(view.into()));
         }
@@ -83,6 +89,10 @@ impl Views for Main {
     }
 
     fn handle(&mut self, view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
+        if view == editor::DIALOG {
+            editor::on_view_event(event, ctx);
+            return Ok(());
+        }
         let ViewEvent::Message(text) = event else { return Ok(()) };
         if view != view::VIEW {
             return Ok(());

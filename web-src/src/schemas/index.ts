@@ -1,0 +1,24 @@
+// The page builds the form from the adapter's detection context: Rust sends `kind` and
+// `context`, never a schema. One module per configuration type (`schemas/<kind>.ts`, the TS
+// adapter's `getFormSchema`), registered here as the adapter tasks port them.
+import type { RunConfigType } from '../shared/types';
+import type { FormSchema } from '../shared/formSchema';
+import { customCommandSchema } from './custom-command';
+
+export type SchemaFn = (context: Record<string, unknown>) => FormSchema;
+
+const SCHEMAS: Partial<Record<RunConfigType, SchemaFn>> = {
+  'custom-command': customCommandSchema,
+};
+
+/** The form of `kind` for a detection `context`; throws for a type without a form yet. */
+export function schemaFor(kind: RunConfigType, context: Record<string, unknown>): FormSchema {
+  const fn = SCHEMAS[kind];
+  if (!fn) throw new Error(`No form for configuration type "${kind}" yet.`);
+  return fn(context);
+}
+
+/** Registers (or, in tests, replaces) the form of `kind`. */
+export function registerSchema(kind: RunConfigType, fn: SchemaFn): void {
+  SCHEMAS[kind] = fn;
+}

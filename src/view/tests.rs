@@ -427,11 +427,11 @@ fn expansion_persisted() {
 }
 
 #[test]
-fn edit_and_add_notify_until_editor_exists() {
+fn edit_opens_the_editor_dialog() {
     let (host, _project) = setup(vec![cc("a", None)]);
     action(&host, "edit", "cfg:a");
-    send(&host, json!({"cmd":"toolbar","id":"add"}));
-    assert_eq!(host.notifications().len(), 2);
+    assert_eq!(host.revealed_views(), ["editor"]);
+    assert!(host.notifications().is_empty());
 }
 
 #[test]

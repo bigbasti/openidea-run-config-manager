@@ -46,6 +46,10 @@ pub trait Adapter: Sync {
     fn watch_launch(&self, _cfg: &RunConfig, _ctx: &LaunchCtx) -> Option<LaunchSpec> {
         None
     }
+    /// Type-specific messages of the editor page, for types that have some.
+    fn editor_actions(&self) -> Option<&dyn crate::editor::EditorActions> {
+        None
+    }
 }
 
 static REGISTRY: [&dyn Adapter; 1] = [&custom_command::CustomCommand];
@@ -63,6 +67,21 @@ thread_local! {
 #[cfg(test)]
 pub fn register_for_test(a: &'static dyn Adapter) {
     TEST_ADAPTERS.with(|t| t.borrow_mut().push(a));
+}
+
+/// Every adapter (on test threads, the registered test adapters too).
+pub fn all() -> Vec<&'static dyn Adapter> {
+    #[allow(unused_mut)]
+    let mut out: Vec<&'static dyn Adapter> = registry().to_vec();
+    #[cfg(test)]
+    TEST_ADAPTERS.with(|t| {
+        for a in t.borrow().iter().rev() {
+            if !out.iter().any(|b| b.kind() == a.kind()) {
+                out.push(*a);
+            }
+        }
+    });
+    out
 }
 
 pub fn adapter(kind: &str) -> Option<&'static dyn Adapter> {

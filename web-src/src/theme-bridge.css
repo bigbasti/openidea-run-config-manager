@@ -1,6 +1,7 @@
 /*
  * VS Code theme variables used by the pages, mapped to the IDE's (`--openidea-*`, set on the frame's
- * root and updated on theme changes). Task 10 extends this list for the editor form.
+ * root and updated on theme changes). Every `var(--vscode-*)` under `src/` must be defined here.
+ * Tints are mixed from the IDE's colours so they suit light and dark themes alike.
  */
 :root {
   --vscode-font-family: var(--openidea-font-ui, system-ui, sans-serif);
@@ -33,6 +34,52 @@
   --vscode-charts-foreground: var(--openidea-fg, #cccccc);
   --vscode-inputValidation-warningBorder: var(--openidea-warning, #cca700);
   --vscode-inputValidation-errorBorder: var(--openidea-danger, #be1100);
+
+  /* editor form (web-src/src/editor) */
+  --vscode-editor-background: var(--openidea-bg, #1e1e1e);
+  --vscode-editor-foreground: var(--openidea-fg, #cccccc);
+  --vscode-editor-font-size: var(--openidea-font-size, 13px);
+  --vscode-editor-lineHighlightBackground: var(--openidea-bg-hover, rgba(128, 128, 128, 0.12));
+  --vscode-editor-findMatchHighlightBackground: color-mix(in srgb, var(--openidea-warning, #cca700) 30%, transparent);
+  --vscode-editorLineNumber-foreground: var(--openidea-fg-muted, #858585);
+  --vscode-editorWarning-foreground: var(--openidea-warning, #cca700);
+  --vscode-editorWidget-background: var(--openidea-bg-elevated, #252526);
+  --vscode-widget-border: var(--openidea-border, #454545);
+  --vscode-panel-border: var(--openidea-border, #454545);
+  --vscode-notificationCenterHeader-background: var(--openidea-bg-elevated, #252526);
+  --vscode-sideBarSectionHeader-background: var(--openidea-bg-elevated, #252526);
+  --vscode-input-background: var(--openidea-bg-input, #3c3c3c);
+  --vscode-input-foreground: var(--openidea-fg, #cccccc);
+  --vscode-input-border: var(--openidea-border, #454545);
+  --vscode-input-placeholderForeground: var(--openidea-fg-muted, #9d9d9d);
+  --vscode-inputOption-hoverBackground: var(--openidea-bg-hover, rgba(128, 128, 128, 0.2));
+  --vscode-inputValidation-errorBackground: color-mix(in srgb, var(--openidea-danger, #be1100) 15%, var(--openidea-bg-input, #3c3c3c));
+  --vscode-inputValidation-errorForeground: var(--openidea-fg, #cccccc);
+  --vscode-inputValidation-warningBackground: color-mix(in srgb, var(--openidea-warning, #cca700) 15%, var(--openidea-bg-input, #3c3c3c));
+  --vscode-inputValidation-warningForeground: var(--openidea-fg, #cccccc);
+  --vscode-dropdown-background: var(--openidea-bg-input, #3c3c3c);
+  --vscode-dropdown-foreground: var(--openidea-fg, #cccccc);
+  --vscode-dropdown-border: var(--openidea-border, #454545);
+  --vscode-list-activeSelectionForeground: var(--openidea-fg-strong, var(--openidea-fg, #ffffff));
+  --vscode-button-secondaryBackground: var(--openidea-bg-elevated, #3a3d41);
+  --vscode-button-secondaryForeground: var(--openidea-fg, #cccccc);
+  --vscode-progressBar-background: var(--openidea-accent, #0078d4);
+  --vscode-textCodeBlock-background: color-mix(in srgb, var(--openidea-fg, #cccccc) 8%, transparent);
+  --vscode-textPreformat-foreground: var(--openidea-fg-strong, var(--openidea-fg, #d7ba7d));
+  --vscode-terminal-ansiGreen: var(--openidea-success, #89d185);
+  --vscode-debugView-valueChangedHighlight: var(--openidea-accent, #569cd6);
+  --vscode-debugTokenExpression-name: var(--openidea-link, #c586c0);
+  --vscode-debugTokenExpression-string: var(--openidea-warning, #ce9178);
+  --vscode-debugTokenExpression-number: var(--openidea-success, #b5cea8);
+  --vscode-debugTokenExpression-boolean: var(--openidea-info, #4e94ce);
+}
+
+/* Native controls (checkboxes, scrollbars, selects) follow the IDE theme, not the OS. */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 html,

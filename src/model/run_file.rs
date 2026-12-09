@@ -151,6 +151,17 @@ impl RunFile {
         self.entries_mut().push(cfg);
     }
 
+    /// Replaces the entry at `index` (repairing an invalid entry where it stands).
+    pub fn replace_at(&mut self, index: usize, cfg: Value) -> bool {
+        match self.entries_mut().get_mut(index) {
+            Some(slot) => {
+                *slot = cfg;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// The stored entry at `index` of `configurations`, valid or not.
     pub fn raw_entry(&self, index: usize) -> Option<&Value> {
         self.entries().get(index)
