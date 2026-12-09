@@ -1,0 +1,11 @@
+[project]
+name = "demo"
+version = "0.1.0"
+dependencies = [
+  "fastapi>=0.100",
+  "uvicorn[standard]>=0.27",
+  "requests",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

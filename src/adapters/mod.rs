@@ -12,6 +12,7 @@ pub mod java;
 pub mod java_shared;
 pub mod maven_goal;
 pub mod npm;
+pub mod python;
 pub mod quarkus;
 pub mod spring_boot;
 pub mod tomcat;
@@ -66,7 +67,7 @@ pub trait Adapter: Sync {
     }
 }
 
-static REGISTRY: [&dyn Adapter; 8] = [
+static REGISTRY: [&dyn Adapter; 9] = [
     &custom_command::CustomCommand,
     &npm::Npm,
     &spring_boot::SpringBoot,
@@ -75,6 +76,7 @@ static REGISTRY: [&dyn Adapter; 8] = [
     &maven_goal::MavenGoal,
     &gradle_task::GradleTask,
     &tomcat::Tomcat,
+    &python::Python,
 ];
 
 pub fn registry() -> &'static [&'static dyn Adapter] {

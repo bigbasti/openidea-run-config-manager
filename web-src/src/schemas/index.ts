@@ -8,6 +8,7 @@ import { gradleTaskSchema } from './gradle-task';
 import { javaSchema } from './java';
 import { mavenGoalSchema } from './maven-goal';
 import { npmSchema } from './npm';
+import { pythonSchema } from './python';
 import { quarkusSchema } from './quarkus';
 import { springBootSchema } from './spring-boot';
 import { tomcatSchema } from './tomcat';
@@ -20,6 +21,7 @@ const SCHEMAS: Partial<Record<RunConfigType, SchemaFn>> = {
   java: javaSchema,
   'maven-goal': mavenGoalSchema,
   npm: npmSchema,
+  python: pythonSchema,
   quarkus: quarkusSchema,
   'spring-boot': springBootSchema,
   tomcat: tomcatSchema,

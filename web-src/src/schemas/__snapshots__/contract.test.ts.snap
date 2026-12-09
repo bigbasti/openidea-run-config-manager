@@ -1069,6 +1069,335 @@ Leave blank to use whatever \`node\` is on \`PATH\` when the IDE started.",
 }
 `;
 
+exports[`golden detection contexts > 'python' > the form built from the context matches the snapshot 1`] = `
+{
+  "advanced": [
+    {
+      "help": "Load environment variables from one or more \`.env\` files. Files are loaded fresh on every run, so editing a file takes effect without re-saving the config.
+
+Files are loaded **top-to-bottom** — when two files declare the same key, the later file wins. The "Environment variables" table below has the highest priority and overrides any values from \`.env\` files.
+
+**Merge order at launch:**
+- process env
+- \`.env\` files (top to bottom)
+- the table below
+- adapter overrides
+
+A missing file is highlighted in orange and skipped at run time (the launch continues).
+
+**Supported syntax:** \`KEY=value\`, \`# comments\`, single/double quotes, and a leading \`export \`. Inline \`\${OTHER}\` expansion is intentionally NOT supported — keep values literal.",
+      "key": "envFiles",
+      "kind": "envFileList",
+      "label": ".env files",
+    },
+    {
+      "examples": [
+        "DJANGO_SETTINGS_MODULE=myproj.settings",
+        "DEBUG=1",
+      ],
+      "help": "Merged on top of inherited env. Supports \`\${VAR}\` and \`\${env:VAR}\` (environment variables), \`\${workspaceFolder}\`, \`\${userHome}\`, and \`\${cwd}\` / \`\${projectPath}\`. Unresolved variables expand to an empty string at launch.",
+      "key": "env",
+      "kind": "kv",
+      "label": "Environment variables",
+    },
+    {
+      "help": "Arguments passed to the script / module / framework command. Supports \`\${VAR}\` and \`\${env:VAR}\` (environment variables), \`\${workspaceFolder}\`, \`\${userHome}\`, and \`\${cwd}\` / \`\${projectPath}\`. Unresolved variables expand to an empty string at launch.",
+      "inspectable": true,
+      "key": "programArgs",
+      "kind": "text",
+      "label": "Program args",
+      "placeholder": "--verbose",
+    },
+    {
+      "examples": [
+        "-O",
+        "-W default",
+        "-Xfaulthandler",
+      ],
+      "help": "Flags passed to the python interpreter itself (before the script / -m). E.g. \`-O\` (optimize), \`-W default\` (warning filter), \`-Xfaulthandler\`. Supports \`\${VAR}\` and \`\${env:VAR}\` (environment variables), \`\${workspaceFolder}\`, \`\${userHome}\`, and \`\${cwd}\` / \`\${projectPath}\`. Unresolved variables expand to an empty string at launch.",
+      "inspectable": true,
+      "key": "vmArgs",
+      "kind": "text",
+      "label": "Interpreter args",
+      "placeholder": "-O -W default",
+    },
+    {
+      "help": "Configurations that must be started before this one.
+
+The runner walks the list **in order** — each dependency is started and waited on until it reaches a running state, then the delay (in seconds) elapses, then the next step runs.
+
+Recursive: a dependency with its own dependencies triggers them first. Cycles are detected at run time.",
+      "key": "dependsOn",
+      "kind": "dependencyList",
+      "label": "Depends on",
+      "options": [],
+    },
+    {
+      "help": "When **enabled** (default), the integrated terminal closes automatically once the process exits — either naturally or via the Stop button.
+
+When **disabled**, the terminal lingers after the process ends so you can scroll back through the logs; press any key to dismiss it.
+
+Useful for diagnosing crashes — the typical case where stopping a config blanked out the terminal before you could read the error.",
+      "inlineLabel": true,
+      "key": "closeTerminalOnExit",
+      "kind": "boolean",
+      "label": "Close terminal as soon as process ends",
+    },
+  ],
+  "common": [
+    {
+      "help": "Display name shown in the sidebar.",
+      "key": "name",
+      "kind": "text",
+      "label": "Name",
+      "placeholder": "My Python App",
+      "required": true,
+    },
+    {
+      "examples": [
+        "",
+        "apps/api",
+        "src",
+      ],
+      "help": "Path to your Python project, relative to the workspace folder.",
+      "key": "projectPath",
+      "kind": "folderPath",
+      "label": "Project path",
+      "relativeTo": "workspaceFolder",
+    },
+  ],
+  "typeSpecific": [
+    {
+      "examples": [
+        "/proj/.venv",
+        "~/.pyenv/versions/3.12.1",
+      ],
+      "help": "**Detected frameworks:** \`fastapi\`, \`uvicorn\`
+
+Python interpreter to use for this configuration.
+
+Auto-detected from the IDE's Python interpreters and the project's \`.venv\` / \`venv\` / \`env\`; without access to the IDE's interpreters, from \`$VIRTUAL_ENV\` and \`python3\` on \`PATH\`. Pick an install directory (\`<dir>/bin/python3\`, \`<dir>\\python.exe\`, or a virtual environment) or the interpreter executable itself.
+
+Leave blank to use whatever \`python3\` is on \`PATH\` when the IDE started.",
+      "key": "typeOptions.pythonPath",
+      "kind": "selectOrCustom",
+      "label": "Python runtime",
+      "options": [
+        {
+          "label": "/ws/app/.venv — Python 3.12.1",
+          "value": "/ws/app/.venv",
+        },
+        {
+          "label": "/Users/u/.pyenv/versions/3.12.1 — Python 3.12.1",
+          "value": "/Users/u/.pyenv/versions/3.12.1",
+        },
+        {
+          "label": "/usr — Python 3.9.6",
+          "value": "/usr",
+        },
+      ],
+      "placeholder": "/path/to/python-home",
+    },
+    {
+      "help": "Selects how the interpreter is invoked. The form changes shape based on this — script mode shows a file picker, framework mode shows a command select scoped to the detected framework, etc.",
+      "key": "typeOptions.launchMode",
+      "kind": "select",
+      "label": "Launch mode",
+      "options": [
+        {
+          "label": "Run a script (.py file)",
+          "value": "script",
+        },
+        {
+          "label": "Run a module (-m)",
+          "value": "module",
+        },
+        {
+          "label": "Run a framework",
+          "value": "framework",
+        },
+        {
+          "label": "Run pytest",
+          "value": "pytest",
+        },
+        {
+          "label": "Custom command",
+          "value": "custom",
+        },
+      ],
+    },
+    {
+      "dependsOn": {
+        "equals": "script",
+        "key": "typeOptions.launchMode",
+      },
+      "help": "Detected 2 script(s) with \`if __name__ == "__main__":\`. Pick one or type a different path.",
+      "key": "typeOptions.scriptPath",
+      "kind": "selectOrCustom",
+      "label": "Script",
+      "options": [
+        {
+          "label": "main.py",
+          "value": "main.py",
+        },
+        {
+          "label": "tools/seed.py",
+          "value": "tools/seed.py",
+        },
+      ],
+      "placeholder": "main.py",
+    },
+    {
+      "dependsOn": {
+        "equals": "module",
+        "key": "typeOptions.launchMode",
+      },
+      "help": "Detected 1 package(s) with a \`__main__.py\`. Pick one or type a different dotted name.",
+      "key": "typeOptions.moduleName",
+      "kind": "selectOrCustom",
+      "label": "Module",
+      "options": [
+        {
+          "label": "pkg",
+          "value": "pkg",
+        },
+      ],
+      "placeholder": "mypkg.cli",
+    },
+    {
+      "dependsOn": {
+        "equals": "framework",
+        "key": "typeOptions.launchMode",
+      },
+      "help": "**Detected frameworks:** \`fastapi\`, \`uvicorn\`
+
+Framework to run. The framework command select below offers framework-specific options.",
+      "key": "typeOptions.framework",
+      "kind": "select",
+      "label": "Framework",
+      "options": [
+        {
+          "label": "fastapi",
+          "value": "fastapi",
+        },
+        {
+          "label": "uvicorn",
+          "value": "uvicorn",
+        },
+      ],
+    },
+    {
+      "action": {
+        "busyLabel": "Installing uvicorn…",
+        "id": "pipInstall:uvicorn",
+        "label": "Install uvicorn",
+        "title": "Run \`<python> -m pip install uvicorn\` in the project root",
+      },
+      "content": {
+        "banner": {
+          "kind": "muted",
+          "text": "fastapi runs through uvicorn — make sure \`uvicorn\` is installed in the chosen interpreter. If it isn't, the run will fail with \`ModuleNotFoundError\`. Click below to install it now.",
+        },
+      },
+      "dependsOn": {
+        "equals": "framework",
+        "key": "typeOptions.launchMode",
+      },
+      "key": "frameworkImportHint",
+      "kind": "info",
+      "label": "Missing package?",
+    },
+    {
+      "dependsOn": {
+        "equals": "framework",
+        "key": "typeOptions.launchMode",
+      },
+      "help": "Command passed to the framework. The dropdown is scoped to the selected framework above; pick \`Custom…\` to type your own.",
+      "key": "typeOptions.frameworkCommand",
+      "kind": "selectOrCustom",
+      "label": "Framework command",
+      "options": [
+        {
+          "description": "detected (with auto-reload)",
+          "group": "fastapi",
+          "label": "main:app --reload",
+          "value": "main:app --reload",
+        },
+        {
+          "description": "detected",
+          "group": "fastapi",
+          "label": "main:app",
+          "value": "main:app",
+        },
+        {
+          "group": "fastapi",
+          "label": "app:main --reload",
+          "value": "app:main --reload",
+        },
+        {
+          "group": "uvicorn",
+          "label": "app:main",
+          "value": "app:main",
+        },
+        {
+          "group": "uvicorn",
+          "label": "app:main --reload",
+          "value": "app:main --reload",
+        },
+      ],
+      "placeholder": "runserver",
+    },
+    {
+      "dependsOn": {
+        "equals": "pytest",
+        "key": "typeOptions.launchMode",
+      },
+      "help": "Free-form pytest selection. Runs \`python -m pytest <args>\`. Supports \`\${VAR}\` and \`\${env:VAR}\` (environment variables), \`\${workspaceFolder}\`, \`\${userHome}\`, and \`\${cwd}\` / \`\${projectPath}\`. Unresolved variables expand to an empty string at launch.",
+      "inspectable": true,
+      "key": "typeOptions.pytestArgs",
+      "kind": "textarea",
+      "label": "Pytest args",
+      "placeholder": "tests/foo.py::TestX -k smoke",
+      "rows": 2,
+    },
+    {
+      "dependsOn": {
+        "equals": "custom",
+        "key": "typeOptions.launchMode",
+      },
+      "help": "Arguments appended verbatim to the interpreter. Supports \`\${VAR}\` and \`\${env:VAR}\` (environment variables), \`\${workspaceFolder}\`, \`\${userHome}\`, and \`\${cwd}\` / \`\${projectPath}\`. Unresolved variables expand to an empty string at launch.",
+      "inspectable": true,
+      "key": "typeOptions.customArgs",
+      "kind": "textarea",
+      "label": "Custom command",
+      "placeholder": "-c "import sys; print(sys.version)"",
+      "rows": 2,
+    },
+    {
+      "dependsOn": {
+        "equals": [
+          "script",
+          "module",
+          "framework",
+          "custom",
+        ],
+        "key": "typeOptions.launchMode",
+      },
+      "examples": [
+        "8000",
+        "5000",
+      ],
+      "help": "Informational. Lets you remember which port the app uses; the script itself binds.",
+      "key": "port",
+      "kind": "number",
+      "label": "Port (optional)",
+      "max": 65535,
+      "min": 1,
+    },
+  ],
+}
+`;
+
 exports[`golden detection contexts > 'quarkus' > the form built from the context matches the snapshot 1`] = `
 {
   "advanced": [

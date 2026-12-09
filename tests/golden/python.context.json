@@ -1,0 +1,51 @@
+{
+  "pythons": [
+    {
+      "path": "/ws/app/.venv",
+      "version": "3.12.1"
+    },
+    {
+      "path": "/Users/u/.pyenv/versions/3.12.1",
+      "version": "3.12.1"
+    },
+    {
+      "path": "/usr",
+      "version": "3.9.6"
+    }
+  ],
+  "entryPoints": {
+    "scripts": [
+      {
+        "relativePath": "main.py"
+      },
+      {
+        "relativePath": "tools/seed.py"
+      }
+    ],
+    "modules": [
+      {
+        "dotted": "pkg"
+      }
+    ]
+  },
+  "frameworks": [
+    {
+      "name": "fastapi",
+      "source": "pyproject.toml"
+    },
+    {
+      "name": "uvicorn",
+      "source": "pyproject.toml"
+    }
+  ],
+  "asgiApps": [
+    {
+      "module": "main",
+      "attr": "app",
+      "ref": "main:app",
+      "framework": "fastapi"
+    }
+  ],
+  "djangoProject": null,
+  "detectedPort": 9000
+}
