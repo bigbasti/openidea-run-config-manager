@@ -132,8 +132,14 @@ impl RunState {
         self.records.iter().find(|r| r.ide_id == ide_id)
     }
 
+    /// The record whose main run is `op_id`.
     pub fn by_op(&self, op_id: &str) -> Option<&RunRecord> {
-        self.records.iter().find(|r| !op_id.is_empty() && (r.op_id == op_id || r.watch_op_id.as_deref() == Some(op_id)))
+        self.records.iter().find(|r| !op_id.is_empty() && r.op_id == op_id)
+    }
+
+    /// The record whose watch run is `op_id`.
+    pub fn by_watch_op(&self, op_id: &str) -> Option<&RunRecord> {
+        self.records.iter().find(|r| !op_id.is_empty() && r.watch_op_id.as_deref() == Some(op_id))
     }
 
     /// Replaces the record of the same config id, or appends.

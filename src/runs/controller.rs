@@ -125,8 +125,15 @@ fn ide_matches(event_config: &str, ide_id: &str) -> bool {
     event_config == ide_id || event_config.rsplit(':').next() == Some(ide_id)
 }
 
-/// The project whose state holds the run an event is about: by op id first, then IDE config id.
-fn locate(op_id: &str, config: &str) -> Option<(Project, RunState, String)> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Matched {
+    Main,
+    Watch,
+}
+
+/// The project whose state holds the run an event is about. Matches by op id (main, then watch);
+/// the IDE config id is only a fallback for a record that has no op id yet.
+fn locate(op_id: &str, config: &str) -> Option<(Project, RunState, String, Matched)> {
     let found: Vec<(Project, RunState)> = host::projects()
         .ok()?
         .into_iter()
@@ -135,17 +142,22 @@ fn locate(op_id: &str, config: &str) -> Option<(Project, RunState, String)> {
             Some((p, st))
         })
         .collect();
-    let by_op = found.iter().position(|(_, st)| st.by_op(op_id).is_some());
-    let (i, id) = match by_op {
-        Some(i) => (i, found[i].1.by_op(op_id)?.config_id.clone()),
-        None => {
-            let i = found.iter().position(|(_, st)| st.records.iter().any(|r| ide_matches(config, &r.ide_id)))?;
-            let id = found[i].1.records.iter().find(|r| ide_matches(config, &r.ide_id))?.config_id.clone();
-            (i, id)
-        }
+    let pick = found.iter().enumerate().find_map(|(i, (_, st))| {
+        st.by_op(op_id)
+            .map(|r| (i, r.config_id.clone(), Matched::Main))
+            .or_else(|| st.by_watch_op(op_id).map(|r| (i, r.config_id.clone(), Matched::Watch)))
+    });
+    let (i, id, m) = match pick {
+        Some(x) => x,
+        None => found.iter().enumerate().find_map(|(i, (_, st))| {
+            st.records
+                .iter()
+                .find(|r| r.op_id.is_empty() && ide_matches(config, &r.ide_id))
+                .map(|r| (i, r.config_id.clone(), Matched::Main))
+        })?,
     };
     let (p, st) = found.into_iter().nth(i)?;
-    Some((p, st, id))
+    Some((p, st, id, m))
 }
 
 /// Reacts to host events; malformed events are logged and ignored.
@@ -165,7 +177,10 @@ pub fn on_event(event: &Event) {
 }
 
 fn run_started(id: &str, config: &str) {
-    let Some((_, mut st, cfg_id)) = locate(id, config) else { return };
+    let Some((_, mut st, cfg_id, m)) = locate(id, config) else { return };
+    if m == Matched::Watch {
+        return;
+    }
     if let Some(r) = st.get_mut(&cfg_id) {
         r.run_id = Some(id.to_string());
         // With run.output the output tracker (later task) decides when it is running.
@@ -177,7 +192,14 @@ fn run_started(id: &str, config: &str) {
 }
 
 fn run_exited(id: &str, config: &str, status: Option<i32>, killed: bool) {
-    let Some((project, mut st, cfg_id)) = locate(id, config) else { return };
+    let Some((project, mut st, cfg_id, m)) = locate(id, config) else { return };
+    if m == Matched::Watch {
+        if let Some(r) = st.get_mut(&cfg_id) {
+            r.watch_op_id = None;
+        }
+        st.save();
+        return;
+    }
     let Some(rec) = st.get(&cfg_id).cloned() else { return };
     if let Some(w) = &rec.watch_op_id {
         let _ = stop_quiet(w);
@@ -219,21 +241,15 @@ pub fn on_activate() {
         }
     }
     let fresh = state::read_heartbeat().is_some_and(|hb| now_ms().saturating_sub(hb) <= state::STALE_MS);
-    let Ok(projects) = host::projects() else { return };
-    let mut any = false;
-    for p in projects {
-        let Ok(root) = p.root() else { continue };
-        let mut st = RunState::load(&root);
-        if st.records.is_empty() {
-            continue;
+    if !fresh {
+        // Every project's records, including those of projects that are not open now.
+        for key in host::storage::keys("runs/").unwrap_or_default() {
+            let _ = host::storage::delete(&key);
         }
-        if !fresh {
-            st.records.clear();
-            st.save();
-        } else {
-            any = true;
-        }
+        return;
     }
+    let Ok(projects) = host::projects() else { return };
+    let any = projects.iter().any(|p| p.root().is_ok_and(|r| !RunState::load(&r).records.is_empty()));
     if any {
         arm_heartbeat();
     }
@@ -299,11 +315,18 @@ mod tests {
         let rec = RunState::load(ROOT).get("a").cloned().unwrap();
         assert_eq!((rec.phase, rec.run_id.as_deref()), (RunPhase::Running, Some(op.as_str())));
         let op_b = start(&project, "b").unwrap();
-        // Fallback: unknown op id, matching config.
+        // A foreign op id of the same config does not touch a record that has its own op id.
         on_event(&ev("run-started", json!({"id":"zzz","config":"rcm-b","debug":false})));
         let rec = RunState::load(ROOT).get("b").cloned().unwrap();
-        assert_eq!(rec.phase, RunPhase::Running);
-        assert_eq!(rec.op_id, op_b);
+        assert_eq!((rec.phase, rec.op_id.as_str(), rec.run_id), (RunPhase::Starting, op_b.as_str(), None));
+        on_event(&exited("zzz", "rcm-b", 1, false));
+        assert_eq!(RunState::load(ROOT).get("b").unwrap().phase, RunPhase::Starting);
+        // Fallback applies to a record without op id yet.
+        let mut st = RunState::load(ROOT);
+        st.get_mut("b").unwrap().op_id.clear();
+        st.save();
+        on_event(&ev("run-started", json!({"id":"zzz","config":"rcm-b","debug":false})));
+        assert_eq!(RunState::load(ROOT).get("b").unwrap().phase, RunPhase::Running);
     }
 
     #[test]
@@ -421,5 +444,46 @@ mod tests {
         let e = host.fire_timer("heartbeat").unwrap();
         on_event(&e);
         assert!(!host.timers().contains_key("heartbeat"));
+    }
+
+    #[test]
+    fn stale_sweep_clears_records_of_unlisted_projects() {
+        let (host, _p) = setup();
+        state::set_now_for_test(1_000_000_000);
+        let mut st = RunState::empty("/closed/project");
+        st.upsert(RunRecord::new("x", "rcm-x", RunPhase::Running));
+        st.save();
+        let _ = openidea_plugin::host::storage::set("heartbeat-ms", "1");
+        on_activate();
+        assert!(RunState::load("/closed/project").records.is_empty());
+        assert!(host.storage().keys().all(|k| !k.starts_with("runs/")));
+    }
+
+    #[test]
+    fn missing_heartbeat_counts_as_stale() {
+        let (host, _p) = setup();
+        let mut st = RunState::load(ROOT);
+        st.upsert(RunRecord::new("a", "rcm-a", RunPhase::Running));
+        st.save();
+        assert!(host.storage().get("heartbeat-ms").is_none());
+        on_activate();
+        assert!(RunState::load(ROOT).records.is_empty());
+    }
+
+    #[test]
+    fn watch_op_events_do_not_touch_the_main_run() {
+        let (_h, project) = setup();
+        let op = start(&project, "a").unwrap();
+        let mut st = RunState::load(ROOT);
+        st.get_mut("a").unwrap().watch_op_id = Some("w1".into());
+        st.get_mut("a").unwrap().restart_pending = true;
+        st.save();
+        on_event(&ev("run-started", json!({"id":"w1","config":"rcm-a.watch","debug":false})));
+        let rec = RunState::load(ROOT).get("a").cloned().unwrap();
+        assert_eq!((rec.run_id, rec.phase), (None, RunPhase::Starting));
+        on_event(&exited("w1", "rcm-a.watch", 1, false));
+        let rec = RunState::load(ROOT).get("a").cloned().unwrap();
+        assert_eq!((rec.op_id.as_str(), rec.phase, rec.watch_op_id), (op.as_str(), RunPhase::Starting, None));
+        assert_eq!(_h.configuration_runs().len(), 1);
     }
 }
