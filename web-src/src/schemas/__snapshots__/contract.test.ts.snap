@@ -169,3 +169,210 @@ Leave **off** for scripts that just print output — they get the prettifier plu
   ],
 }
 `;
+
+exports[`golden detection contexts > 'npm' > the form built from the context matches the snapshot 1`] = `
+{
+  "advanced": [
+    {
+      "help": "Load environment variables from one or more \`.env\` files. Files are loaded fresh on every run, so editing a file takes effect without re-saving the config.
+
+Files are loaded **top-to-bottom** — when two files declare the same key, the later file wins. The "Environment variables" table below has the highest priority and overrides any values from \`.env\` files.
+
+**Merge order at launch:**
+- process env
+- \`.env\` files (top to bottom)
+- the table below
+- adapter overrides
+
+A missing file is highlighted in orange and skipped at run time (the launch continues).
+
+**Supported syntax:** \`KEY=value\`, \`# comments\`, single/double quotes, and a leading \`export \`. Inline \`\${OTHER}\` expansion is intentionally NOT supported — keep values literal.",
+      "key": "envFiles",
+      "kind": "envFileList",
+      "label": ".env files",
+    },
+    {
+      "examples": [
+        "NODE_ENV=development",
+        "DEBUG=app:*",
+        "DATA_DIR=\${workspaceFolder}/data",
+      ],
+      "help": "Extra environment variables merged on top of the IDE's inherited env. Values are strings — do not quote them here, the shell sees them literally.
+
+Supports \`\${VAR}\` / \`\${env:VAR}\` / \`\${workspaceFolder}\` / \`\${cwd}\` / \`\${userHome}\`. Unresolved variables expand to empty strings at launch.",
+      "key": "env",
+      "kind": "kv",
+      "label": "Environment variables",
+    },
+    {
+      "examples": [
+        "--port 5000",
+        "--open --host 0.0.0.0",
+        "--config=\${workspaceFolder}/cfg",
+      ],
+      "help": "Arguments passed to the script after \`--\`. Quote values with spaces using double quotes.
+
+Supports \`\${VAR}\` / \`\${env:VAR}\` / \`\${workspaceFolder}\` / \`\${cwd}\` / \`\${userHome}\`. Unresolved variables expand to empty strings at launch.",
+      "inspectable": true,
+      "key": "programArgs",
+      "kind": "text",
+      "label": "Program args",
+      "placeholder": "--port 5000",
+    },
+    {
+      "help": "Configurations that must be started before this one.
+
+The runner walks the list **in order** — each dependency is started and waited on until it reaches a running state, then the delay (in seconds) elapses, then the next step runs.
+
+Recursive: a dependency with its own dependencies triggers them first. Cycles are detected at run time.",
+      "key": "dependsOn",
+      "kind": "dependencyList",
+      "label": "Depends on",
+      "options": [],
+    },
+    {
+      "help": "When **enabled** (default), the integrated terminal closes automatically once the process exits — either naturally or via the Stop button.
+
+When **disabled**, the terminal lingers after the process ends so you can scroll back through the logs; press any key to dismiss it.
+
+Useful for diagnosing crashes — the typical case where stopping a config blanked out the terminal before you could read the error.",
+      "inlineLabel": true,
+      "key": "closeTerminalOnExit",
+      "kind": "boolean",
+      "label": "Close terminal as soon as process ends",
+    },
+  ],
+  "common": [
+    {
+      "examples": [
+        "Angular Dev",
+        "API server",
+        "Storybook",
+      ],
+      "help": "Display name shown in the sidebar. Purely cosmetic — pick whatever you like.",
+      "key": "name",
+      "kind": "text",
+      "label": "Name",
+      "placeholder": "My App",
+      "required": true,
+    },
+    {
+      "examples": [
+        "",
+        "web",
+        "packages/api",
+      ],
+      "help": "Path to your project, relative to the workspace folder. Leave blank if package.json lives at the workspace root.",
+      "key": "projectPath",
+      "kind": "folderPath",
+      "label": "Project path",
+      "relativeTo": "workspaceFolder",
+    },
+  ],
+  "typeSpecific": [
+    {
+      "examples": [
+        "start",
+        "dev",
+        "build",
+      ],
+      "help": "Which package.json script to invoke. The dropdown lists every script we detected in your package.json.",
+      "key": "typeOptions.scriptName",
+      "kind": "select",
+      "label": "Script",
+      "options": [
+        {
+          "label": "ng",
+          "value": "ng",
+        },
+        {
+          "label": "start",
+          "value": "start",
+        },
+        {
+          "label": "build",
+          "value": "build",
+        },
+        {
+          "label": "test",
+          "value": "test",
+        },
+      ],
+      "required": true,
+    },
+    {
+      "content": {
+        "banner": {
+          "kind": "muted",
+          "text": "Detected: Angular (angular.json)",
+        },
+      },
+      "key": "npmFrameworkBadge",
+      "kind": "info",
+      "label": "Detected framework",
+    },
+    {
+      "examples": [
+        "/usr/local/lib/node_modules/node-v20",
+        "~/.nvm/versions/node/v20.10.0",
+      ],
+      "help": "\`node\` runtime to use for this configuration.
+
+Auto-detected from the IDE's Node interpreters, \`$NODE_HOME\` / \`$NVM_DIR\`, \`node\` on \`PATH\`, version managers (\`nvm\`, \`nvm-windows\`, \`volta\`, \`asdf\`, \`fnm\`, \`n\`), and standard install locations. The selected Node's \`bin\` directory is prepended to \`PATH\` at launch, so \`npm\` / \`yarn\` / \`pnpm\` and any binary they spawn (Node itself included) come from this install.
+
+Leave blank to use whatever \`node\` is on \`PATH\` when the IDE started.",
+      "key": "typeOptions.nodePath",
+      "kind": "selectOrCustom",
+      "label": "Node",
+      "options": [
+        {
+          "label": "/opt/node-20 — v20.10.0",
+          "value": "/opt/node-20",
+        },
+        {
+          "label": "/Users/u/.nvm/versions/node/v18.19.1 — v18.19.1",
+          "value": "/Users/u/.nvm/versions/node/v18.19.1",
+        },
+      ],
+      "placeholder": "/path/to/node-home",
+    },
+    {
+      "examples": [
+        "npm",
+        "pnpm",
+      ],
+      "help": "Which package manager to invoke. We auto-detect from the lockfile (yarn.lock → yarn, pnpm-lock.yaml → pnpm, otherwise npm) — override only if needed.",
+      "key": "typeOptions.packageManager",
+      "kind": "select",
+      "label": "Package manager",
+      "options": [
+        {
+          "label": "npm",
+          "value": "npm",
+        },
+        {
+          "label": "yarn",
+          "value": "yarn",
+        },
+        {
+          "label": "pnpm",
+          "value": "pnpm",
+        },
+      ],
+    },
+    {
+      "examples": [
+        "4200",
+        "3000",
+        "8080",
+      ],
+      "help": "Informational only in v1 — lets you remember which port the app uses. The script itself is responsible for actually binding to this port.",
+      "key": "port",
+      "kind": "number",
+      "label": "Port (optional)",
+      "max": 65535,
+      "min": 1,
+    },
+  ],
+}
+`;

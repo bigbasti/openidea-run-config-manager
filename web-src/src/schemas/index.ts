@@ -4,11 +4,13 @@
 import type { RunConfigType } from '../shared/types';
 import type { FormSchema } from '../shared/formSchema';
 import { customCommandSchema } from './custom-command';
+import { npmSchema } from './npm';
 
 export type SchemaFn = (context: Record<string, unknown>) => FormSchema;
 
 const SCHEMAS: Partial<Record<RunConfigType, SchemaFn>> = {
   'custom-command': customCommandSchema,
+  npm: npmSchema,
 };
 
 /** The form of `kind` for a detection `context`; throws for a type without a form yet. */

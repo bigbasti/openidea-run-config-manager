@@ -1,0 +1,16 @@
+{
+  "name": "web",
+  "private": true,
+  "scripts": {
+    "ng": "ng",
+    "start": "ng serve",
+    "build": "ng build",
+    "test": "ng test"
+  },
+  "dependencies": {
+    "@angular/core": "^17.0.0"
+  },
+  "devDependencies": {
+    "@angular/cli": "^17.0.0"
+  }
+}

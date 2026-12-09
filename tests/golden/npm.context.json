@@ -1,0 +1,24 @@
+{
+  "scripts": [
+    "ng",
+    "start",
+    "build",
+    "test"
+  ],
+  "npmFramework": {
+    "name": "angular",
+    "source": "angular.json",
+    "defaultScript": "start",
+    "defaultPort": 4200
+  },
+  "nodes": [
+    {
+      "path": "/opt/node-20",
+      "version": "20.10.0"
+    },
+    {
+      "path": "/Users/u/.nvm/versions/node/v18.19.1",
+      "version": "18.19.1"
+    }
+  ]
+}

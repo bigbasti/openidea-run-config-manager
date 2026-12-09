@@ -7,6 +7,7 @@ use crate::launch::{LaunchCtx, LaunchSpec};
 use crate::model::RunConfig;
 
 pub mod custom_command;
+pub mod npm;
 
 /// `DetectionResult` of `RuntimeAdapter.ts`.
 #[derive(Clone, Debug, PartialEq)]
@@ -52,7 +53,7 @@ pub trait Adapter: Sync {
     }
 }
 
-static REGISTRY: [&dyn Adapter; 1] = [&custom_command::CustomCommand];
+static REGISTRY: [&dyn Adapter; 2] = [&custom_command::CustomCommand, &npm::Npm];
 
 pub fn registry() -> &'static [&'static dyn Adapter] {
     &REGISTRY

@@ -441,7 +441,7 @@ fn activate_subscribes_run_json() {
     assert_eq!(host.path_subscriptions().get("files-changed"), Some(&vec![".vscode/run.json".to_string()]));
 }
 
-const NPM_UNSUPPORTED: &str = "Running npm / Node.js configurations isn't supported in this build yet.";
+const GO_UNSUPPORTED: &str = "Running Go configurations isn't supported in this build yet.";
 
 fn infos(host: &MockHost) -> Vec<String> {
     host.notifications().into_iter().filter(|n| n.level == openidea_plugin::NotificationLevel::Info).map(|n| n.body).collect()
@@ -453,11 +453,11 @@ fn errors(host: &MockHost) -> Vec<String> {
 
 #[test]
 fn unsupported_type_is_an_info_notice() {
-    let (host, project) = setup(vec![of_type("n", "npm"), of_type("s", "spring-boot")]);
+    let (host, project) = setup(vec![of_type("n", "go"), of_type("s", "spring-boot")]);
     host.set_execution_configurations(crate::launch::scripts::execution_list(&project));
     action(&host, "run", "cfg:n");
     action(&host, "restart", "cfg:s");
-    assert_eq!(infos(&host), [NPM_UNSUPPORTED, "Running Spring Boot configurations isn't supported in this build yet."]);
+    assert_eq!(infos(&host), [GO_UNSUPPORTED, "Running Spring Boot configurations isn't supported in this build yet."]);
     assert!(errors(&host).is_empty());
     assert!(RunState::load(ROOT).records.is_empty(), "no record left behind");
     assert!(host.configuration_runs().is_empty());
@@ -465,15 +465,15 @@ fn unsupported_type_is_an_info_notice() {
 
 #[test]
 fn group_run_reports_unsupported_types_as_info() {
-    let mut n1 = of_type("n1", "npm");
+    let mut n1 = of_type("n1", "go");
     n1["group"] = json!("G");
-    let mut n2 = of_type("n2", "npm");
+    let mut n2 = of_type("n2", "go");
     n2["group"] = json!("G");
     let (host, project) = setup(vec![n1, n2, cc("c", Some("G"))]);
     host.set_execution_configurations(crate::launch::scripts::execution_list(&project));
     action(&host, "run-group-parallel", "grp:G");
     assert_eq!(host.configuration_runs().len(), 1, "the supported member starts");
-    assert_eq!(infos(&host), [NPM_UNSUPPORTED], "one notice per type");
+    assert_eq!(infos(&host), [GO_UNSUPPORTED], "one notice per type");
     assert!(errors(&host).is_empty());
 }
 

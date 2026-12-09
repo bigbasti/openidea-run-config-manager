@@ -1,0 +1,9 @@
+{
+  "projects": {
+    "web": {
+      "architect": {
+        "serve": { "options": { "port": 4300 } }
+      }
+    }
+  }
+}
