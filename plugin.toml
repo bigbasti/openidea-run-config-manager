@@ -1,0 +1,80 @@
+id = "bigbasti.run-config-manager"
+name = "Run Configuration Manager"
+version = "0.1.0"
+description = "Manage, auto-create and run project run configurations from .vscode/run.json."
+authors = ["bigbasti"]
+license = "MIT"
+categories = ["tools"]
+icon = "icon.svg"
+engines.openidea = "^1.22"
+wasm = "dist/plugin.wasm"
+activation = [
+  "on-view:configs",
+  "on-event:files-changed",
+  "on-event:run-exited",
+  "on-event:run-started",
+  "on-event:run-output",
+  "on-startup-finished",
+]
+
+[capabilities]
+required = ["project.read", "project.write", "events", "storage"]
+optional = ["process:sh", "process:powershell", "run.output", "build.read"]
+
+[capabilities.reasons]
+"project.read" = "Reads .vscode/run.json and detects project types (npm, Gradle, Maven, ...)."
+"project.write" = "Saves your run configurations to .vscode/run.json."
+"events" = "Reacts to file changes and run start/exit/output to keep the tree live."
+"storage" = "Remembers per-project UI state such as collapsed groups."
+"process:sh" = "Runs your run configurations and probes installed tools on macOS/Linux."
+"process:powershell" = "Runs your run configurations and probes installed tools on Windows."
+"run.output" = "Shows the output of runs started from the tree."
+"build.read" = "Reads build-tool metadata to auto-create run configurations."
+
+[[contributes.views]]
+id = "configs"
+title = "Run Configurations"
+location = "right"
+icon = "icons/toolwindow.svg"
+web = "web/tree.html"
+header = "none"
+
+[[contributes.dialogs]]
+id = "editor"
+title = "Run Configuration"
+web = "web/editor.html"
+width = 1100
+height = 820
+
+[[contributes.runConfigurations]]
+files = [".vscode/run.json"]
+
+[[contributes.commands]]
+id = "add"
+title = "Run Configurations: Add Configuration"
+category = "Run Configurations"
+
+[[contributes.commands]]
+id = "refresh"
+title = "Run Configurations: Refresh"
+category = "Run Configurations"
+
+[[contributes.commands]]
+id = "open-run-json"
+title = "Run Configurations: Open run.json"
+category = "Run Configurations"
+
+[[contributes.commands]]
+id = "stop-all"
+title = "Run Configurations: Stop All"
+category = "Run Configurations"
+
+[[contributes.commands]]
+id = "auto-create"
+title = "Run Configurations: Auto-Create from Project"
+category = "Run Configurations"
+
+[[contributes.commands]]
+id = "show"
+title = "Run Configurations: Show Tool Window"
+category = "Run Configurations"
