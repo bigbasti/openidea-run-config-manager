@@ -2,6 +2,7 @@
 
 pub mod controller;
 pub mod ready;
+pub mod reload;
 pub mod state;
 
 pub use controller::{on_activate, on_event, restart, start, stop};

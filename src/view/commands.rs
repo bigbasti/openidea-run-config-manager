@@ -2,13 +2,13 @@
 //! handlers of `src/extension.ts` and `src/services/GroupService.ts`). Every handled message ends
 //! with a fresh tree.
 
-use openidea_plugin::{host, Error, Invocation, LogLevel, NotificationLevel, PickItem, Position, Project, Range};
+use openidea_plugin::{host, Error, Invocation, LogLevel, NotificationAction, NotificationLevel, PickItem, Position, Project, Range};
 use serde_json::{json, Value};
 
 use super::tree::{invalid_label, is_active, post_tree, push_tree, set_expanded};
 use crate::model::run_file::is_valid_folder_path;
 use crate::model::{RunConfig, RunFile};
-use crate::runs::{self, RunState};
+use crate::runs::{self, reload, RunState};
 use crate::store::{ConfigStore, Loaded};
 
 /// Key of the "Create new folder…" entry of the Add-to-Group picker.
@@ -21,14 +21,34 @@ fn notify(level: NotificationLevel, body: &str) {
     host::notify(level, TITLE, body);
 }
 
-/// Reports an action's failure: an unsupported type is information, anything else an error.
-/// Several failures (one per line) are split the same way.
+/// Reports an action's failure: an unsupported type and the reload hint are information (the hint
+/// with a button to the permissions), anything else an error. Several failures (one per line) are
+/// split the same way; `"<name>: "` prefixes of notices are dropped and duplicates shown once.
 fn report(errors: &str) {
-    let (info, other): (Vec<&str>, Vec<&str>) = errors.lines().filter(|l| !l.is_empty()).partition(|l| crate::adapters::is_unsupported(l));
-    let mut info: Vec<&str> = info.into_iter().map(|l| l.rsplit_once(": ").map_or(l, |(_, m)| m)).collect();
-    info.dedup();
+    let strip = |l: &'_ str| -> String { l.rsplit_once(": ").filter(|(_, m)| crate::adapters::is_unsupported(m) || reload::is_reload_hint(m)).map_or(l, |(_, m)| m).to_string() };
+    let mut info: Vec<String> = Vec::new();
+    let mut hint = false;
+    let mut other: Vec<&str> = Vec::new();
+    for line in errors.lines().filter(|l| !l.is_empty()) {
+        if reload::is_reload_hint(line) {
+            hint = true;
+        } else if crate::adapters::is_unsupported(line) {
+            let m = strip(line);
+            if !info.contains(&m) {
+                info.push(m);
+            }
+        } else {
+            other.push(line);
+        }
+    }
     if !info.is_empty() {
         notify(NotificationLevel::Info, &info.join("\n"));
+    }
+    if hint {
+        let open = NotificationAction::new("Open Permissions", "permissions");
+        if host::notify_with_actions(NotificationLevel::Info, TITLE, reload::RELOAD_HINT, &[open]).is_err() {
+            notify(NotificationLevel::Info, reload::RELOAD_HINT);
+        }
     }
     if !other.is_empty() {
         notify(NotificationLevel::Error, &other.join("\n"));
@@ -109,6 +129,7 @@ pub fn on_tree_message(msg: &Value, ctx: &Invocation) -> Result<(), Error> {
     let text = |k: &str| msg.get(k).and_then(Value::as_str).unwrap_or("");
     let outcome = match text("cmd") {
         "ready" => {
+            reload::reload_ide_configs(&project);
             post_tree(&project, true);
             return Ok(());
         }
@@ -135,6 +156,10 @@ pub fn on_tree_message(msg: &Value, ctx: &Invocation) -> Result<(), Error> {
 pub fn run_command(command: &str, ctx: &Invocation) -> Result<Option<String>, Error> {
     if command == "show" {
         host::reveal_view(super::VIEW)?;
+        return Ok(None);
+    }
+    if command == "permissions" {
+        host::open_permissions()?;
         return Ok(None);
     }
     let project = ctx.project().ok_or_else(|| Error::Invalid("open a project first".into()))?;

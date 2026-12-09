@@ -16,4 +16,13 @@ Requirements: Rust with the `wasm32-wasip2` target and the `openidea-plugin` CLI
 `web/` and `dist/` are build output and git-ignored. `openidea-plugin check` needs `web/tree.html` and
 `web/editor.html` to exist because the manifest references them.
 
+## Permissions
+
+Required: `project.read`, `project.write`, `events`, `storage`. Optional: `process:sh` (macOS/Linux)
+or `process:powershell` (Windows) to run configurations, `run.output` (readiness detection),
+`build.read` (SDK lists), and `ide.commands`: reloads OpenIDEA's run configuration list (action
+Reload Run Configurations) so configurations from `.vscode/run.json` can be started right after
+they change. Without it, run **Reload Run Configurations** (Find Action) yourself after editing
+run.json; the plugin shows this hint when a configuration is not listed yet.
+
 IDE check status: Verified 2026-12-09 on OpenIDEA 0.1.59 (macOS): linked plugin appears after Settings › Plugins › gear › Rescan Plugins; the right-stripe icon opens an empty Run Configurations window; optional `process:powershell` is accepted on macOS without blocking (no executable resolved), `process:sh` resolves to /bin/sh.

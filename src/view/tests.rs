@@ -514,3 +514,141 @@ fn event_pushes_go_to_the_invoking_window_project_only() {
     Main.handle_events(&[changed("/q")], &host.invocation());
     assert_eq!(last_tree(&host)["root"], "/q");
 }
+
+// ---- the IDE's run configuration list (fix round 2) ----
+
+use crate::runs::reload;
+
+/// `/p` with configs `a` and `b`, the IDE's list still empty (start_run → NotFound), and a counter of
+/// "Reload Run Configurations" runs. `granted`: the optional `ide.commands`.
+fn unlisted(granted: bool) -> (MockHost, Project, std::rc::Rc<std::cell::Cell<u32>>) {
+    let mut caps_list = vec!["project.read", "project.write", "events", "storage", "process:sh"];
+    if granted {
+        caps_list.push("ide.commands");
+    }
+    let host = MockHost::install().with_capabilities(&caps_list);
+    host.set_project_root(Some(ROOT));
+    caps::set(&caps_list.iter().map(|c| c.to_string()).collect::<Vec<_>>());
+    platform::set_for_test(Platform::Mac);
+    crate::runs::state::set_now_for_test(10_000);
+    let file = json!({"version":"1.1.0","configurations":[cc("a", None), cc("b", None)]});
+    host.add_file(".vscode/run.json", &serde_json::to_string_pretty(&file).unwrap());
+    let reloads = std::rc::Rc::new(std::cell::Cell::new(0));
+    let r = reloads.clone();
+    host.on_command(reload::RELOAD_ACTION, move |_| {
+        r.set(r.get() + 1);
+        Ok(None)
+    });
+    let project = host.invocation().project().unwrap();
+    (host, project, reloads)
+}
+
+fn retry_timer(attempt: u32) -> String {
+    reload::retry_timer(ROOT, "a", attempt)
+}
+
+fn fire(host: &MockHost, timer: &str) {
+    let e = host.fire_timer(timer).unwrap_or_else(|| panic!("timer {timer} not armed: {:?}", host.timers()));
+    Main.handle_events(&[e], &host.invocation());
+}
+
+#[test]
+fn unlisted_config_reloads_ide_list_and_retries() {
+    let (host, project, reloads) = unlisted(true);
+    action(&host, "run", "cfg:a");
+    assert_eq!(reloads.get(), 1);
+    assert_eq!(host.timers().get(&retry_timer(1)), Some(&reload::RETRY_MS));
+    assert_eq!(RunState::load(ROOT).get("a").unwrap().phase, RunPhase::Preparing);
+    assert_eq!(node(&last_tree(&host), "cfg:a")["description"], "Preparing…");
+    assert!(host.notifications().is_empty() && host.notifications_with_actions().is_empty());
+    // The IDE has reloaded by the time the timer fires.
+    host.set_execution_configurations(crate::launch::scripts::execution_list(&project));
+    fire(&host, &retry_timer(1));
+    let rec = RunState::load(ROOT).get("a").cloned().unwrap();
+    assert_eq!((rec.phase, rec.op_id.is_empty()), (RunPhase::Starting, false));
+    assert_eq!(host.configuration_runs()[0].1, "rcm-a");
+    assert_eq!(node(&last_tree(&host), "cfg:a")["description"], "Starting…");
+    assert_eq!(reloads.get(), 1);
+}
+
+#[test]
+fn unlisted_config_gives_up_after_three_retries() {
+    let (host, _project, reloads) = unlisted(true);
+    action(&host, "run", "cfg:a");
+    for attempt in 1..=3 {
+        fire(&host, &retry_timer(attempt));
+    }
+    assert!(!host.timers().contains_key(&retry_timer(4)));
+    assert!(RunState::load(ROOT).get("a").is_none());
+    let errors = errors(&host);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("after reloading"), "{errors:?}");
+    assert_eq!(reloads.get(), 1);
+}
+
+#[test]
+fn stopped_while_waiting_for_retry_does_not_start() {
+    let (host, project, _reloads) = unlisted(true);
+    action(&host, "run", "cfg:a");
+    action(&host, "stop", "cfg:a");
+    assert!(RunState::load(ROOT).get("a").is_none());
+    host.set_execution_configurations(crate::launch::scripts::execution_list(&project));
+    fire(&host, &retry_timer(1));
+    assert!(host.configuration_runs().is_empty());
+}
+
+#[test]
+fn unlisted_config_without_grant_shows_reload_hint() {
+    let (host, _project, reloads) = unlisted(false);
+    action(&host, "run", "cfg:a");
+    assert_eq!(reloads.get(), 0);
+    assert!(host.timers().is_empty());
+    assert!(RunState::load(ROOT).records.is_empty());
+    let hints = host.notifications_with_actions();
+    assert_eq!(hints.len(), 1);
+    let hint = format!("{:?}", hints[0]);
+    assert!(hint.contains("Reload Run Configurations") && hint.contains("\"permissions\""), "{hint}");
+    assert!(errors(&host).is_empty());
+    // A group run shows the hint once, not per member.
+    let (host, _project, _) = unlisted(false);
+    let mut st_file = RunFile::parse(&host.invocation().project().unwrap().read_file(".vscode/run.json").unwrap()).unwrap();
+    st_file.set_group("a", Some("G"));
+    st_file.set_group("b", Some("G"));
+    host.add_file(".vscode/run.json", &st_file.to_text());
+    action(&host, "run-group-parallel", "grp:G");
+    assert_eq!(host.notifications_with_actions().len(), 1);
+    assert!(errors(&host).is_empty());
+    // The button's command opens the permissions.
+    Main.run_command("permissions", &host.invocation(), None).unwrap();
+    assert_eq!(host.opened_permissions(), 1);
+}
+
+#[test]
+fn run_json_change_reloads_ide_list_debounced() {
+    let (host, _project, reloads) = unlisted(true);
+    let changed = || Event::FilesChanged(FilesChanged { project: Some(ROOT.into()), modified: vec![".vscode/run.json".into()], ..FilesChanged::default() });
+    Main.handle_events(&[changed()], &host.invocation());
+    Main.handle_events(&[changed()], &host.invocation());
+    assert_eq!(reloads.get(), 1, "debounced within 1 s");
+    crate::runs::state::set_now_for_test(10_000 + reload::DEBOUNCE_MS);
+    Main.handle_events(&[changed()], &host.invocation());
+    assert_eq!(reloads.get(), 2);
+    crate::runs::state::set_now_for_test(20_000);
+    send(&host, json!({"cmd":"ready"}));
+    assert_eq!(reloads.get(), 3, "opening the window reloads too");
+}
+
+#[test]
+fn no_reload_without_grant_or_when_it_fails() {
+    let (host, _project, reloads) = unlisted(false);
+    let changed = Event::FilesChanged(FilesChanged { project: Some(ROOT.into()), modified: vec![".vscode/run.json".into()], ..FilesChanged::default() });
+    Main.handle_events(&[changed], &host.invocation());
+    send(&host, json!({"cmd":"ready"}));
+    assert_eq!(reloads.get(), 0);
+    // Granted, but the IDE action fails: logged, nothing breaks.
+    let (host, _project, _) = unlisted(true);
+    host.on_command(reload::RELOAD_ACTION, |_| Err(openidea_plugin::Error::Failed("boom".into())));
+    send(&host, json!({"cmd":"ready"}));
+    assert!(host.logs().iter().any(|(_, m)| m.contains("boom")));
+    assert_eq!(keys(&last_tree(&host)), ["type:custom-command", "cfg:a", "cfg:b"]);
+}

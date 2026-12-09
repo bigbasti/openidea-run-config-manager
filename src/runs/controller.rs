@@ -3,6 +3,7 @@
 use openidea_plugin::{Error, Event, EventKind, LogLevel, Project, RunOutputEvent, RunStartOptions, host};
 
 use super::ready;
+use super::reload;
 use super::state::{self, RunPhase, RunRecord, RunState, TAIL_MAX, now_ms};
 use crate::caps;
 use crate::launch::scripts::write_script;
@@ -58,29 +59,102 @@ pub fn start(project: &Project, config_id: &str) -> Result<String, String> {
         root: root.clone(),
         platform: platform::current(),
     };
-    let launched = write_script(cfg, &ide_id, &ctx, false).and_then(|_| {
-        if let Some(r) = st.get_mut(config_id) {
-            r.phase = RunPhase::Starting;
-        }
+    if let Err(e) = write_script(cfg, &ide_id, &ctx, false) {
+        st.remove(config_id);
         st.save();
-        host::start_run_with_options(&ide_id, &[], &RunStartOptions { debug: false, output_mode: None })
-            .map_err(|e| e.to_string())
-    });
-    match launched {
+        return Err(e);
+    }
+    launch(project, &mut st, cfg, &ide_id, &ctx, 0)
+}
+
+/// Asks the host to start the (already written) configuration. When the IDE does not list it yet
+/// (`NotFound`), reloads the IDE's list and retries on a timer with `ide.commands`, else gives the
+/// user the reload hint. `attempt` 0 is the first try. `Ok("")`: a retry is pending.
+fn launch(project: &Project, st: &mut RunState, cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx, attempt: u32) -> Result<String, String> {
+    let config_id = cfg.id();
+    if let Some(r) = st.get_mut(config_id) {
+        r.phase = RunPhase::Starting;
+    }
+    st.save();
+    match host::start_run_with_options(ide_id, &[], &RunStartOptions { debug: false, output_mode: None }) {
         Ok(op) => {
             if let Some(r) = st.get_mut(config_id) {
                 r.op_id = op.clone();
             }
             st.save();
             arm_heartbeat();
-            start_watcher(cfg, &ide_id, &ctx, &mut st);
+            start_watcher(cfg, ide_id, ctx, st);
             Ok(op)
+        }
+        Err(Error::NotFound(_)) if caps::granted(reload::CAPABILITY) && attempt < reload::MAX_RETRIES => {
+            // The IDE reloads asynchronously: try again shortly, Preparing meanwhile.
+            if let Some(r) = st.get_mut(config_id) {
+                r.phase = RunPhase::Preparing;
+            }
+            st.save();
+            if attempt == 0 {
+                reload::reload_ide_configs(project);
+            }
+            let timer = reload::retry_timer(&ctx.root, config_id, attempt + 1);
+            if let Err(e) = host::schedule(&timer, reload::RETRY_MS) {
+                st.remove(config_id);
+                st.save();
+                return Err(format!("cannot schedule a retry: {e}"));
+            }
+            Ok(String::new())
+        }
+        Err(Error::NotFound(_)) if caps::granted(reload::CAPABILITY) => {
+            st.remove(config_id);
+            st.save();
+            Err(format!(
+                "OpenIDEA still doesn't list \"{}\" after reloading its run configurations. Run 'Reload Run Configurations' and try again.",
+                cfg.name()
+            ))
+        }
+        Err(Error::NotFound(_)) => {
+            st.remove(config_id);
+            st.save();
+            Err(reload::RELOAD_HINT.to_string())
         }
         Err(e) => {
             st.remove(config_id);
             st.save();
-            Err(e)
+            Err(e.to_string())
         }
+    }
+}
+
+/// A retry timer fired: start again if the record is still waiting (the user may have stopped it).
+fn retry_start(timer: &str) {
+    let Some((hash, config_id, attempt)) = reload::parse_retry_timer(timer) else { return };
+    let Some(project) = host::projects()
+        .ok()
+        .and_then(|ps| ps.into_iter().find(|p| p.root().is_ok_and(|r| crate::util::hash::fnv1a64_hex(&r) == hash)))
+    else {
+        return;
+    };
+    let Ok(root) = project.root() else { return };
+    let mut st = RunState::load(&root);
+    let Some(rec) = st.get(config_id).cloned() else { return };
+    if rec.phase != RunPhase::Preparing || !rec.op_id.is_empty() {
+        return;
+    }
+    let cfg = match ConfigStore::load(&project) {
+        Loaded::Ok(f) | Loaded::Broken { last_good: Some(f), .. } => f.find(config_id),
+        _ => None,
+    };
+    let Some(cfg) = cfg else {
+        st.remove(config_id);
+        st.save();
+        return;
+    };
+    let ctx = LaunchCtx {
+        workspace_folder_name: root.rsplit(['/', '\\']).find(|s| !s.is_empty()).unwrap_or("").to_string(),
+        root: root.clone(),
+        platform: platform::current(),
+    };
+    if let Err(e) = launch(&project, &mut st, &cfg, &rec.ide_id, &ctx, attempt) {
+        host::notify(openidea_plugin::NotificationLevel::Error, "Run Configurations", &format!("{}: {e}", cfg.name()));
     }
 }
 
@@ -193,6 +267,7 @@ fn locate(op_id: &str, config: &str) -> Option<(Project, RunState, String, Match
 pub fn on_event(event: &Event) {
     match event {
         Event::Timer(id) if id == HEARTBEAT_TIMER => heartbeat(),
+        Event::Timer(id) if id.starts_with("retry-start:") => retry_start(id),
         Event::Other { kind, .. } if kind == "run-started" => match event.run_started() {
             Some(e) => run_started(&e.id, &e.config),
             None => log(LogLevel::Warn, "ignoring malformed run-started event"),

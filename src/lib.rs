@@ -53,6 +53,9 @@ impl Plugin for Main {
             if scope.as_ref().is_some_and(|s| *s != root) {
                 continue;
             }
+            if changed_files.contains(&root) {
+                runs::reload::reload_ide_configs(p);
+            }
             if changed_files.contains(&root) || run_signature(p) != sig {
                 view::push_tree(p);
             }

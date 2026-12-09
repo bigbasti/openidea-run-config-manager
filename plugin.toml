@@ -19,7 +19,7 @@ activation = [
 
 [capabilities]
 required = ["project.read", "project.write", "events", "storage"]
-optional = ["process:sh", "process:powershell", "run.output", "build.read"]
+optional = ["process:sh", "process:powershell", "run.output", "build.read", "ide.commands"]
 
 [capabilities.reasons]
 "project.read" = "Reads .vscode/run.json and detects project types (npm, Gradle, Maven, ...)."
@@ -30,6 +30,7 @@ optional = ["process:sh", "process:powershell", "run.output", "build.read"]
 "process:powershell" = "Runs your run configurations and probes installed tools on Windows."
 "run.output" = "Shows the output of runs started from the tree."
 "build.read" = "Reads build-tool metadata to auto-create run configurations."
+"ide.commands" = "Reloads OpenIDEA's run configuration list (action Reload Run Configurations) so configurations from .vscode/run.json can be started right after they change. Without it, run Reload Run Configurations yourself."
 
 [[contributes.views]]
 id = "configs"
@@ -77,4 +78,9 @@ category = "Run Configurations"
 [[contributes.commands]]
 id = "show"
 title = "Run Configurations: Show Tool Window"
+category = "Run Configurations"
+
+[[contributes.commands]]
+id = "permissions"
+title = "Run Configurations: Open Permissions"
 category = "Run Configurations"
