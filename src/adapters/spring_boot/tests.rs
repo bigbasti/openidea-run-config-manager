@@ -591,6 +591,50 @@ fn windows_maven_classpath_goes_through_a_file() {
     assert!(e.contains("_cp.txt"), "{e}");
 }
 
+// ---- recompute budget (fix round: host::start polled, own 90 s cap) ----
+
+#[test]
+fn timeout_message_matches_the_ts_recompute_timeout_error() {
+    let m = classpath::timeout_message("./gradlew", 90_000, "");
+    assert!(m.contains("./gradlew") && m.contains("90s") && m.to_lowercase().contains("again"), "{m}");
+    assert!(!m.contains("Last output"));
+    assert!(!classpath::timeout_message("mvn", 90_000, "   \n").contains("Last output"));
+    let long = format!("{}RELEVANT TAIL LINE", "early junk\n".repeat(200));
+    let m = classpath::timeout_message("./gradlew", 90_000, &long);
+    assert!(m.contains("Last output:\n") && m.contains("RELEVANT TAIL LINE"), "{m}");
+    assert!(m.len() < long.len() + 500);
+}
+
+#[test]
+fn prepare_kills_a_hanging_build_at_90s_renewing_the_task_budget() {
+    let (host, _) = shell_host(|_| out(0, "", ""));
+    host.add_file("backend/pom.xml", "<project/>");
+    let project = host.invocation().project().unwrap();
+    crate::runs::state::set_now_for_test(1_000_000);
+    let killed = crate::proc::test::hanging(1_000, "Downloading...\n");
+    let e = SpringBoot.prepare(&project, &recompute_cfg(json!({})), &ctx_for(Platform::Mac)).unwrap_err();
+    assert!(killed.get(), "the build tool is killed");
+    assert!(e.contains("did not finish within 90s") && e.contains("Downloading...") && e.contains("saved classpath is used"), "{e}");
+    let task = host.tasks().into_iter().find(|t| t.title.contains("classpath")).unwrap();
+    assert!(task.reports.len() >= 89 && task.ended, "each poll renews the budget: {}", task.reports.len());
+    assert!(host.process_runs().is_empty(), "no blocking run_command");
+}
+
+#[test]
+fn recompute_action_timeout_posts_the_ts_guidance() {
+    let (host, mut s) = session_host();
+    let killed = crate::proc::test::hanging(1_000, "Starting a Gradle Daemon\n");
+    let c = recompute_cfg(json!({})).to_value();
+    let r = act("recomputeClasspath", json!({"config": c}), &mut s).unwrap();
+    assert!(killed.get());
+    assert_eq!(r[0]["cmd"], "error");
+    let m = r[0]["message"].as_str().unwrap();
+    assert!(m.starts_with("Classpath recompute timed out — click Recompute again."), "{m}");
+    let n = host.notifications();
+    assert!(n.iter().any(|n| n.level == openidea_plugin::NotificationLevel::Warning && n.body.contains("click \"Recompute classpath\" again")), "{n:?}");
+    assert!(host.logs().iter().any(|(_, l)| l.contains("Starting a Gradle Daemon")), "stderr tail logged");
+}
+
 // ---- editor actions ----
 
 fn session_host() -> (MockHost, EditorSession) {

@@ -9,6 +9,8 @@ use crate::util::shell::Word;
 
 fn shell(project: &Project, script: &str) -> Result<ProcessOutput, Error> {
     let p = platform::current();
+    #[cfg(test)]
+    crate::util::calls::hit("run_command");
     host::run_command(&Command::new(p.shell_program()).args(p.probe_args(script)), Some(project), None)
 }
 
@@ -101,6 +103,8 @@ pub fn which(project: &Project, name: &str) -> Option<String> {
 
 /// The IDE's SDKs of `kind` (needs `build.read`; empty when denied or unavailable).
 pub fn sdks(project: &Project, kind: &str) -> Vec<SdkInfo> {
+    #[cfg(test)]
+    crate::util::calls::hit("sdks");
     match project.sdks(Some(kind)) {
         Ok(v) => v,
         Err(Error::Denied(_)) => Vec::new(),

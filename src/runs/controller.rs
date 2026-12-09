@@ -898,6 +898,18 @@ mod tests {
     }
 
     #[test]
+    fn hanging_recompute_is_killed_and_the_stored_classpath_runs() {
+        let (host, project) = spring_setup("", 0);
+        state::set_now_for_test(1_000_000);
+        let killed = crate::proc::test::hanging(1_000, "");
+        start(&project, "s").unwrap();
+        assert!(killed.get());
+        assert!(written_script("rcm-s").contains("'-cp' 'stale.jar'"));
+        assert!(host.notifications().iter().any(|n| n.level == openidea_plugin::NotificationLevel::Warning && n.body.contains("did not finish within 90s")));
+        assert_eq!(host.configuration_runs()[0].1, "rcm-s");
+    }
+
+    #[test]
     fn watch_side_run_started_and_stopped() {
         static W: Watching = Watching;
         adapters::register_for_test(&W);

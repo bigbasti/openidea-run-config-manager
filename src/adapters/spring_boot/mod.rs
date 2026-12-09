@@ -491,9 +491,24 @@ impl EditorActions for Actions {
         };
         Some(match cmd {
             "recomputeClasspath" => {
-                let reply = config_of(msg).and_then(|cfg| classpath::recompute_classpath(&project, &cfg, "editor"));
+                let reply = config_of(msg).map_err(classpath::RecomputeError::Failed).and_then(|cfg| classpath::recompute_classpath(&project, &cfg, "editor"));
                 match reply {
                     Ok(cp) => vec![json!({"cmd": "classpathComputed", "classpath": cp})],
+                    Err(classpath::RecomputeError::TimedOut { stderr, .. }) => {
+                        // `EditorPanel.ts`: a toast with the hint, the form banner, the stderr tail in the log.
+                        host::notify(
+                            openidea_plugin::NotificationLevel::Warning,
+                            "Run Configurations",
+                            "Recompute timed out. This is almost always the Gradle/Maven daemon warming up on first run — click \"Recompute classpath\" again; the retry normally finishes in a few seconds.",
+                        );
+                        let mut from = stderr.len().saturating_sub(2000);
+                        while !stderr.is_char_boundary(from) {
+                            from += 1;
+                        }
+                        host::log(LogLevel::Warn, &format!("recomputeClasspath timed out after 90s. Stderr tail:\n{}", &stderr[from..]));
+                        let more = if stderr.trim().is_empty() { "" } else { " See the plugin log for the build tool's last output." };
+                        vec![error(format!("Classpath recompute timed out — click Recompute again.{more}"))]
+                    }
                     Err(e) => {
                         host::log(LogLevel::Warn, &format!("recomputeClasspath: {e}"));
                         vec![error(format!("Classpath recompute failed: {e}"))]

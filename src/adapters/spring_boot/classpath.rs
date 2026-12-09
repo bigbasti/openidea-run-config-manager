@@ -1,20 +1,22 @@
 //! `recomputeClasspath.ts`: the runtime classpath from Maven (`dependency:build-classpath`) or
 //! Gradle (an init script printing `sourceSets.main.runtimeClasspath`).
 //!
-//! The build tool runs through a launch script (`launch::render_script`) in the platform shell, so
-//! the program, `cd`, `JAVA_HOME` and the helper file are the same words a launch uses. The Java
+//! The build tool runs behind a `host::start` handle polled under a progress task (`crate::proc`):
+//! each poll renews the task budget, and our own 90 s cap (the TS timeout) kills it. It runs
+//! through a launch script (`launch::render_script`) in the platform shell, so the program, `cd`, `JAVA_HOME` and the helper file are the same words a launch uses. The Java
 //! extension shortcut of the TS code does not exist here.
 
 use std::sync::LazyLock;
 
-use openidea_plugin::{host, Project};
+use openidea_plugin::host::{self, Task};
+use openidea_plugin::Project;
 use regex::Regex;
 
 use super::detect::{gradle_module_prefix, BuildTool, Fs};
 use super::{gradle_program, java_env, maven_program, opts, path_word};
 use crate::launch::{render_script, LaunchSpec};
 use crate::model::RunConfig;
-use crate::probe;
+use crate::proc::{run_script_watched, WatchError};
 use crate::util::hash::fnv1a64_hex;
 use crate::util::platform::{self, Platform};
 use crate::util::shell::{Seg, Word};
@@ -73,22 +75,72 @@ fn helper_file(root: &str, helper: &str, suffix: &str) -> Result<String, String>
     Ok(format!("{dir}{sep}launch-{}-{helper}_{suffix}", fnv1a64_hex(root)))
 }
 
-fn run(project: &Project, spec: &LaunchSpec, p: Platform) -> Result<String, String> {
+/// Our cap on one build-tool run (`RECOMPUTE_TIMEOUT_MS` of `recomputeClasspath.ts`).
+pub const RECOMPUTE_TIMEOUT_MS: u64 = 90_000;
+
+/// The message of the TS `RecomputeTimeoutError`.
+pub fn timeout_message(command: &str, timeout_ms: u64, partial_stderr: &str) -> String {
+    let mut m = format!(
+        "{command} did not finish within {}s. The Gradle/Maven daemon is probably starting up for the first time — \
+         this can take 60-120 s on a cold build. Click \"Recompute classpath\" again; the daemon will be warm from this \
+         attempt and the retry usually finishes in a few seconds. ",
+        (timeout_ms + 500) / 1000
+    );
+    if !partial_stderr.trim().is_empty() {
+        let mut from = partial_stderr.len().saturating_sub(800);
+        while !partial_stderr.is_char_boundary(from) {
+            from += 1;
+        }
+        m.push_str(&format!("\n\nLast output:\n{}", &partial_stderr[from..]));
+    }
+    m
+}
+
+/// Why a recompute gave no classpath.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecomputeError {
+    /// The build tool ran past [`RECOMPUTE_TIMEOUT_MS`] and was killed.
+    TimedOut { command: String, stderr: String },
+    Failed(String),
+}
+
+impl std::fmt::Display for RecomputeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RecomputeError::TimedOut { command, stderr } => f.write_str(&timeout_message(command, RECOMPUTE_TIMEOUT_MS, stderr)),
+            RecomputeError::Failed(m) => f.write_str(m),
+        }
+    }
+}
+
+impl From<String> for RecomputeError {
+    fn from(m: String) -> Self {
+        RecomputeError::Failed(m)
+    }
+}
+
+/// Runs the build tool behind a `host::start` handle polled under `task` (see `crate::proc`).
+fn run(project: &Project, spec: &LaunchSpec, p: Platform, task: &Task) -> Result<String, RecomputeError> {
     let shown = spec.program.render(p);
     let script = render_script(spec, "Recompute classpath", p);
-    let out = probe::run_script(project, &script).map_err(|e| e.to_string())?;
+    let out = match run_script_watched(project, &script, task, RECOMPUTE_TIMEOUT_MS) {
+        Ok(o) => o,
+        Err(WatchError::TimedOut { stderr }) => return Err(RecomputeError::TimedOut { command: shown, stderr }),
+        Err(WatchError::Cancelled) => return Err(RecomputeError::Failed(format!("{shown} was cancelled"))),
+        Err(WatchError::Host(e)) => return Err(RecomputeError::Failed(e)),
+    };
     match out.status {
         Some(0) => Ok(out.stdout),
         code => {
             let code = code.map_or_else(|| "with a signal".to_string(), |c| c.to_string());
-            Err(format!("{shown} exited {code}: {}", out.stderr.trim()))
+            Err(RecomputeError::Failed(format!("{shown} exited {code}: {}", out.stderr.trim())))
         }
     }
 }
 
 /// Recomputes the classpath of `cfg`; `helper` names the helper files (`launch-<h>-<helper>_…`).
-pub fn recompute_classpath(project: &Project, cfg: &RunConfig, helper: &str) -> Result<String, String> {
-    let _task = host::begin_task(&format!("Recomputing classpath of {}", cfg.name()), false);
+pub fn recompute_classpath(project: &Project, cfg: &RunConfig, helper: &str) -> Result<String, RecomputeError> {
+    let progress = host::begin_task(&format!("Recomputing classpath of {}", cfg.name()), true);
     let p = platform::current();
     let fs = Fs::new(project);
     let root = fs.root.clone();
@@ -111,7 +163,7 @@ pub fn recompute_classpath(project: &Project, cfg: &RunConfig, helper: &str) -> 
             let target = out_file.clone().unwrap_or_else(|| "/dev/stdout".to_string());
             let args = vec![w("-q"), w("dependency:build-classpath"), w("-DincludeScope=runtime"), w(&format!("-Dmdep.outputFile={target}"))];
             let spec = LaunchSpec { cwd: w(&project_dir), env, path_prepend, program: maven_program(&o, &vars), args, files: vec![], on_exit: None };
-            let stdout = run(project, &spec, p)?;
+            let stdout = run(project, &spec, p, &progress)?;
             let deps = match out_file {
                 Some(f) => host::fs::read_file(&f).map_err(|e| format!("{f}: {e}"))?,
                 None => stdout,
@@ -127,7 +179,7 @@ pub fn recompute_classpath(project: &Project, cfg: &RunConfig, helper: &str) -> 
             let args = vec![w("-q"), w("--console=plain"), w("--init-script"), w(&init), w(&task)];
             let files = vec![(init.clone(), INIT_SCRIPT.to_string())];
             let spec = LaunchSpec { cwd: build_root, env, path_prepend, program: gradle_program(&o, &vars), args, files, on_exit: None };
-            let stdout = run(project, &spec, p)?.replace("\r\n", "\n");
+            let stdout = run(project, &spec, p, &progress)?.replace("\r\n", "\n");
             let raw = SENTINELS.captures(&stdout).and_then(|c| c.get(1)).map_or("", |m| m.as_str()).trim().to_string();
             Ok(if raw.is_empty() { "build/classes/java/main".to_string() } else { raw })
         }

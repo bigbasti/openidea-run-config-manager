@@ -120,6 +120,8 @@ impl<'a> Fs<'a> {
     pub fn find(&self, folder_abs: &str, tail_glob: &str, limit: u32) -> Vec<String> {
         let Some(folder) = self.rel(folder_abs) else { return Vec::new() };
         let glob = if folder.is_empty() { tail_glob.to_string() } else { format!("{folder}/{tail_glob}") };
+        #[cfg(test)]
+        crate::util::calls::hit("find_files");
         let mut out: Vec<String> = self
             .project
             .find_files(&glob, limit)

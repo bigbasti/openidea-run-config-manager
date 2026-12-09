@@ -12,6 +12,7 @@ pub mod launch;
 pub mod runs;
 pub mod model;
 pub mod probe;
+pub mod proc;
 pub mod editor;
 pub mod envfile;
 pub mod store;
