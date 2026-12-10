@@ -186,9 +186,9 @@ describe("TreeView", () => {
     render(<TreeView />);
     deliver(sample);
     const titles = () => within(screen.getByRole("toolbar")).getAllByRole("button").map((b) => b.getAttribute("title"));
-    expect(titles()).toEqual(["Add Run Configuration", "Auto-create Configurations", "Refresh", "Open run.json"]);
+    expect(titles()).toEqual(["Add Run Configuration", "Auto-create Configurations", "Refresh", "Open run.json", "Find Blocking Ports"]);
     deliver({ ...sample, anyRunning: true });
-    expect(titles()).toEqual(["Add Run Configuration", "Auto-create Configurations", "Stop All Running", "Refresh", "Open run.json"]);
+    expect(titles()).toEqual(["Add Run Configuration", "Auto-create Configurations", "Stop All Running", "Refresh", "Open run.json", "Find Blocking Ports"]);
     fireEvent.click(within(screen.getByRole("toolbar")).getByTitle("Stop All Running"));
     expect(sent()).toContainEqual({ cmd: "toolbar", id: "stop-all" });
   });

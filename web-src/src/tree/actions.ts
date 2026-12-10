@@ -36,6 +36,7 @@ export function toolbarButtons(anyRunning: boolean): ToolbarButton[] {
     { id: "stop-all", title: "Stop All Running", glyph: "stop-all" },
     { id: "refresh", title: "Refresh", glyph: "refresh" },
     { id: "open-run-json", title: "Open run.json", glyph: "json" },
+    { id: "find-blocking-ports", title: "Find Blocking Ports", glyph: "plug" },
   ];
   return all.filter((b) => b.id !== "stop-all" || anyRunning);
 }

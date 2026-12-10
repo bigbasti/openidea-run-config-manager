@@ -47,6 +47,13 @@ web = "web/editor.html"
 width = 960
 height = 720
 
+[[contributes.dialogs]]
+id = "ports"
+title = "Find Blocking Ports"
+web = "web/ports.html"
+width = 900
+height = 600
+
 [[contributes.runConfigurations]]
 files = [".vscode/run.json"]
 
@@ -73,6 +80,11 @@ category = "Run Configurations"
 [[contributes.commands]]
 id = "auto-create"
 title = "Run Configurations: Auto-Create from Project"
+category = "Run Configurations"
+
+[[contributes.commands]]
+id = "find-blocking-ports"
+title = "Run Configurations: Find Blocking Ports"
 category = "Run Configurations"
 
 [[contributes.commands]]

@@ -161,7 +161,7 @@ pub fn run_command(command: &str, ctx: &Invocation, input: Option<&str>) -> Resu
     }
     let project = ctx.project().ok_or_else(|| Error::Invalid("open a project first".into()))?;
     match command {
-        "add" | "refresh" | "open-run-json" | "stop-all" | "auto-create" => {
+        "add" | "refresh" | "open-run-json" | "stop-all" | "auto-create" | "find-blocking-ports" => {
             if let Err(e) = toolbar(&project, command) {
                 report(&project, &e);
             }
@@ -203,7 +203,9 @@ fn action(project: &Project, action: &str, key: &str) -> Result<(), String> {
         };
     }
     match (action, t) {
+        ("run", Target::Config(id)) if !ports_free(project, &id)? => Ok(()),
         ("run", Target::Config(id)) => runs::start_with_deps(project, &id).map(|_| ()),
+        ("debug", Target::Config(id)) if !ports_free(project, &id)? => Ok(()),
         ("debug", Target::Config(id)) => runs::start_with_deps_as(project, &id, true).map(|_| ()),
         ("run-in-terminal", Target::Config(id)) => runs::run_in_terminal(project, &id).map(|_| ()),
         ("stop", Target::Config(id)) => runs::stop(project, &id),
@@ -238,6 +240,13 @@ fn action(project: &Project, action: &str, key: &str) -> Result<(), String> {
             Ok(())
         }
     }
+}
+
+/// The port-conflict check of a single Run / Debug from the tree (`ports::guard`): `false` when the
+/// user cancelled. Group runs and dependency chains are not checked (one question per member
+/// would be too many), nor are restarts (the plugin's own run frees its port as it stops).
+fn ports_free(project: &Project, id: &str) -> Result<bool, String> {
+    crate::ports::guard::check(project, &find_config(project, id)?)
 }
 
 /// Drag and drop in the tree (`handleDrop` of the VS Code tree provider). A configuration dropped
@@ -492,6 +501,7 @@ fn toolbar(project: &Project, id: &str) -> Result<(), String> {
         "add" => crate::editor::open_create(project, None),
         "auto-create" => auto_create(project),
         "stop-all" => stop_all(project),
+        "find-blocking-ports" => crate::ports::dialog::open(project),
         "refresh" => Ok(()),
         "open-run-json" => open_run_json(project, None),
         "permissions" => host::open_permissions().map_err(|e| e.to_string()),

@@ -1,0 +1,99 @@
+/*
+ * The Find Blocking Ports dialog. Colours come only from the IDE (`--openidea-*`); the fallbacks
+ * are CSS system colours.
+ */
+:root {
+  color-scheme: light dark;
+  --p-bg: var(--openidea-bg, Canvas);
+  --p-bg-elevated: var(--openidea-bg-elevated, var(--p-bg));
+  --p-bg-hover: var(--openidea-bg-hover, color-mix(in srgb, var(--p-fg) 8%, transparent));
+  --p-bg-input: var(--openidea-bg-input, Field);
+  --p-fg: var(--openidea-fg, CanvasText);
+  --p-fg-muted: var(--openidea-fg-muted, GrayText);
+  --p-border: var(--openidea-border, color-mix(in srgb, var(--p-fg) 22%, transparent));
+  --p-focus: var(--openidea-focus-ring, Highlight);
+  --p-accent: var(--openidea-accent, Highlight);
+  --p-on-accent: var(--openidea-fg-on-accent, HighlightText);
+  --p-danger: var(--openidea-danger, var(--p-fg));
+  --p-success: var(--openidea-success, var(--p-fg));
+  --p-link: var(--openidea-link, LinkText);
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: var(--openidea-font-ui, system-ui, sans-serif);
+  font-size: var(--openidea-font-size, 13px);
+  color: var(--p-fg);
+  background: var(--p-bg);
+}
+.ports { padding: 16px; }
+h2 { font-size: 15px; font-weight: 600; margin: 0 0 12px; }
+
+.toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+.filter-wrap { flex: 1; position: relative; }
+.filter-wrap input {
+  width: 100%; height: 28px; padding: 0 28px 0 8px; border-radius: 4px;
+  background: var(--p-bg-input); color: var(--p-fg); border: 1px solid var(--p-border);
+  font: inherit; outline: none;
+}
+.filter-wrap input:focus { border-color: var(--p-focus); box-shadow: 0 0 0 1px var(--p-focus); }
+.clear-btn {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  background: none; border: none; color: var(--p-fg); cursor: pointer; opacity: 0.6; font-size: 13px;
+}
+.clear-btn:hover { opacity: 1; }
+button.primary {
+  height: 28px; padding: 0 12px; border: none; border-radius: 4px; cursor: pointer;
+  background: var(--p-accent); color: var(--p-on-accent); font: inherit;
+}
+button.primary:disabled { opacity: 0.6; cursor: default; }
+button.danger {
+  padding: 2px 8px; border: 1px solid var(--p-danger); border-radius: 4px; cursor: pointer;
+  background: color-mix(in srgb, var(--p-danger) 15%, transparent); color: var(--p-danger); font: inherit; font-size: 12px;
+}
+button.danger:hover { background: color-mix(in srgb, var(--p-danger) 30%, transparent); }
+
+.group { margin-top: 12px; }
+.group:first-of-type { margin-top: 0; }
+.group-header {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 10px;
+  background: var(--p-bg-elevated); color: var(--p-fg); font: inherit; font-weight: 600; text-align: left;
+  border: 1px solid var(--p-border); border-radius: 4px 4px 0 0; cursor: pointer;
+}
+.group-header .arrow { display: inline-block; transition: transform 0.15s; font-size: 10px; }
+.group-header.collapsed { border-radius: 4px; }
+.group-header.collapsed .arrow { transform: rotate(-90deg); }
+.group-header .count { color: var(--p-fg-muted); font-weight: 400; font-size: 12px; }
+
+.table {
+  display: grid; grid-template-columns: 70px 1fr 80px 1fr 64px 1fr 76px;
+  border: 1px solid var(--p-border); border-top: none;
+}
+.row { display: contents; }
+.th, .td { padding: 5px 10px; border-bottom: 1px solid var(--p-border); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.th { background: var(--p-bg-elevated); font-weight: 600; position: sticky; top: 0; user-select: none; }
+.th.sortable { cursor: pointer; }
+.th.sortable:hover { background: var(--p-bg-hover); }
+.sort-arrow { margin-left: 4px; opacity: 0.6; font-size: 10px; }
+.row:not(.head):hover .td { background: var(--p-bg-hover); }
+.row.config-running .td { background: color-mix(in srgb, var(--p-success) 18%, transparent); }
+.row.config-idle .td { background: color-mix(in srgb, var(--p-danger) 18%, transparent); }
+.row.config-running:hover .td { background: color-mix(in srgb, var(--p-success) 30%, transparent); }
+.row.config-idle:hover .td { background: color-mix(in srgb, var(--p-danger) 30%, transparent); }
+.tag { display: inline-block; padding: 1px 6px; border-radius: 8px; font-size: 11px; }
+.tag-green { background: color-mix(in srgb, var(--p-success) 30%, transparent); }
+.tag-red { background: color-mix(in srgb, var(--p-danger) 30%, transparent); }
+
+.empty {
+  padding: 12px; text-align: center; color: var(--p-fg-muted); font-style: italic;
+  border: 1px solid var(--p-border); border-top: none;
+}
+.empty.hint {
+  text-align: left; font-style: normal; color: var(--p-fg); line-height: 1.5;
+  background: color-mix(in srgb, var(--p-link) 8%, transparent); border-left: 3px solid var(--p-link);
+}
+.error {
+  margin-bottom: 12px; padding: 8px 10px; border-radius: 4px;
+  border: 1px solid var(--p-danger); background: color-mix(in srgb, var(--p-danger) 12%, transparent);
+}

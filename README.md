@@ -8,7 +8,7 @@ compiled to a `wasm32-wasip2` plugin. Plugin id: `bigbasti.run-config-manager`.
 - A **Run Configurations** tool window (right stripe) with a tree of your configurations: groups
   (folders, nested), state per row (running, starting, failed, stopped), Run / Debug / Stop / Restart,
   grouping through the context menu and **drag and drop** (see below), a title toolbar (Add,
-  Auto-create, Stop All, Open run.json, Refresh) and quick build actions (clean / build / test) for
+  Auto-create, Stop All, Refresh, Open run.json, Find Blocking Ports) and quick build actions (clean / build / test) for
   Maven, Gradle and npm projects.
 - **Debug** (see [Debugging](#debugging)) for npm, Spring Boot, Java, Quarkus, Tomcat, Python and Go
   configurations, on a row, through a dependency chain (the configuration itself is debugged, its
@@ -20,6 +20,9 @@ compiled to a `wasm32-wasip2` plugin. Plugin id: `bigbasti.run-config-manager`.
   its optional delay; groups run sequentially or in parallel. A chain that is still starting
   survives a plugin reload; Stop on its root (or Stop All) cancels it, and its queued rows have a
   Stop action.
+- **Find Blocking Ports** (see [Blocking ports](#blocking-ports)): lists every listening TCP port
+  with its process, marks the ports of your configurations and kills the process holding one; a
+  Run / Debug from the tree first checks the configuration's ports.
 - **Auto-create from project**: scans a folder and its direct sub-folders for modules the adapters
   recognise and offers them in a multi-select list (see below).
 - Environment from `env`, `.env`-style files (`envFiles`) and `${...}` variables.
@@ -56,6 +59,30 @@ The other types (Maven goal, Gradle task, custom command, Docker, HTTP request) 
 VS Code. A debug run shows a green debug glyph and "Debug" in the tree, and Restart debugs it again.
 The debug variant lives in the same launch script: it runs when the script gets the argument
 `--rcm-debug`.
+
+### Blocking ports
+
+**Find Blocking Ports** (the plug button of the title toolbar, or Find Action › "Run Configurations:
+Find Blocking Ports") opens a dialog with every listening TCP port: port, address, PID, process and
+protocol. Ports that belong to a configuration come first, green while that configuration runs and
+red when something else holds its port. The list can be filtered and sorted; **Kill** asks first,
+then ends the process (SIGTERM; `taskkill /F` on Windows) and lists again.
+
+A configuration's ports are the ones you declared, as in VS Code: the optional **Port** field,
+`--port` (npm), `--server.port` / `-Dserver.port` / `SERVER_PORT` (Spring Boot), `-Dquarkus.http.port`
+(Quarkus), Tomcat's HTTP port and the debug ports. Framework defaults (8080, 3000, ...) are not
+guessed for this list: a wrong guess would mark an unrelated process as yours.
+
+**Before a Run or Debug from the tree**, the plugin also checks the ports the configuration will
+bind: the declared ones plus the port the project files set (Spring Boot and Quarkus
+`application.*`, the npm script / framework). When one is already listening (typically a leftover
+instance), you choose: **Stop it and start**, **Start anyway**, or dismiss to cancel. Unlike VS Code
+there is no "Reattach": OpenIDEA owns every run and cannot adopt a process it did not start. Group
+runs, dependency chains and restarts are not checked, and a failed scan never blocks a start.
+
+The scan uses `lsof -iTCP -sTCP:LISTEN -nP` (macOS), `ss -tlnp` or `netstat -tlnp` (Linux) and
+`netstat -ano` with `tasklist` (Windows) through the `process:sh` / `process:powershell` permission.
+Processes of other users show without a PID unless the IDE runs with the rights to see them.
 
 ### Auto-create
 

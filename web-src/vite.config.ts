@@ -1,5 +1,5 @@
 /**
- * Builds both pages into ../web (gitignored; build.sh runs this before packaging).
+ * Builds the pages into ../web (gitignored; build.sh runs this before packaging).
  * Relative URLs throughout: the IDE serves the pages from the plugin package under its own scheme.
  */
 import path from "node:path";
@@ -18,6 +18,7 @@ export default defineConfig({
       input: {
         tree: path.resolve(import.meta.dirname, "tree.html"),
         editor: path.resolve(import.meta.dirname, "editor.html"),
+        ports: path.resolve(import.meta.dirname, "ports.html"),
       },
     },
   },

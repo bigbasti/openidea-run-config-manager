@@ -813,7 +813,12 @@ fn start_listing_and_tree_never_probe_or_run_ide_actions() {
     // Env files outside the project and with `${userHome}`: read only by a start.
     let mut a = cc("a", None);
     a["envFiles"] = json!(["../outside.env", "${userHome}/.env"]);
-    host.on_process("sh", |args, _| {
+    let scans = std::rc::Rc::new(std::cell::Cell::new(0u32));
+    let seen_scans = scans.clone();
+    host.on_process("sh", move |args, _| {
+        if args.last().is_some_and(|a| a.starts_with("lsof ")) {
+            seen_scans.set(seen_scans.get() + 1);
+        }
         let env = args.last().is_some_and(|a| a == "env");
         Ok(openidea_plugin::ProcessOutput { status: Some(0), stdout: if env { "HOME=/home/u\n".into() } else { "X=1\n".into() }, stderr: String::new() })
     });
@@ -839,11 +844,14 @@ fn start_listing_and_tree_never_probe_or_run_ide_actions() {
     }
     assert_eq!(host.configuration_runs().iter().filter(|r| !r.1.ends_with(".watch")).count(), 25);
     // Only the start of `a` probes: its outside env file, the shell environment, the home env file.
-    assert_eq!(crate::util::calls::count("run_command"), 3);
+    // Besides, a start from the tree of a configuration with known ports lists the listening ports
+    // once (the port-conflict check, `ports::guard`); nothing else.
+    assert!(scans.get() > 0, "the configurations with ports were checked");
+    assert_eq!(crate::util::calls::count("run_command"), 3 + scans.get());
     for call in ["start", "find_files", "sdks"] {
         assert_eq!(crate::util::calls::count(call), 0, "{call}");
     }
-    assert_eq!(host.process_runs().len(), 3);
+    assert_eq!(host.process_runs().len() as u32, 3 + scans.get());
     assert_eq!(reloads.get(), 0, "no execute_command");
     // The Docker start: one `docker ps` under a watched process, nothing else.
     crate::util::calls::reset();
