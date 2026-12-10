@@ -1,4 +1,19 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-  <path d="M8 5v14l11-7z" fill="currentColor"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2b3388"/><stop offset="1" stop-color="#1b1248"/></linearGradient>
+<linearGradient id="gear" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a6fbff"/><stop offset="1" stop-color="#47b4ff"/></linearGradient>
+<linearGradient id="play" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4fa8ff"/><stop offset="1" stop-color="#1f56e0"/></linearGradient>
+<clipPath id="right"><rect x="60" y="0" width="68" height="128"/></clipPath>
+<filter id="glow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<rect x="4" y="4" width="120" height="120" rx="24" fill="url(#bg)"/>
+<g filter="url(#glow)">
+<path d="M70.0 27.0 L73.3 27.1 L76.5 19.5 L84.2 21.2 L83.8 29.5 L95.1 36.1 L95.1 36.1 L97.5 38.3 L104.9 34.6 L109.7 40.8 L104.0 47.0 L108.4 59.2 L108.4 59.2 L108.8 62.5 L117.0 64.4 L116.6 72.2 L108.3 73.3 L103.8 85.5 L103.8 85.5 L102.0 88.3 L107.0 94.9 L101.7 100.7 L94.6 96.2 L83.3 102.6 L83.3 102.6 L80.2 103.6 L79.8 112.0 L72.0 113.0 L69.5 105.0 L56.7 102.6 L56.7 102.6 L53.6 101.4 L47.9 107.5 L41.3 103.2 L44.5 95.5 L36.2 85.5 L36.2 85.5 L34.7 82.6 L26.4 83.6 L24.1 76.1 L31.5 72.2 L31.6 59.2 L31.6 59.2 L32.3 56.0 L25.3 51.5 L28.3 44.2 L36.5 46.0 L44.9 36.1 L44.9 36.1 L47.5 34.1 L45.1 26.1 L52.1 22.5 L57.2 29.2 L70.0 27.0ZM99 66A29 29 0 1 0 41 66A29 29 0 1 0 99 66Z" fill="url(#gear)" fill-rule="evenodd" clip-path="url(#right)" opacity="0.95"/>
+<g fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M46 50H37L31 48H25" stroke="#7ad7ff"/><path d="M46 58H30L24 58H18" stroke="#57e3ff"/><path d="M46 66H27L21 66H15" stroke="#4cf0ff"/><path d="M46 74H31L25 74H19" stroke="#57e3ff"/><path d="M46 82H36L30 84H24" stroke="#a77bff"/><path d="M46 90H44L38 96H32" stroke="#4cf0ff"/></g>
+<circle cx="25" cy="48" r="2.6" fill="#7ad7ff"/><circle cx="18" cy="58" r="2.6" fill="#57e3ff"/><circle cx="15" cy="66" r="2.6" fill="#4cf0ff"/><circle cx="19" cy="74" r="2.6" fill="#57e3ff"/><circle cx="24" cy="84" r="2.6" fill="#a77bff"/><circle cx="32" cy="96" r="2.6" fill="#4cf0ff"/>
+<path d="M30 30L37 33L44 40L36 46L28 40L37 33M36 46L46 52M44 40L48 44" stroke="#9fa8ff" stroke-width="1.4" fill="none"/><circle cx="28" cy="40" r="2.2" fill="#b9c2ff"/><circle cx="37" cy="33" r="2.2" fill="#b9c2ff"/><circle cx="44" cy="40" r="2.2" fill="#b9c2ff"/><circle cx="36" cy="46" r="2.2" fill="#b9c2ff"/><circle cx="30" cy="30" r="2.2" fill="#b9c2ff"/>
+<path d="M46 31L98 66L46 101Z" fill="url(#play)" stroke="#9fdcff" stroke-width="2.5" stroke-linejoin="round"/>
+<path d="M56 50L80 66L56 82Z" fill="#1d2f9a" stroke="#7fd0ff" stroke-width="2.5" stroke-linejoin="round"/>
+<g fill="#eaf6ff"><path d="M52 10Q53.32 14.68 58 16Q53.32 17.32 52 22Q50.68 17.32 46 16Q50.68 14.68 52 10Z"/><path d="M41 20.5Q41.99 24.01 45.5 25Q41.99 25.99 41 29.5Q40.01 25.99 36.5 25Q40.01 24.01 41 20.5Z"/><path d="M57 23Q57.66 25.34 60 26Q57.66 26.66 57 29Q56.34 26.66 54 26Q56.34 25.34 57 23Z"/></g>
+</g>
 </svg>

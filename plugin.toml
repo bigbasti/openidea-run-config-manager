@@ -1,9 +1,10 @@
 id = "bigbasti.run-config-manager"
 name = "Run Configuration Manager"
-version = "0.1.0"
+version = "0.1.1"
 description = "Manage, auto-create and run project run configurations from .vscode/run.json."
 authors = ["bigbasti"]
 license = "MIT"
+change-notes = "0.1.1 — Marketplace icon matches the VS Code extension."
 categories = ["tools"]
 icon = "icon.svg"
 engines.openidea = "^1.22"
