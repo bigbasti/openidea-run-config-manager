@@ -12,8 +12,8 @@ cd monitor-agent
 mvn package
 ```
 
-Produces `target/rcm-monitor.jar`. Copy it to `../media/agent/rcm-monitor.jar`
-and commit. The committed jar is what ships with the extension; rebuilds
+Produces `target/rcm-monitor.jar`. Copy it to `../assets/rcm-monitor.jar`
+and commit. The committed jar is what the plugin embeds (`src/monitor/mod.rs`, `include_bytes!`); rebuilds
 only happen when this source changes.
 
 ## Wire format
