@@ -25,7 +25,7 @@ use crate::adapters::spring_boot::detect::{has_custom_logback, has_spring_boot_d
 use crate::adapters::spring_boot::profiles::find_spring_profiles;
 use crate::adapters::spring_boot::COLORED_LOG_PATTERN;
 use crate::editor::{EditorActions, EditorSession};
-use crate::launch::{debug_port, jdwp_agent, jmx_flags, DebugKind, LaunchCtx, LaunchSpec, Variant};
+use crate::launch::{configured_jmx_flags, debug_port, jdwp_agent, jmx_flags, DebugKind, LaunchCtx, LaunchSpec, Variant};
 use crate::model::RunConfig;
 use crate::util::hash::fnv1a64_hex;
 use crate::util::platform::Platform;
@@ -156,12 +156,7 @@ pub fn launch_in(cfg: &RunConfig, ctx: &LaunchCtx, plugin_dir: &str) -> Result<L
         catalina_opts.push(prefixed("-Dspring.profiles.active=", resolve(o.profiles.trim(), &vars)));
     }
     if let Some(port) = o.jmx_port {
-        for flag in [
-            "-Dcom.sun.management.jmxremote".to_string(),
-            format!("-Dcom.sun.management.jmxremote.port={port}"),
-            "-Dcom.sun.management.jmxremote.ssl=false".to_string(),
-            "-Dcom.sun.management.jmxremote.authenticate=false".to_string(),
-        ] {
+        for flag in configured_jmx_flags(port) {
             catalina_opts.push(Word::lit(&flag));
         }
     }

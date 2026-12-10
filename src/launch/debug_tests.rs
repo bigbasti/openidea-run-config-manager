@@ -76,6 +76,8 @@ fn variants_add_the_agent_and_the_jmx_flags() {
     assert_eq!(&both[1..], jmx_flags(41234).as_slice());
     assert!(jmx_flags(41234).contains(&"-Dcom.sun.management.jmxremote.rmi.port=41234".to_string()));
     assert!(jmx_flags(1).contains(&"-Dcom.sun.management.jmxremote.local.only=true".to_string()));
+    assert!(jmx_flags(1).contains(&"-Dcom.sun.management.jmxremote.host=127.0.0.1".to_string()));
+    assert!(configured_jmx_flags(1).contains(&"-Dcom.sun.management.jmxremote.host=127.0.0.1".to_string()));
 }
 
 #[test]

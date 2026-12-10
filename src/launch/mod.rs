@@ -125,17 +125,37 @@ impl Variant {
     }
 }
 
-/// `buildMonitorJvmArgs`: a localhost-only, unauthenticated JMX server on `port` (RMI pinned to the
-/// same port, advertised as 127.0.0.1), as VisualVM / JConsole use it for local monitoring.
+/// The address every JMX listener the plugin opens binds to. The connectors are unauthenticated,
+/// so they must never listen on another interface.
+pub const JMX_BIND_HOST: &str = "127.0.0.1";
+
+/// `buildMonitorJvmArgs`: a loopback-only, unauthenticated JMX server on `port` (RMI pinned to the
+/// same port), as VisualVM / JConsole use it for local monitoring. `jmxremote.host` binds the remote
+/// connector's sockets (registry and RMI server) to loopback; `java.rmi.server.hostname` only sets
+/// the address advertised in the stub, and `local.only` only concerns the local connector.
 pub fn jmx_flags(port: u16) -> Vec<String> {
     vec![
         "-Dcom.sun.management.jmxremote=true".to_string(),
         format!("-Dcom.sun.management.jmxremote.port={port}"),
         format!("-Dcom.sun.management.jmxremote.rmi.port={port}"),
+        format!("-Dcom.sun.management.jmxremote.host={JMX_BIND_HOST}"),
         "-Dcom.sun.management.jmxremote.local.only=true".to_string(),
         "-Dcom.sun.management.jmxremote.authenticate=false".to_string(),
         "-Dcom.sun.management.jmxremote.ssl=false".to_string(),
-        "-Djava.rmi.server.hostname=127.0.0.1".to_string(),
+        format!("-Djava.rmi.server.hostname={JMX_BIND_HOST}"),
+    ]
+}
+
+/// The flags of a Tomcat configuration's own `jmxPort`: JMX remote on that port, bound to loopback
+/// like [`jmx_flags`] (the RMI server port stays the JVM's choice, also bound to loopback).
+pub fn configured_jmx_flags(port: u32) -> Vec<String> {
+    vec![
+        "-Dcom.sun.management.jmxremote".to_string(),
+        format!("-Dcom.sun.management.jmxremote.port={port}"),
+        format!("-Dcom.sun.management.jmxremote.host={JMX_BIND_HOST}"),
+        "-Dcom.sun.management.jmxremote.ssl=false".to_string(),
+        "-Dcom.sun.management.jmxremote.authenticate=false".to_string(),
+        format!("-Djava.rmi.server.hostname={JMX_BIND_HOST}"),
     ]
 }
 
@@ -319,3 +339,5 @@ fn body(spec: &LaunchSpec, p: Platform, pid: Option<&PidFile>) -> Vec<String> {
 
 #[cfg(test)]
 mod debug_tests;
+#[cfg(test)]
+mod jmx_bind_tests;

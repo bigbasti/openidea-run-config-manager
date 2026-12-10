@@ -66,11 +66,15 @@ The debug variant lives in the same launch script: it runs when the script gets 
 ### Monitoring
 
 **Run with Monitoring** and **Debug with Monitoring** (right-click a Spring Boot, Java, Quarkus or
-Tomcat configuration) start the configuration with JMX on a free loopback port
-(`-Dcom.sun.management.jmxremote.*`, local only, as VisualVM uses it). The flags reach the application
+Tomcat configuration) start the configuration with JMX on a free port
+(`-Dcom.sun.management.jmxremote.*`, unauthenticated, as VisualVM uses it). The JMX registry and RMI
+server are bound to `127.0.0.1` (`jmxremote.host`), so they can't be reached from another machine; the
+only other listener the JDK opens is its own local connector, which drops connections from other
+hosts (see `src/launch/jmx_bind_tests.rs`). The flags reach the application
 JVM only, the same way the debug agent does: `-Dspring-boot.run.jvmArguments` (Maven), a Gradle init
 script, `MAVEN_OPTS` for `exec:java`, the `java` command line, `-Djvm.args` (Quarkus dev mode) or
-`CATALINA_OPTS` (Tomcat; a Tomcat configuration with its own **JMX port** is monitored on that one).
+`CATALINA_OPTS` (Tomcat; a Tomcat configuration with its own **JMX port** is monitored on that one, which is bound to
+`127.0.0.1` the same way).
 With dependencies, only the configuration itself is monitored.
 
 The plugin then runs the monitor agent of the VS Code extension (`rcm-monitor.jar`, Java 11+, source

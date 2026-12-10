@@ -162,7 +162,7 @@ fn jmx_port_enables_jmx_remote() {
     let s = launch(&to(json!({"jmxPort": 1099, "vmOptions": "-Xmx1g"})));
     assert_eq!(
         env_of(&s, "CATALINA_OPTS"),
-        Some("'-Xmx1g -Dcom.sun.management.jmxremote -Dcom.sun.management.jmxremote.port=1099 -Dcom.sun.management.jmxremote.ssl=false -Dcom.sun.management.jmxremote.authenticate=false'".into())
+        Some("'-Xmx1g -Dcom.sun.management.jmxremote -Dcom.sun.management.jmxremote.port=1099 -Dcom.sun.management.jmxremote.host=127.0.0.1 -Dcom.sun.management.jmxremote.ssl=false -Dcom.sun.management.jmxremote.authenticate=false -Djava.rmi.server.hostname=127.0.0.1'".into())
     );
 }
 
