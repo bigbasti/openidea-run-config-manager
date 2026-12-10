@@ -1,0 +1,41 @@
+/* The Monitor tool window: the copied VS Code view styles itself inline with `--vscode-*`
+   variables (theme-bridge.css maps them to the IDE's); this only sets the page frame and the
+   run chooser above it. */
+body {
+  margin: 0;
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+  color: var(--vscode-foreground);
+  background: var(--vscode-editor-background);
+}
+.monitor-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--vscode-editorWidget-border);
+  font-size: 12px;
+}
+.monitor-bar select {
+  background: var(--vscode-dropdown-background);
+  color: var(--vscode-dropdown-foreground);
+  border: 1px solid var(--vscode-dropdown-border);
+  border-radius: 3px;
+  padding: 2px 4px;
+  font: inherit;
+}
+.monitor-status { color: var(--vscode-descriptionForeground); }
+.monitor-status.live { color: var(--vscode-charts-green); }
+.monitor-status.lost { color: var(--vscode-errorForeground); }
+.monitor-note {
+  margin: 8px 12px 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--vscode-inputValidation-warningBorder);
+  background: var(--vscode-inputValidation-warningBackground);
+  font-size: 12px;
+}
+.monitor-empty {
+  padding: 24px;
+  color: var(--vscode-descriptionForeground);
+  line-height: 1.6;
+}

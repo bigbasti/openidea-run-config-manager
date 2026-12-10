@@ -357,3 +357,15 @@ describe("TreeView drag and drop", () => {
   });
 });
 
+describe("monitoring menu entries", () => {
+  it("offers_run_and_debug_with_monitoring_and_open_monitor_view", async () => {
+    const { menuFor } = await import("./actions");
+    const idle = node({ key: "cfg:1", label: "API", actions: ["run", "debug", "edit", "clone", "delete"], monitorable: true });
+    const labels = (n: TreeNode) => menuFor(n).flat().map((e) => e.label);
+    expect(labels(idle)).toEqual(expect.arrayContaining(["Run with Monitoring", "Debug with Monitoring"]));
+    expect(labels({ ...idle, monitorable: false })).not.toContain("Run with Monitoring");
+    const live = node({ key: "cfg:1", label: "API", actions: ["restart", "stop", "edit", "clone", "delete"], monitored: true });
+    expect(labels(live)).toContain("Open Monitor View");
+    expect(labels({ ...live, monitored: false })).not.toContain("Open Monitor View");
+  });
+});

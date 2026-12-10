@@ -27,20 +27,21 @@ pub mod reattach;
 pub mod unlisted;
 pub mod state;
 
-pub use controller::{forget, on_activate, on_event, restart, run_in_terminal, start, start_as, stop};
-pub use orchestrator::{run_group, run_group_as, start_with_deps, start_with_deps_as, stop_group};
+pub use controller::{forget, on_activate, on_event, restart, run_in_terminal, start, start_as, start_with, stop};
+pub use orchestrator::{run_group, run_group_as, start_with_deps, start_with_deps_as, start_with_deps_monitored, stop_group};
 pub use state::{RunPhase, RunRecord, RunState};
 
 #[cfg(test)]
 mod tests {
     /// Every timer id the plugin schedules; the host's limit is 16 pending timers per plugin.
-    pub const TIMER_IDS: [&str; 6] = [
+    pub const TIMER_IDS: [&str; 7] = [
         "heartbeat",
         crate::editor::SLOW_TIMER,
         super::controller::STOP_TIMER,
         super::orchestrator::CHAIN_TIMER,
         super::reattach::CHECK_TIMER,
         super::reattach::POLL_TIMER,
+        crate::monitor::POLL_TIMER,
     ];
 
     #[test]
@@ -50,11 +51,11 @@ mod tests {
         assert!(TIMER_IDS.len() <= 16);
         // Each `host::schedule` call site schedules one of these fixed ids (none builds an id from
         // a root, config or step): heartbeat, stop-timeout, orch, detect-slow, and the re-attach
-        // helper (`reattach` / `reattach-poll`).
+        // helper (`reattach` / `reattach-poll`), and the monitor poll (`monitor-poll`).
         let calls: Vec<String> = sources("src").into_iter().filter(|(p, _)| !p.ends_with("runs/mod.rs")).flat_map(|(p, text)| {
             text.lines().filter(|l| l.contains("host::schedule(")).map(|l| format!("{p}: {}", l.trim())).collect::<Vec<_>>()
         }).collect();
-        let fixed = ["host::schedule(HEARTBEAT_TIMER,", "host::schedule(STOP_TIMER,", "host::schedule(CHAIN_TIMER,", "host::schedule(SLOW_TIMER,", "host::schedule(id, after_ms)"];
+        let fixed = ["host::schedule(HEARTBEAT_TIMER,", "host::schedule(STOP_TIMER,", "host::schedule(CHAIN_TIMER,", "host::schedule(SLOW_TIMER,", "host::schedule(id, after_ms)", "host::schedule(POLL_TIMER, POLL_MS)"];
         assert_eq!(calls.len(), fixed.len(), "{calls:#?}");
         assert!(calls.iter().all(|c| fixed.iter().any(|f| c.contains(f))), "{calls:#?}");
     }

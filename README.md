@@ -20,6 +20,9 @@ compiled to a `wasm32-wasip2` plugin. Plugin id: `bigbasti.run-config-manager`.
   its optional delay; groups run sequentially or in parallel. A chain that is still starting
   survives a plugin reload; Stop on its root (or Stop All) cancels it, and its queued rows have a
   Stop action.
+- **Run with Monitoring** (see [Monitoring](#monitoring)) for Spring Boot, Java, Quarkus and Tomcat:
+  heap, CPU, threads, GC, the class histogram, heap and thread dumps and Spring Boot actuator data in
+  a Monitor tool window, and the live heap / CPU on the row.
 - **Find Blocking Ports** (see [Blocking ports](#blocking-ports)): lists every listening TCP port
   with its process, marks the ports of your configurations and kills the process holding one; a
   Run / Debug from the tree first checks the configuration's ports.
@@ -59,6 +62,28 @@ The other types (Maven goal, Gradle task, custom command, Docker, HTTP request) 
 VS Code. A debug run shows a green debug glyph and "Debug" in the tree, and Restart debugs it again.
 The debug variant lives in the same launch script: it runs when the script gets the argument
 `--rcm-debug`.
+
+### Monitoring
+
+**Run with Monitoring** and **Debug with Monitoring** (right-click a Spring Boot, Java, Quarkus or
+Tomcat configuration) start the configuration with JMX on a free loopback port
+(`-Dcom.sun.management.jmxremote.*`, local only, as VisualVM uses it). The flags reach the application
+JVM only, the same way the debug agent does: `-Dspring-boot.run.jvmArguments` (Maven), a Gradle init
+script, `MAVEN_OPTS` for `exec:java`, the `java` command line, `-Djvm.args` (Quarkus dev mode) or
+`CATALINA_OPTS` (Tomcat; a Tomcat configuration with its own **JMX port** is monitored on that one).
+With dependencies, only the configuration itself is monitored.
+
+The plugin then runs the monitor agent of the VS Code extension (`rcm-monitor.jar`, Java 11+, source
+in `monitor-agent/`) with the configuration's JDK (else `JAVA_HOME`, else `java` on the `PATH`). It
+reads JMX and the Spring Boot actuator, if there is one, every second. The agent is started again
+every few seconds until the JVM answers, so a long Gradle or Quarkus build before the start is fine.
+
+The **Monitor** tool window (bottom) shows the VS Code Monitor view of the run: memory, threads (with
+thread dumps), JVM internals, the application tab (actuator health, HTTP statistics, loggers whose
+level can be changed) and the class histogram. It also has **Save Heap Dump**, which asks for a
+`.hprof` file. With several monitored runs a chooser picks one. The window comes up when a monitored
+run starts; **Open Monitor View** on a running row brings it back. The row shows the live heap and
+CPU (`256 MB  12.5%`). Restart monitors again. When the run ends, the agent stops.
 
 ### Blocking ports
 
@@ -212,9 +237,9 @@ Nothing of this is written to the plugin log. Uninstalling the plugin removes it
 
 ## Out of scope
 
-Monitoring (JMX, Node agent; Debug with Monitoring), network monitor, finding blocking ports, MCP, the JDK /
-Maven / Gradle / Node / Tomcat download dialogs and the build-tool proxy settings panel are not
-ported.
+Monitoring of npm runs (its Node agent reports to a TCP server in the extension, which a plugin
+cannot open), the network monitor, MCP, the JDK / Maven / Gradle / Node / Tomcat download dialogs and
+the build-tool proxy settings panel are not ported.
 
 ## Development
 

@@ -1,6 +1,6 @@
 //! Java Application: `mvn exec:java`, `gradle run`, `java -cp … MainClass` and the custom
 //! Maven / Gradle command modes. Port of `src/adapters/java/JavaAdapter.ts` and `detectJavaApp.ts`
-//! (detect, detectStreaming, buildCommand, prepareLaunch with debug, without monitoring), the `buildCwd`
+//! (detect, detectStreaming, buildCommand, prepareLaunch with debug and monitoring), the `buildCwd`
 //! of `ExecutionService.ts` and the `recomputeClasspath` / `validateProjectPath` messages of
 //! `EditorPanel.ts`. The Java adapter has no rebuild watcher and no recompute-on-run in the TS code.
 
@@ -17,7 +17,7 @@ use super::java_shared::{
 };
 use super::{Adapter, Detection, FieldError, StreamingPatch};
 use crate::editor::{EditorActions, EditorSession};
-use crate::launch::{debug_port, gradle_agent_init_script, jdwp_agent, side_file, DebugKind, LaunchCtx, LaunchSpec};
+use crate::launch::{debug_port, gradle_agent_init_script, jvm_extras, side_file, DebugKind, LaunchCtx, LaunchSpec, Variant};
 use crate::model::RunConfig;
 use crate::util::shell::{Seg, Word};
 use crate::vars::{resolve, VarCtx};
@@ -278,7 +278,7 @@ impl Adapter for Java {
 
     /// `buildCommand` + `prepareLaunch` (env) + `buildCwd`.
     fn launch(&self, cfg: &RunConfig, ctx: &LaunchCtx) -> Result<LaunchSpec, String> {
-        launch(cfg, ctx, false)
+        launch(cfg, ctx, &[])
     }
 
     fn debugger(&self, cfg: &RunConfig) -> Option<DebugKind> {
@@ -288,7 +288,16 @@ impl Adapter for Java {
     /// `prepareLaunch({ debug: true })`: `MAVEN_OPTS` (exec:java runs in the Maven JVM), an init
     /// script for every `JavaExec` task (Gradle), or the `java` command line (java-main).
     fn debug_launch(&self, cfg: &RunConfig, ctx: &LaunchCtx) -> Option<Result<LaunchSpec, String>> {
-        Some(launch(cfg, ctx, true))
+        self.variant_launch(cfg, ctx, Variant::DEBUG)
+    }
+
+    /// `prepareLaunch({ debug, monitor })`: the agent and / or the JMX flags take the same way.
+    fn variant_launch(&self, cfg: &RunConfig, ctx: &LaunchCtx, v: Variant) -> Option<Result<LaunchSpec, String>> {
+        Some(launch(cfg, ctx, &jvm_extras(v, debug_port(cfg, 5005))))
+    }
+
+    fn monitorable(&self, _cfg: &RunConfig) -> bool {
+        true
     }
 
     fn editor_actions(&self) -> Option<&dyn EditorActions> {
@@ -296,8 +305,9 @@ impl Adapter for Java {
     }
 }
 
-/// The launch of `cfg`; with `debug`, a JDWP agent on the application JVM.
-fn launch(cfg: &RunConfig, ctx: &LaunchCtx, debug: bool) -> Result<LaunchSpec, String> {
+/// The launch of `cfg`; `extra`: JVM options for the application JVM only (the JDWP agent, the JMX
+/// flags of a monitored run).
+fn launch(cfg: &RunConfig, ctx: &LaunchCtx, extra: &[String]) -> Result<LaunchSpec, String> {
     let o = opts(cfg);
     let b = &o.build;
     let mode = o.launch_mode.as_str();
@@ -319,17 +329,16 @@ fn launch(cfg: &RunConfig, ctx: &LaunchCtx, debug: bool) -> Result<LaunchSpec, S
         }
     }
 
-    let agent = debug.then(|| jdwp_agent(debug_port(cfg, 5005)));
     let mut files = Vec::new();
-    if let Some(a) = agent.as_ref().filter(|_| matches!(mode, "maven" | "maven-custom")) {
+    if !extra.is_empty() && matches!(mode, "maven" | "maven-custom") {
         // No fork: the Maven JVM is the application's (JAVA_TOOL_OPTIONS would also reach JVMs it forks).
-        env.push(("MAVEN_OPTS".to_string(), Word(vec![Seg::Env("MAVEN_OPTS".into()), Seg::Lit(format!(" {a}"))])));
+        env.push(("MAVEN_OPTS".to_string(), Word(vec![Seg::Env("MAVEN_OPTS".into()), Seg::Lit(format!(" {}", extra.join(" ")))])));
     }
     let mut init_script: Vec<Word> = Vec::new();
-    if let Some(a) = agent.as_ref().filter(|_| matches!(mode, "gradle" | "gradle-custom")) {
+    if !extra.is_empty() && matches!(mode, "gradle" | "gradle-custom") {
         // Every JavaExec task's JVM (`application`'s run and custom ones); the daemon stays plain.
         let script = side_file(ctx, ".debug.gradle")?;
-        files.push((script.clone(), gradle_agent_init_script("it instanceof JavaExec", a)));
+        files.push((script.clone(), gradle_agent_init_script("it instanceof JavaExec", extra)));
         init_script = vec![Word::lit("--init-script"), Word::lit(&script)];
     }
     let program_args = args_of(cfg.program_args(), &vars);
@@ -355,7 +364,7 @@ fn launch(cfg: &RunConfig, ctx: &LaunchCtx, debug: bool) -> Result<LaunchSpec, S
         "maven-custom" => (maven_program(&b.maven_path, &vars), args_of(&o.custom_args, &vars)),
         "gradle-custom" => (gradle_program(&b.gradle_command, &b.gradle_path, &vars), args_of(&o.custom_args, &vars)),
         _ => {
-            let mut args: Vec<Word> = agent.iter().map(|a| Word::lit(a)).collect();
+            let mut args: Vec<Word> = extra.iter().map(|a| Word::lit(a)).collect();
             args.extend(args_of(cfg.vm_args(), &vars));
             let cp = o.classpath.trim();
             if !cp.is_empty() {

@@ -32,6 +32,19 @@
   --vscode-charts-green: var(--openidea-success, #89d185);
   --vscode-charts-yellow: var(--openidea-warning, #cca700);
   --vscode-charts-blue: var(--openidea-info, #3794ff);
+  --vscode-charts-orange: color-mix(in srgb, var(--openidea-warning, #cca700) 70%, var(--openidea-danger, #f14c4c));
+  --vscode-charts-purple: color-mix(in srgb, var(--openidea-info, #3794ff) 50%, var(--openidea-danger, #f14c4c));
+
+  /* monitor view (web-src/src/monitor) */
+  --vscode-editorWidget-border: var(--openidea-border, #454545);
+  --vscode-editorGroupHeader-tabsBackground: var(--openidea-bg-elevated, #252526);
+  --vscode-list-evenBackground: color-mix(in srgb, var(--openidea-fg, #cccccc) 4%, transparent);
+  --vscode-disabledForeground: var(--openidea-fg-muted, #9d9d9d);
+  --vscode-symbolIcon-propertyForeground: var(--openidea-info, #3794ff);
+  --vscode-terminal-ansiRed: var(--openidea-danger, #f14c4c);
+  --vscode-terminal-ansiYellow: var(--openidea-warning, #cca700);
+  --vscode-terminal-ansiBlue: var(--openidea-info, #3794ff);
+  --vscode-terminal-ansiBrightBlue: var(--openidea-link, #3794ff);
   --vscode-charts-foreground: var(--openidea-fg, #cccccc);
   --vscode-inputValidation-warningBorder: var(--openidea-warning, #cca700);
   --vscode-inputValidation-errorBorder: var(--openidea-danger, #be1100);

@@ -295,11 +295,24 @@ impl Builder<'_> {
         let debuggable = debuggable(cfg);
         let debugging = active && rec.is_some_and(|r| r.debug);
         let icon = brand(self.project, cfg);
+        // Run with Monitoring: the live heap / CPU of the last tick follows the row's description.
+        let root = self.project.root().unwrap_or_default();
+        let monitored = active && rec.is_some_and(|r| r.monitor_port.is_some());
+        let mut description =
+            if debugging && rec.is_some_and(|r| r.phase == RunPhase::Running) { Some("Debug".to_string()) } else { rec.and_then(row_description) };
+        if monitored {
+            if let Some(sum) = crate::monitor::summary(&root, cfg.id()) {
+                description = Some(match description {
+                    Some(d) => format!("{d}  {sum}"),
+                    None => sum,
+                });
+            }
+        }
         self.push(Row {
             key: &key,
             kind: "config",
             label: cfg.name(),
-            description: if debugging && rec.is_some_and(|r| r.phase == RunPhase::Running) { Some("Debug".to_string()) } else { rec.and_then(row_description) },
+            description,
             tooltip: Some(tip),
             icon: &icon,
             state: rec.map(|r| r.phase),
@@ -321,6 +334,15 @@ impl Builder<'_> {
             },
             build_actions: crate::build_actions::actions_for(cfg, self.project),
         });
+        // The context menu's Run / Debug with Monitoring and Open Monitor View (never inline buttons).
+        if let Some(Value::Object(m)) = self.nodes.last_mut() {
+            if !active && !queued && monitorable(cfg) {
+                m.insert("monitorable".into(), json!(true));
+            }
+            if monitored {
+                m.insert("monitored".into(), json!(true));
+            }
+        }
         let mut seen = HashSet::from([cfg.id().to_string()]);
         self.deps(cfg, &key, &format!("dep:{}:", cfg.id()), 1, &mut seen);
     }
@@ -443,6 +465,11 @@ impl Builder<'_> {
             self.config(cfg, Some(&key));
         }
     }
+}
+
+/// The configuration can run with monitoring (a JVM type).
+fn monitorable(cfg: &RunConfig) -> bool {
+    crate::adapters::adapter(cfg.kind()).is_some_and(|a| a.monitorable(cfg))
 }
 
 /// The configuration has a debugger (the Debug button and menu entries).

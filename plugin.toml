@@ -10,6 +10,7 @@ engines.openidea = "^1.22"
 wasm = "dist/plugin.wasm"
 activation = [
   "on-view:configs",
+  "on-view:monitor",
   "on-event:files-changed",
   "on-event:run-exited",
   "on-event:terminal-exited",
@@ -38,6 +39,14 @@ title = "Run Configurations"
 location = "right"
 icon = "icons/toolwindow.svg"
 web = "web/tree.html"
+header = "none"
+
+[[contributes.views]]
+id = "monitor"
+title = "Monitor"
+location = "bottom"
+icon = "icons/monitor.svg"
+web = "web/monitor.html"
 header = "none"
 
 [[contributes.dialogs]]

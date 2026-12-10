@@ -5,7 +5,7 @@ use openidea_plugin::{
     host,
 };
 
-use super::{LaunchCtx, LaunchSpec, PidFile, render_launch_with_debug};
+use super::{LaunchCtx, LaunchSpec, PidFile, Variant, render_launch_with_debug};
 use crate::adapters;
 use crate::caps;
 use crate::envfile::parse_dotenv;
@@ -67,11 +67,19 @@ fn write_with(project: &Project, cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx,
     } else {
         adapter.launch(cfg, ctx)?
     };
-    // The debug branch; one that cannot be built is left out (a debug start reports its error).
+    // The start-time branch: what the configuration's run was started with (debug and / or
+    // monitoring), else the debug branch. One that cannot be built is left out (the start reports
+    // its error). The variant comes from the run record, so a listing during a monitored run
+    // writes the same script the start wrote.
+    let record = crate::runs::RunState::load(&ctx.root).get(cfg.id()).cloned();
+    let variant = match record.as_ref().and_then(|r| r.monitor_port.map(|p| (r.debug, p))) {
+        Some((debug, port)) => Variant::monitor(debug, port),
+        None => Variant::DEBUG,
+    };
     let debug = if watch {
         None
     } else {
-        match adapter.debug_launch(cfg, ctx) {
+        match adapter.variant_launch(cfg, ctx, variant) {
             Some(Ok(spec)) => Some(spec),
             Some(Err(e)) => {
                 log(openidea_plugin::LogLevel::Info, &format!("debug launch of {} left out: {e}", cfg.id()));
@@ -82,7 +90,7 @@ fn write_with(project: &Project, cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx,
     };
     let id = if watch { format!("{ide_id}.watch") } else { ide_id.to_string() };
     // The nonce of the configuration's run, so a listing rewrites the script a start wrote unchanged.
-    let nonce = crate::runs::RunState::load(&ctx.root).get(cfg.id()).map(|r| r.launch_nonce.clone()).filter(|n| !n.is_empty());
+    let nonce = record.map(|r| r.launch_nonce).filter(|n| !n.is_empty());
     let pid = match nonce {
         Some(nonce) => Some(PidFile { path: pid_path(&ctx.root, &id).map_err(|e| e.to_string())?, nonce }),
         None => None,

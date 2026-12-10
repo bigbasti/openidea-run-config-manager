@@ -1,6 +1,6 @@
 //! Spring Boot: `mvn spring-boot:run`, `gradle bootRun` or `java -cp … MainClass`.
 //! Port of `src/adapters/spring-boot/SpringBootAdapter.ts` (detect, detectStreaming, buildCommand,
-//! prepareLaunch with debug, without monitoring), the `buildCwd` and rebuild watcher of
+//! prepareLaunch with debug and monitoring), the `buildCwd` and rebuild watcher of
 //! `ExecutionService.ts`, and the Spring Boot messages of `EditorPanel.ts` (`recomputeClasspath`,
 //! `detectPort`, `validateProjectPath`).
 
@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use super::{Adapter, Detection, FieldError, StreamingPatch};
 use crate::editor::{EditorActions, EditorSession};
-use crate::launch::{debug_port, gradle_agent_init_script, jdwp_agent, side_file, DebugKind, LaunchCtx, LaunchSpec};
+use crate::launch::{debug_port, gradle_agent_init_script, jvm_extras, side_file, DebugKind, LaunchCtx, LaunchSpec, Variant};
 use crate::model::RunConfig;
 use crate::util::shell::Word;
 use crate::vars::{resolve, VarCtx};
@@ -197,7 +197,7 @@ impl Adapter for SpringBoot {
 
     /// `buildCommand` + `prepareLaunch` + `buildCwd`.
     fn launch(&self, cfg: &RunConfig, ctx: &LaunchCtx) -> Result<LaunchSpec, String> {
-        launch(cfg, ctx, false)
+        launch(cfg, ctx, &[])
     }
 
     fn debugger(&self, cfg: &RunConfig) -> Option<DebugKind> {
@@ -208,7 +208,16 @@ impl Adapter for SpringBoot {
     /// `-Dspring-boot.run.jvmArguments` (Maven), a `bootRun` init script (Gradle) or the `java`
     /// command line (java-main).
     fn debug_launch(&self, cfg: &RunConfig, ctx: &LaunchCtx) -> Option<Result<LaunchSpec, String>> {
-        Some(launch(cfg, ctx, true))
+        self.variant_launch(cfg, ctx, Variant::DEBUG)
+    }
+
+    /// `prepareLaunch({ debug, monitor })`: the agent and / or the JMX flags take the same way.
+    fn variant_launch(&self, cfg: &RunConfig, ctx: &LaunchCtx, v: Variant) -> Option<Result<LaunchSpec, String>> {
+        Some(launch(cfg, ctx, &jvm_extras(v, debug_port(cfg, 5005))))
+    }
+
+    fn monitorable(&self, _cfg: &RunConfig) -> bool {
+        true
     }
 
     /// `startRebuildWatcher`: `gradle -t --console=plain :<module>:classes :<module>:processResources`
@@ -242,8 +251,9 @@ impl Adapter for SpringBoot {
     }
 }
 
-/// The launch of `cfg`; with `debug`, a JDWP agent on the application JVM.
-fn launch(cfg: &RunConfig, ctx: &LaunchCtx, debug: bool) -> Result<LaunchSpec, String> {
+/// The launch of `cfg`; `extra`: JVM options for the application JVM only (the JDWP agent, the JMX
+/// flags of a monitored run).
+fn launch(cfg: &RunConfig, ctx: &LaunchCtx, extra: &[String]) -> Result<LaunchSpec, String> {
     let o = opts(cfg);
     if !LAUNCH_MODES.contains(&o.launch_mode.as_str()) {
         return Err(format!("unknown launch mode \"{}\" (expected maven, gradle or java-main)", o.launch_mode));
@@ -275,7 +285,6 @@ fn launch(cfg: &RunConfig, ctx: &LaunchCtx, debug: bool) -> Result<LaunchSpec, S
         env.push(("JAVA_TOOL_OPTIONS".to_string(), joined(tool_opts, " ")));
     }
 
-    let agent = debug.then(|| jdwp_agent(debug_port(cfg, 5005)));
     let mut files = Vec::new();
     let profiles = o.profiles.trim();
     let program_args = args_of(cfg.program_args(), &vars);
@@ -294,9 +303,7 @@ fn launch(cfg: &RunConfig, ctx: &LaunchCtx, debug: bool) -> Result<LaunchSpec, S
             if !vm.is_empty() {
                 jvm.push(resolve(vm, &vars));
             }
-            if let Some(a) = &agent {
-                jvm.push(Word::lit(a));
-            }
+            jvm.extend(extra.iter().map(|a| Word::lit(a)));
             if !jvm.is_empty() {
                 args.push(prefixed("-Dspring-boot.run.jvmArguments=", joined(jvm, " ")));
             }
@@ -307,11 +314,11 @@ fn launch(cfg: &RunConfig, ctx: &LaunchCtx, debug: bool) -> Result<LaunchSpec, S
             let prefix = if has_build_root { literal(&cwd).map(|r| detect::gradle_module_prefix(&r, &project_dir)).unwrap_or_default() } else { String::new() };
             let task = if prefix.is_empty() { "bootRun".to_string() } else { format!("{prefix}:bootRun") };
             let mut args = Vec::new();
-            if let Some(a) = &agent {
+            if !extra.is_empty() {
                 // An init script gives the agent to bootRun's JVM only (JAVA_TOOL_OPTIONS would
                 // reach the daemon too, which then binds the port first).
                 let script = side_file(ctx, ".debug.gradle")?;
-                files.push((script.clone(), gradle_agent_init_script("it.name == 'bootRun'", a)));
+                files.push((script.clone(), gradle_agent_init_script("it.name == 'bootRun'", extra)));
                 args.extend([Word::lit("--init-script"), Word::lit(&script)]);
             }
             args.push(Word::lit(&task));
@@ -327,7 +334,7 @@ fn launch(cfg: &RunConfig, ctx: &LaunchCtx, debug: bool) -> Result<LaunchSpec, S
         }
         _ => {
             let java = java_program(&o.jdk_path, &vars);
-            let mut args: Vec<Word> = agent.iter().map(|a| Word::lit(a)).collect();
+            let mut args: Vec<Word> = extra.iter().map(|a| Word::lit(a)).collect();
             args.extend(args_of(cfg.vm_args(), &vars));
             let cp = o.classpath.trim();
             if !cp.is_empty() {

@@ -90,21 +90,66 @@ pub fn side_file(ctx: &LaunchCtx, suffix: &str) -> Result<String, String> {
     Ok(format!("{dir}{sep}launch-{}-{}{suffix}", crate::util::hash::fnv1a64_hex(&ctx.root), ctx.ide_id))
 }
 
-/// A Gradle init script that gives `agent` to the JVM of the tasks `select` matches (a Groovy
-/// expression over `it`, e.g. `it.name == 'bootRun'`), so the daemon stays a plain JVM.
-pub fn gradle_agent_init_script(select: &str, agent: &str) -> String {
-    let quoted = agent.replace('\\', "\\\\").replace('\'', "\\'");
+/// A Gradle init script that gives `jvm_opts` (the JDWP agent and/or the JMX flags) to the JVM of
+/// the tasks `select` matches (a Groovy expression over `it`, e.g. `it.name == 'bootRun'`), so the
+/// daemon stays a plain JVM.
+pub fn gradle_agent_init_script(select: &str, jvm_opts: &[String]) -> String {
+    let quote = |o: &String| format!("'{}'", o.replace('\\', "\\\\").replace('\'', "\\'"));
     [
         "allprojects {".to_string(),
         "  afterEvaluate {".to_string(),
         format!("    tasks.matching {{ {select} }}.configureEach {{"),
-        format!("      jvmArgs '{quoted}'"),
+        format!("      jvmArgs {}", jvm_opts.iter().map(quote).collect::<Vec<_>>().join(", ")),
         "    }".to_string(),
         "  }".to_string(),
         "}".to_string(),
         String::new(),
     ]
     .join("\n")
+}
+
+/// What the start-time branch of a launch script adds to a plain run (`--rcm-debug` selects it):
+/// the debugger, JMX for the Monitor view (`Run with Monitoring`), or both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Variant {
+    pub debug: bool,
+    /// The JMX port of a monitored run.
+    pub jmx_port: Option<u16>,
+}
+
+impl Variant {
+    pub const DEBUG: Variant = Variant { debug: true, jmx_port: None };
+
+    pub fn monitor(debug: bool, port: u16) -> Variant {
+        Variant { debug, jmx_port: Some(port) }
+    }
+}
+
+/// `buildMonitorJvmArgs`: a localhost-only, unauthenticated JMX server on `port` (RMI pinned to the
+/// same port, advertised as 127.0.0.1), as VisualVM / JConsole use it for local monitoring.
+pub fn jmx_flags(port: u16) -> Vec<String> {
+    vec![
+        "-Dcom.sun.management.jmxremote=true".to_string(),
+        format!("-Dcom.sun.management.jmxremote.port={port}"),
+        format!("-Dcom.sun.management.jmxremote.rmi.port={port}"),
+        "-Dcom.sun.management.jmxremote.local.only=true".to_string(),
+        "-Dcom.sun.management.jmxremote.authenticate=false".to_string(),
+        "-Dcom.sun.management.jmxremote.ssl=false".to_string(),
+        "-Djava.rmi.server.hostname=127.0.0.1".to_string(),
+    ]
+}
+
+/// The JVM options `v` adds to the application JVM: the JDWP agent on `debug_port` (debug) and the
+/// JMX flags (monitoring).
+pub fn jvm_extras(v: Variant, debug_port: u16) -> Vec<String> {
+    let mut out = Vec::new();
+    if v.debug {
+        out.push(jdwp_agent(debug_port));
+    }
+    if let Some(port) = v.jmx_port {
+        out.extend(jmx_flags(port));
+    }
+    out
 }
 
 fn valid_env_name(n: &str) -> bool {

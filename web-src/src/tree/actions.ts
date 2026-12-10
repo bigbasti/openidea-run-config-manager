@@ -48,8 +48,9 @@ export interface MenuEntry {
 
 /**
  * Right-click menu of a row: the `view/item/context` groups of the VS Code extension (sorted by group
- * id as VS Code shows them), without monitoring. Debug is offered where the plugin put a `debug`
- * action on the row (types with a debugger). The `2_build` group is the node's
+ * id as VS Code shows them). Debug is offered where the plugin put a `debug`
+ * action on the row (types with a debugger); Run / Debug with Monitoring and Open Monitor View where the
+ * plugin marks the row `monitorable` / `monitored`. The `2_build` group is the node's
  * `buildActions` (Maven / Gradle / npm / pip / go quick actions, computed by the plugin).
  */
 export function menuFor(node: TreeNode): MenuEntry[][] {
@@ -64,11 +65,14 @@ export function menuFor(node: TreeNode): MenuEntry[][] {
           ? [
               { label: "Stop", action: "stop" },
               { label: "Restart", action: "restart" },
+              ...(node.monitored ? [{ label: "Open Monitor View", action: "open-monitor" }] : []),
               ...forget,
             ]
           : [
               { label: "Run", action: "run" },
               ...(node.actions.includes("debug") ? [{ label: "Debug", action: "debug" }] : []),
+              ...(node.monitorable ? [{ label: "Run with Monitoring", action: "run-monitored" }] : []),
+              ...(node.monitorable && node.actions.includes("debug") ? [{ label: "Debug with Monitoring", action: "debug-monitored" }] : []),
               { label: "Run in Terminal", action: "run-in-terminal" },
               ...forget,
             ],

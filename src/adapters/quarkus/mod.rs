@@ -5,7 +5,7 @@
 //!
 //! Debugging passes `-Ddebug=<debugPort>` in the debug branches of the launch script only (the TS
 //! adapter passed it, and `-DdebugHost=0.0.0.0`, on every run; a plain run here keeps Quarkus's own
-//! default). Not ported: JMX monitoring (`-Djvm.args` additions) and the 15 s "optimistic ready"
+//! default). Monitoring adds the JMX flags to `-Djvm.args`. Not ported: the 15 s "optimistic ready"
 //! timer (readiness comes from `runs/ready.rs`).
 
 use openidea_plugin::{host, LogLevel, Project};
@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use super::{Adapter, Detection, FieldError, StreamingPatch};
 use crate::editor::{EditorActions, EditorSession};
-use crate::launch::{debug_port, DebugKind, LaunchCtx, LaunchSpec};
+use crate::launch::{debug_port, jmx_flags, DebugKind, LaunchCtx, LaunchSpec, Variant};
 use crate::model::RunConfig;
 use crate::util::shell::Word;
 use crate::vars::{resolve, VarCtx};
@@ -156,6 +156,41 @@ impl Adapter for Quarkus {
 
     /// `buildCommand` + `prepareLaunch` (env) + `buildCwd`.
     fn launch(&self, cfg: &RunConfig, ctx: &LaunchCtx) -> Result<LaunchSpec, String> {
+        launch(cfg, ctx, &[])
+    }
+
+    fn debugger(&self, cfg: &RunConfig) -> Option<DebugKind> {
+        Some(DebugKind::Jvm { port: debug_port(cfg, 5005) })
+    }
+
+    /// Dev mode opens JDWP on `-Ddebug=<port>` in its forked JVM; the build tool's JVM gets no agent.
+    fn debug_launch(&self, cfg: &RunConfig, ctx: &LaunchCtx) -> Option<Result<LaunchSpec, String>> {
+        self.variant_launch(cfg, ctx, Variant::DEBUG)
+    }
+
+    /// Debug: `-Ddebug=<port>`; monitoring: the JMX flags join `-Djvm.args`, which reaches the
+    /// forked dev-mode JVM only (JAVA_TOOL_OPTIONS would make the build tool's JVM bind the port).
+    fn variant_launch(&self, cfg: &RunConfig, ctx: &LaunchCtx, v: Variant) -> Option<Result<LaunchSpec, String>> {
+        let jmx = v.jmx_port.map(jmx_flags).unwrap_or_default();
+        Some(launch(cfg, ctx, &jmx).map(|mut spec| {
+            if v.debug {
+                spec.args.push(Word::lit(&format!("-Ddebug={}", debug_port(cfg, 5005))));
+            }
+            spec
+        }))
+    }
+
+    fn monitorable(&self, _cfg: &RunConfig) -> bool {
+        true
+    }
+
+    fn editor_actions(&self) -> Option<&dyn EditorActions> {
+        Some(&ACTIONS)
+    }
+}
+
+/// `buildCommand` + `prepareLaunch` (env) + `buildCwd`; `jvm_extra` joins `-Djvm.args`.
+fn launch(cfg: &RunConfig, ctx: &LaunchCtx, jvm_extra: &[String]) -> Result<LaunchSpec, String> {
         let o = opts(cfg);
         if !LAUNCH_MODES.contains(&o.launch_mode.as_str()) {
             return Err(format!("unknown launch mode \"{}\" (expected maven or gradle)", o.launch_mode));
@@ -187,8 +222,13 @@ impl Adapter for Quarkus {
             tail.push(prefixed("-Dquarkus.args=", joined(program_args, " ")));
         }
         let vm = cfg.vm_args().trim();
+        let mut jvm: Vec<Word> = Vec::new();
         if !vm.is_empty() {
-            tail.push(prefixed("-Djvm.args=", resolve(vm, &vars)));
+            jvm.push(resolve(vm, &vars));
+        }
+        jvm.extend(jvm_extra.iter().map(|a| Word::lit(a)));
+        if !jvm.is_empty() {
+            tail.push(prefixed("-Djvm.args=", joined(jvm, " ")));
         }
 
         let (program, mut args) = if o.launch_mode == "maven" {
@@ -202,23 +242,6 @@ impl Adapter for Quarkus {
         };
         args.extend(tail);
         Ok(LaunchSpec { cwd, env, path_prepend, program, args, files: vec![], on_exit: None })
-    }
-
-    fn debugger(&self, cfg: &RunConfig) -> Option<DebugKind> {
-        Some(DebugKind::Jvm { port: debug_port(cfg, 5005) })
-    }
-
-    /// Dev mode opens JDWP on `-Ddebug=<port>` in its forked JVM; the build tool's JVM gets no agent.
-    fn debug_launch(&self, cfg: &RunConfig, ctx: &LaunchCtx) -> Option<Result<LaunchSpec, String>> {
-        Some(self.launch(cfg, ctx).map(|mut spec| {
-            spec.args.push(Word::lit(&format!("-Ddebug={}", debug_port(cfg, 5005))));
-            spec
-        }))
-    }
-
-    fn editor_actions(&self) -> Option<&dyn EditorActions> {
-        Some(&ACTIONS)
-    }
 }
 
 // ---- editor messages ----

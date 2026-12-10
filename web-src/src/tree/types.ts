@@ -30,6 +30,10 @@ export interface TreeNode {
   reattached?: boolean;
   /** A live run started with Debug (green debug glyph). */
   debugging?: boolean;
+  /** Run / Debug with Monitoring is offered (an idle JVM configuration). */
+  monitorable?: boolean;
+  /** A live run with monitoring: Open Monitor View is offered. */
+  monitored?: boolean;
   parent?: string;
   children: boolean;
   /** Present when `children`: the persisted expand state. */

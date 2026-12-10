@@ -13,6 +13,7 @@ pub mod launch;
 pub mod runs;
 pub mod scanner;
 pub mod model;
+pub mod monitor;
 pub mod ports;
 pub mod probe;
 pub mod proc;
@@ -30,6 +31,7 @@ impl Plugin for Main {
     fn activate(&mut self, ctx: &Context) -> Result<(), Error> {
         caps::set(&ctx.capabilities);
         runs::on_activate();
+        monitor::on_activate();
         if let Err(e) = host::subscribe_paths("files-changed", &[".vscode/run.json"]) {
             host::log(LogLevel::Warn, &format!("subscribe run.json changes: {e}"));
         }
@@ -45,6 +47,7 @@ impl Plugin for Main {
         for e in events {
             match e {
                 Event::Timer(id) if id == editor::SLOW_TIMER => editor::on_timer(),
+                Event::Timer(id) if id == monitor::POLL_TIMER => monitor::on_timer(),
                 Event::FilesChanged(batch) => match batch.project.clone().or_else(|| ctx.project().and_then(|p| p.root().ok())) {
                     Some(root) => changed_files.push(root),
                     None => all_changed = true,
@@ -85,6 +88,9 @@ impl Views for Main {
         if view == ports::dialog::DIALOG {
             return Ok(View::message("The ports are shown by the plugin's page."));
         }
+        if view == monitor::view::VIEW {
+            return Ok(View::message("The Monitor is shown by the plugin's page."));
+        }
         if view != view::VIEW {
             return Err(Error::NotFound(view.into()));
         }
@@ -99,6 +105,10 @@ impl Views for Main {
         }
         if view == ports::dialog::DIALOG {
             ports::dialog::on_view_event(event, ctx);
+            return Ok(());
+        }
+        if view == monitor::view::VIEW {
+            monitor::view::on_view_event(event, ctx);
             return Ok(());
         }
         let ViewEvent::Message(text) = event else { return Ok(()) };

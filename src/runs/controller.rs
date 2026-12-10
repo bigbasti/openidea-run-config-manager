@@ -11,7 +11,7 @@ use super::state::{self, RunPhase, RunRecord, RunState, TAIL_MAX, now_ms};
 use crate::caps;
 use crate::launch::scripts::write_script;
 use crate::adapters;
-use crate::launch::{DebugKind, LaunchCtx, DEBUG_ARG, env_files, ids};
+use crate::launch::{DebugKind, LaunchCtx, Variant, DEBUG_ARG, env_files, ids};
 use crate::model::RunConfig;
 use crate::store::{ConfigStore, Loaded};
 use crate::util::platform;
@@ -49,6 +49,13 @@ pub fn start(project: &Project, config_id: &str) -> Result<String, String> {
 /// Starts a run of `config_id`, with Debug when `debug` (see [`DebugKind`]); returns the host's
 /// operation id.
 pub fn start_as(project: &Project, config_id: &str, debug: bool) -> Result<String, String> {
+    start_with(project, config_id, debug, false)
+}
+
+/// Starts a run of `config_id`, with Debug when `debug` and with monitoring when `monitor`
+/// (`Run with Monitoring` / `Debug with Monitoring`: JMX on a free port, read by the monitor agent
+/// for the Monitor view); returns the host's operation id.
+pub fn start_with(project: &Project, config_id: &str, debug: bool, monitor: bool) -> Result<String, String> {
     let root = project.root().map_err(|e| e.to_string())?;
     let mut st = RunState::load(&root);
     refuse_busy(&st, config_id)?;
@@ -82,6 +89,13 @@ pub fn start_as(project: &Project, config_id: &str, debug: bool) -> Result<Strin
     rec.kind = cfg.kind().to_string();
     rec.launch_nonce = state::new_nonce();
     rec.debug = debug;
+    if monitor {
+        if !adapter.monitorable(cfg) {
+            return Err(format!("Monitoring is not supported for {} configurations.", crate::model::type_label(cfg.kind())));
+        }
+        rec.monitor_port = Some(adapter.own_jmx_port(cfg).unwrap_or_else(|| crate::monitor::free_port(project, cfg)));
+    }
+    let variant = rec.monitor_port.map(|p| Variant::monitor(debug, p));
     st.upsert(rec);
     st.save();
     let ctx = LaunchCtx {
@@ -109,12 +123,15 @@ pub fn start_as(project: &Project, config_id: &str, debug: bool) -> Result<Strin
         st.save();
     }
     // The script leaves out a debug branch that cannot be built: its reason is the start's error.
-    if debug && debugger.is_some_and(DebugKind::listens) {
-        if let Some(Err(e)) = adapter.debug_launch(cfg, &ctx) {
-            st.remove(config_id);
-            st.save();
-            return Err(e);
-        }
+    let branch = match variant {
+        Some(v) => Some(adapter.variant_launch(cfg, &ctx, v).unwrap_or_else(|| Err("Monitoring is not supported for this configuration.".into()))),
+        None if debug && debugger.is_some_and(DebugKind::listens) => adapter.debug_launch(cfg, &ctx),
+        None => None,
+    };
+    if let Some(Err(e)) = branch {
+        st.remove(config_id);
+        st.save();
+        return Err(e);
     }
     env_files::prefetch(project, cfg, &root);
     if let Err(e) = write_script(cfg, &ide_id, &ctx, false) {
@@ -132,6 +149,7 @@ pub fn start_as(project: &Project, config_id: &str, debug: bool) -> Result<Strin
 fn launch(st: &mut RunState, cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx) -> Result<String, String> {
     let config_id = cfg.id();
     let debug = st.get(config_id).is_some_and(|r| r.debug);
+    let monitored = st.get(config_id).and_then(|r| r.monitor_port);
     if let Some(r) = st.get_mut(config_id) {
         r.phase = RunPhase::Starting;
     }
@@ -140,6 +158,8 @@ fn launch(st: &mut RunState, cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx) -> 
     // npm: the host starts js-debug, which launches the script. The others run the script's
     // debug branch; the host attaches no debugger to a run the plugin starts.
     let (args, options) = match kind {
+        // A monitored run takes the script's start-time branch (JMX, and the agent when debugged).
+        _ if monitored.is_some() => (vec![DEBUG_ARG.to_string()], RunStartOptions { debug: false, output_mode: None }),
         Some(DebugKind::Node) => (vec![], RunStartOptions { debug: true, output_mode: None }),
         Some(_) => (vec![DEBUG_ARG.to_string()], RunStartOptions { debug: false, output_mode: None }),
         None => (vec![], RunStartOptions { debug: false, output_mode: None }),
@@ -156,6 +176,9 @@ fn launch(st: &mut RunState, cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx) -> 
             st.save();
             claim_op(st, config_id, &op, true);
             arm_heartbeat();
+            if let Some(port) = monitored {
+                crate::monitor::attach(&ctx.root, cfg, port);
+            }
             start_watcher(cfg, ide_id, ctx, st);
             Ok(op)
         }
@@ -522,10 +545,10 @@ pub fn restart(project: &Project, config_id: &str) -> Result<(), String> {
     let mut st = RunState::load(&root);
     // A detached run is stopped through the host first, like a live one: after a crash restart
     // the host still has it; after a reload Stop leaves it detached with the hint.
-    let (terminal, debug) = match st.get_mut(config_id) {
+    let (terminal, debug, monitor) = match st.get_mut(config_id) {
         Some(r) if r.is_up() => {
             r.restart_pending = true;
-            (r.terminal, r.debug)
+            (r.terminal, r.debug, r.monitor_port.is_some())
         }
         _ => return start(project, config_id).map(|_| ()),
     };
@@ -538,7 +561,7 @@ pub fn restart(project: &Project, config_id: &str) -> Result<(), String> {
         if terminal {
             run_in_terminal(project, config_id)?;
         } else {
-            start_as(project, config_id, debug)?;
+            start_with(project, config_id, debug, monitor)?;
         }
     }
     Ok(())
@@ -859,7 +882,7 @@ fn run_exited(id: &str, config: &str, status: Option<i32>, killed: bool) {
         if rec.phase == RunPhase::Stopping {
             arm_stop_timer();
         }
-        if let Err(e) = start_as(&project, &cfg_id, rec.debug) {
+        if let Err(e) = start_with(&project, &cfg_id, rec.debug, rec.monitor_port.is_some()) {
             log(LogLevel::Warn, &format!("restart of {cfg_id} failed: {e}"));
         }
         return;

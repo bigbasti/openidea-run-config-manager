@@ -11,8 +11,8 @@
 //!
 //! Debugging puts the JDWP agent (`debugPort`, default 8000) into `CATALINA_OPTS` of the debug
 //! branches of the launch script, so only Tomcat's JVM gets it (not the build before it).
-//! Not ported: JMX monitoring (the
-//! Monitoring view's agent; the user's own `jmxPort` option is kept), the 10-minute build timeout
+//! Monitoring adds the JMX flags there too (or uses the configuration's own `jmxPort`).
+//! Not ported: the 10-minute build timeout
 //! (the run can be stopped) and the download buttons.
 
 use openidea_plugin::{host, LogLevel, Project};
@@ -25,7 +25,7 @@ use crate::adapters::spring_boot::detect::{has_custom_logback, has_spring_boot_d
 use crate::adapters::spring_boot::profiles::find_spring_profiles;
 use crate::adapters::spring_boot::COLORED_LOG_PATTERN;
 use crate::editor::{EditorActions, EditorSession};
-use crate::launch::{debug_port, jdwp_agent, DebugKind, LaunchCtx, LaunchSpec};
+use crate::launch::{debug_port, jdwp_agent, jmx_flags, DebugKind, LaunchCtx, LaunchSpec, Variant};
 use crate::model::RunConfig;
 use crate::util::hash::fnv1a64_hex;
 use crate::util::platform::Platform;
@@ -355,7 +355,30 @@ impl Adapter for Tomcat {
     }
 
     fn debug_launch(&self, cfg: &RunConfig, ctx: &LaunchCtx) -> Option<Result<LaunchSpec, String>> {
-        Some(self.launch(cfg, ctx).map(|spec| with_agent(spec, &jdwp_agent(debug_port(cfg, 8000)))))
+        self.variant_launch(cfg, ctx, Variant::DEBUG)
+    }
+
+    /// The agent and / or the JMX flags join `CATALINA_OPTS`. A configuration with its own
+    /// `jmxPort` is monitored on that port ([`Adapter::own_jmx_port`]) and gets no second set.
+    fn variant_launch(&self, cfg: &RunConfig, ctx: &LaunchCtx, v: Variant) -> Option<Result<LaunchSpec, String>> {
+        let own = self.own_jmx_port(cfg);
+        Some(self.launch(cfg, ctx).map(|mut spec| {
+            if v.debug {
+                spec = with_agent(spec, &jdwp_agent(debug_port(cfg, 8000)));
+            }
+            if let Some(port) = v.jmx_port.filter(|p| Some(*p) != own) {
+                spec = with_agent(spec, &jmx_flags(port).join(" "));
+            }
+            spec
+        }))
+    }
+
+    fn monitorable(&self, _cfg: &RunConfig) -> bool {
+        true
+    }
+
+    fn own_jmx_port(&self, cfg: &RunConfig) -> Option<u16> {
+        opts(cfg).jmx_port.and_then(|p| u16::try_from(p).ok()).filter(|p| *p > 0)
     }
 
     /// "Rebuild on save" (Gradle only): `gradle -t :<module>:classes :<module>:processResources` in

@@ -3,7 +3,7 @@
 use openidea_plugin::Project;
 use serde_json::Value;
 
-use crate::launch::{DebugKind, LaunchCtx, LaunchSpec};
+use crate::launch::{DebugKind, LaunchCtx, LaunchSpec, Variant};
 use crate::model::RunConfig;
 
 pub mod custom_command;
@@ -65,6 +65,28 @@ pub trait Adapter: Sync {
     /// The launch of the script's debug branch (`prepareLaunch({ debug: true })`, see
     /// [`crate::launch::DEBUG_ARG`]); `None` when the type has none (the main launch runs).
     fn debug_launch(&self, _cfg: &RunConfig, _ctx: &LaunchCtx) -> Option<Result<LaunchSpec, String>> {
+        None
+    }
+
+    /// The start-time branch of the launch script for `v` (`--rcm-debug` selects it): the debug
+    /// launch, the launch with JMX for the Monitor view, or both. `None`: no such branch (the
+    /// default only knows [`Self::debug_launch`]).
+    fn variant_launch(&self, cfg: &RunConfig, ctx: &LaunchCtx, v: Variant) -> Option<Result<LaunchSpec, String>> {
+        if v.jmx_port.is_none() && v.debug {
+            self.debug_launch(cfg, ctx)
+        } else {
+            None
+        }
+    }
+
+    /// Whether `cfg` can run with monitoring (`Run with Monitoring`: a JVM with JMX that the
+    /// bundled monitor agent reads).
+    fn monitorable(&self, _cfg: &RunConfig) -> bool {
+        false
+    }
+
+    /// The JMX port `cfg` opens itself (Tomcat's `jmxPort`): monitoring uses it and adds no flags.
+    fn own_jmx_port(&self, _cfg: &RunConfig) -> Option<u16> {
         None
     }
     /// `prepareLaunch` work that needs the machine (e.g. recomputing a classpath). Runs in `start`

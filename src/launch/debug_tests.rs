@@ -61,8 +61,21 @@ fn agent_and_ports() {
 
 #[test]
 fn init_script_targets_the_selected_tasks_only() {
-    let s = gradle_agent_init_script("it.name == 'bootRun'", "-agentlib:jdwp=a'b");
+    let s = gradle_agent_init_script("it.name == 'bootRun'", &["-agentlib:jdwp=a'b".to_string()]);
     in_order(&s, &["allprojects {", "afterEvaluate {", "tasks.matching { it.name == 'bootRun' }.configureEach {", "jvmArgs '-agentlib:jdwp=a\\'b'"]);
+    let two = gradle_agent_init_script("it instanceof JavaExec", &["-a".to_string(), "-Db=c".to_string()]);
+    assert!(two.contains("jvmArgs '-a', '-Db=c'"), "{two}");
+}
+
+#[test]
+fn variants_add_the_agent_and_the_jmx_flags() {
+    assert_eq!(jvm_extras(Variant::default(), 5005), Vec::<String>::new());
+    assert_eq!(jvm_extras(Variant::DEBUG, 5005), vec![jdwp_agent(5005)]);
+    let both = jvm_extras(Variant::monitor(true, 41234), 8000);
+    assert_eq!(both[0], jdwp_agent(8000));
+    assert_eq!(&both[1..], jmx_flags(41234).as_slice());
+    assert!(jmx_flags(41234).contains(&"-Dcom.sun.management.jmxremote.rmi.port=41234".to_string()));
+    assert!(jmx_flags(1).contains(&"-Dcom.sun.management.jmxremote.local.only=true".to_string()));
 }
 
 #[test]

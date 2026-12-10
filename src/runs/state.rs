@@ -89,6 +89,10 @@ pub struct RunRecord {
     /// the row says "Debug", and Restart debugs again.
     #[serde(default)]
     pub debug: bool,
+    /// Started with monitoring (`Run with Monitoring`): the JMX port the application JVM opens and
+    /// the monitor agent reads. Restart monitors again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monitor_port: Option<u16>,
 }
 
 /// A process the plugin knows by pid and start time (the start time tells a reused pid apart).
@@ -138,6 +142,7 @@ impl RunRecord {
             poll_misses: 0,
             stop_deadline_ms: None,
             debug: false,
+            monitor_port: None,
         }
     }
 
