@@ -308,3 +308,13 @@ fn registered_for_quarkus() {
     assert!(a.needs_folder_pick());
     assert!(a.editor_actions().is_some());
 }
+
+#[test]
+fn debug_opens_the_dev_mode_debug_port() {
+    use crate::launch::DebugKind;
+    let c = cfg(json!({"typeOptions": {"debugPort": 5006}}));
+    let s = Quarkus.debug_launch(&c, &ctx_for(Platform::Mac)).unwrap().unwrap();
+    assert_eq!(s.args.last(), Some(&Word::lit("-Ddebug=5006")));
+    assert!(!launch(&c).args.iter().any(|w| *w == Word::lit("-Ddebug=5006")), "a plain run keeps Quarkus's default");
+    assert_eq!(Quarkus.debugger(&c), Some(DebugKind::Jvm { port: 5006 }));
+}

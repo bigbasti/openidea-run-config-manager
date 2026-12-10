@@ -304,3 +304,12 @@ fn registered_for_python() {
     assert!(a.editor_actions().is_some());
     assert!(a.watch_launch(&cfg(json!({})), &ctx_for(Platform::Mac)).is_none());
 }
+
+#[test]
+fn debug_runs_debugpy_after_the_interpreter_flags() {
+    use crate::launch::DebugKind;
+    let c = cfg_with(json!({"debugPort": 5679}), json!({"vmArgs": "-X dev", "programArgs": "--a"}));
+    let s = Python.debug_launch(&c, &ctx_for(Platform::Mac)).unwrap().unwrap();
+    assert_eq!(s.args, lits(&["-X", "dev", "-m", "debugpy", "--listen", "127.0.0.1:5679", "main.py", "--a"]));
+    assert_eq!(Python.debugger(&c), Some(DebugKind::Python { port: 5679 }));
+}

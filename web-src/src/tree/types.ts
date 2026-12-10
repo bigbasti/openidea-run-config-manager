@@ -28,6 +28,8 @@ export interface TreeNode {
   state?: Phase;
   /** Running, re-attached by pid after a plugin reload ("Reattached", plug glyph). */
   reattached?: boolean;
+  /** A live run started with Debug (green debug glyph). */
+  debugging?: boolean;
   parent?: string;
   children: boolean;
   /** Present when `children`: the persisted expand state. */
@@ -51,4 +53,6 @@ export type PageMessage =
   | { cmd: "ready" }
   | { cmd: "action"; action: string; key: string }
   | { cmd: "toolbar"; id: string }
-  | { cmd: "toggle"; key: string; expanded: boolean };
+  | { cmd: "toggle"; key: string; expanded: boolean }
+  /** A row (`config` or `group`) dragged onto another row, or onto empty space (`target: null`). */
+  | { cmd: "drop"; source: string; target: string | null };

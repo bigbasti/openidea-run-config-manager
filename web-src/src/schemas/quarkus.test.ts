@@ -1,4 +1,4 @@
-// Form tests of the Quarkus type, plus the out-of-scope removals (download buttons, debug port).
+// Form tests of the Quarkus type, plus the out-of-scope removals (download buttons).
 import { describe, expect, test } from 'vitest';
 import { quarkusSchema } from './quarkus';
 
@@ -25,13 +25,14 @@ describe('quarkus form schema', () => {
       'typeOptions.jdkPath',
       'typeOptions.module',
       'port',
+      'typeOptions.debugPort',
       'typeOptions.colorOutput',
     ]);
   });
 
-  test('has no debug port field and no download action', () => {
+  test('has a debug port field and no download action', () => {
     const fields = all({});
-    expect(fields.map(f => f.key)).not.toContain('typeOptions.debugPort');
+    expect(fields.map(f => f.key)).toContain('typeOptions.debugPort');
     expect(fields.filter(f => f.action)).toEqual([]);
   });
 

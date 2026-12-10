@@ -207,6 +207,8 @@ struct Row<'a> {
     state: Option<RunPhase>,
     /// Running, re-attached by pid after a reload (the VS Code tree's "Reattached" plug).
     reattached: bool,
+    /// A live run started with Debug (the VS Code tree's green debug glyph and "Debug").
+    debugging: bool,
     parent: Option<&'a str>,
     children: bool,
     expanded_default: bool,
@@ -224,6 +226,8 @@ struct Builder<'a> {
 }
 
 const IDLE: &[&str] = &["run", "edit", "clone", "delete"];
+/// [`IDLE`] of a configuration with a debugger (VS Code `configIdle` vs `configIdleNoDebug`).
+const IDLE_DEBUG: &[&str] = &["run", "debug", "edit", "clone", "delete"];
 const ACTIVE: &[&str] = &["restart", "stop", "edit", "clone", "delete"];
 const DETACHED: &[&str] = &["restart", "stop", "forget", "edit", "clone", "delete"];
 /// A row waiting in a dependency chain: Stop drops it (on the chain's root: cancels the chain).
@@ -247,6 +251,9 @@ impl Builder<'_> {
         }
         if row.reattached {
             m.insert("reattached".into(), json!(true));
+        }
+        if row.debugging {
+            m.insert("debugging".into(), json!(true));
         }
         if let Some(p) = row.parent {
             m.insert("parent".into(), json!(p));
@@ -281,17 +288,23 @@ impl Builder<'_> {
         }
         if let Some(r) = rec {
             tip.push_str(&format!("\n\n{}", state_line(r)));
+            if r.debug && active {
+                tip.push_str(" Started with Debug.");
+            }
         }
+        let debuggable = debuggable(cfg);
+        let debugging = active && rec.is_some_and(|r| r.debug);
         let icon = brand(self.project, cfg);
         self.push(Row {
             key: &key,
             kind: "config",
             label: cfg.name(),
-            description: rec.and_then(row_description),
+            description: if debugging && rec.is_some_and(|r| r.phase == RunPhase::Running) { Some("Debug".to_string()) } else { rec.and_then(row_description) },
             tooltip: Some(tip),
             icon: &icon,
             state: rec.map(|r| r.phase),
             reattached: rec.is_some_and(|r| r.phase == RunPhase::Running && r.is_reattached()),
+            debugging,
             parent,
             children: !cfg.depends_on().is_empty(),
             expanded_default: false,
@@ -301,6 +314,8 @@ impl Builder<'_> {
                 DETACHED
             } else if queued {
                 QUEUED
+            } else if debuggable {
+                IDLE_DEBUG
             } else {
                 IDLE
             },
@@ -326,6 +341,7 @@ impl Builder<'_> {
                 icon: "warning",
                 state: None,
                 reattached: false,
+                debugging: false,
                 parent: Some(parent),
                 children: false,
                 expanded_default: false,
@@ -374,8 +390,15 @@ impl Builder<'_> {
                 icon: &icon,
                 state: rec.map(|r| r.phase),
                 reattached: rec.is_some_and(|r| r.phase == RunPhase::Running && r.is_reattached()),
+                debugging: active && rec.is_some_and(|r| r.debug),
                 children: recurse,
-                actions: if active || rec.is_some_and(RunRecord::is_detached) { &["stop"] } else { &["run"] },
+                actions: if active || rec.is_some_and(RunRecord::is_detached) {
+                    &["stop"]
+                } else if debuggable(target) {
+                    &["run", "debug"]
+                } else {
+                    &["run"]
+                },
                 ..base
             });
             if recurse {
@@ -406,6 +429,7 @@ impl Builder<'_> {
             icon: "folder",
             state: None,
             reattached: false,
+            debugging: false,
             parent,
             children: !subs.is_empty() || !members.is_empty(),
             expanded_default: true,
@@ -419,6 +443,11 @@ impl Builder<'_> {
             self.config(cfg, Some(&key));
         }
     }
+}
+
+/// The configuration has a debugger (the Debug button and menu entries).
+fn debuggable(cfg: &RunConfig) -> bool {
+    crate::adapters::adapter(cfg.kind()).and_then(|a| a.debugger(cfg)).is_some()
 }
 
 /// Direct sub-folders of `parent` (top level for `""`), in `groups()` order.
@@ -465,6 +494,7 @@ fn rows(project: &Project, file: &RunFile, runs: &RunState, expansion: &BTreeMap
             icon: brand_of_type(kind),
             state: None,
             reattached: false,
+            debugging: false,
             parent: None,
             children: true,
             expanded_default: true,
@@ -490,6 +520,7 @@ fn rows(project: &Project, file: &RunFile, runs: &RunState, expansion: &BTreeMap
             icon: "warning",
             state: None,
             reattached: false,
+            debugging: false,
             parent: None,
             children: false,
             expanded_default: false,

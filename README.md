@@ -6,9 +6,13 @@ compiled to a `wasm32-wasip2` plugin. Plugin id: `bigbasti.run-config-manager`.
 ## Features
 
 - A **Run Configurations** tool window (right stripe) with a tree of your configurations: groups
-  (folders, nested), state per row (running, starting, failed, stopped), Run / Stop / Restart,
-  grouping through the context menu, a title toolbar (Add, Auto-create, Stop All, Open
-  run.json, Refresh) and quick build actions (clean / build / test) for Maven, Gradle and npm projects.
+  (folders, nested), state per row (running, starting, failed, stopped), Run / Debug / Stop / Restart,
+  grouping through the context menu and **drag and drop** (see below), a title toolbar (Add,
+  Auto-create, Stop All, Open run.json, Refresh) and quick build actions (clean / build / test) for
+  Maven, Gradle and npm projects.
+- **Debug** (see [Debugging](#debugging)) for npm, Spring Boot, Java, Quarkus, Tomcat, Python and Go
+  configurations, on a row, through a dependency chain (the configuration itself is debugged, its
+  dependencies run) and for a whole folder (Debug All Sequentially / in Parallel).
 - A form-based **editor dialog** per type, with detection of what the project offers (scripts, main
   classes, profiles, installed JDKs / Node / Python / Go / Tomcat, ...), validation and a command preview.
 - **Dependencies** between configurations ("Depends on"), started first, each awaited until its
@@ -26,6 +30,32 @@ compiled to a `wasm32-wasip2` plugin. Plugin id: `bigbasti.run-config-manager`.
 Spring Boot, Quarkus, Java (main class / Maven / Gradle), Tomcat, npm / yarn / pnpm, Maven goal,
 Gradle task, Python, Go, Docker (existing container), HTTP request, Custom command. Platforms:
 macOS, Linux, Windows.
+
+### Drag and drop
+
+As in the VS Code view: drag a configuration onto another configuration to put it right before
+that one (it joins that configuration's folder), onto a folder to move it into the folder (last),
+or onto a type bucket or the empty space below the rows to move it to the top level. Drag a folder
+onto another folder to nest it (with its sub-folders and configurations), or anywhere else to move
+it to the top level; a folder cannot be dropped into itself or one of its sub-folders, nor onto a
+folder that already has one of the same name. The order is the order of `configurations` in
+run.json. Escape or a drop outside the tree cancels the drag.
+
+### Debugging
+
+The Debug button of a row (and Debug in its menu) works per type as follows:
+
+| Type | Debug button of the tree | The IDE's own Debug action (Run widget, Run/Debug list) |
+| --- | --- | --- |
+| npm | The JavaScript debugger (js-debug) starts the script and attaches to every Node process it starts, as VS Code's `pwa-node` launch did. | The same. |
+| Spring Boot, Java, Quarkus, Tomcat | The application JVM starts with JDWP listening on `127.0.0.1:<Debug port>` (default 5005, Tomcat 8000), not suspended; a notification names the port. Breakpoints only become active once a debugger attaches: use **Run › Attach to Process** and pick the JVM (or a **Remote JVM Debug** configuration on that port). The agent reaches the application JVM only, as in VS Code: `-Dspring-boot.run.jvmArguments` (Maven), an init script for `bootRun` / every `JavaExec` task (Gradle), `MAVEN_OPTS` for `exec:java`, the `java` command line (java-main), `CATALINA_OPTS` (Tomcat), `-Ddebug=<port>` (Quarkus dev mode). | Not available (see Known limitations). |
+| Python | Runs under `debugpy --listen 127.0.0.1:5678` (debugpy must be installed in the interpreter); attach a Python remote debug configuration. | Runs the configuration and attaches to its first Python process. |
+| Go (`run`) | Runs under `dlv debug --headless --listen 127.0.0.1:2345` (Delve on the PATH or in `~/go/bin`); attach a Go Remote configuration. | Runs the configuration and attaches Delve to the binary `go` builds (`run` and `test`). |
+
+The other types (Maven goal, Gradle task, custom command, Docker, HTTP request) have no Debug, as in
+VS Code. A debug run shows a green debug glyph and "Debug" in the tree, and Restart debugs it again.
+The debug variant lives in the same launch script: it runs when the script gets the argument
+`--rcm-debug`.
 
 ### Auto-create
 
@@ -118,7 +148,14 @@ not been checked on a real Windows machine yet.
   A single crash restart keeps the runs: a run that survived a plugin crash may show "May be
   detached" until it ends; Stop still works.
 - Env files outside the project are read when the configuration starts; HTTP request assert scripts
-  are not run (a notice says so); a configured Quarkus debug port is ignored.
+  are not run (a notice says so).
+- Debugging: OpenIDEA 0.1.59 attaches no debugger to a run a plugin starts, except js-debug for a
+  `javascript` launch debugger (npm). It refuses `attach-child` for plugin-started debug runs, and
+  its Java debugger only launches the IDE's own Java configurations, while an `attach-child` run
+  started from the IDE gives the launch script no sign that it is debugged. That is why the tree's
+  Debug of the JVM types, Python and Go listens for you to attach, and why the IDE's own Debug
+  action is not offered for the JVM types. Debugging `go test` from the tree is not supported (the
+  IDE's Debug attaches to it).
 - Windows: environment values are not escaped for MSVCRT argument parsing, and `${env:ProgramFiles(x86)}`
   stays literal. Windows behaviour is verified by tests, a check on a real Windows machine is pending.
 - Maven goal / Gradle task and Java runs pick a JDK `PATH` prefix slightly differently from the VS
@@ -148,7 +185,7 @@ Nothing of this is written to the plugin log. Uninstalling the plugin removes it
 
 ## Out of scope
 
-Debugging, monitoring (JMX, Node agent), network monitor, finding blocking ports, MCP, the JDK /
+Monitoring (JMX, Node agent; Debug with Monitoring), network monitor, finding blocking ports, MCP, the JDK /
 Maven / Gradle / Node / Tomcat download dialogs and the build-tool proxy settings panel are not
 ported.
 

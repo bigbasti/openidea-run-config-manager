@@ -5,7 +5,7 @@ use openidea_plugin::{host, LogLevel, Project};
 use serde_json::{json, Value};
 
 use super::{Adapter, Detection, FieldError, StreamingPatch};
-use crate::launch::{LaunchCtx, LaunchSpec};
+use crate::launch::{DebugKind, LaunchCtx, LaunchSpec};
 use crate::model::RunConfig;
 use crate::util::platform::Platform;
 use crate::util::shell::{Seg, Word};
@@ -123,6 +123,12 @@ impl Adapter for Npm {
             });
         }
         errors
+    }
+
+    /// `getDebugConfig`: js-debug launches the script (`pwa-node` with `npm run <script>` in VS Code)
+    /// and attaches to every Node process it starts; the script needs no debug branch.
+    fn debugger(&self, _cfg: &RunConfig) -> Option<DebugKind> {
+        Some(DebugKind::Node)
     }
 
     /// `buildCommand` + `prepareLaunch`: `<pm> run <script> [-- <args>]` in the project directory.

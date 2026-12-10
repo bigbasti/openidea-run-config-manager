@@ -27,8 +27,8 @@ pub mod reattach;
 pub mod unlisted;
 pub mod state;
 
-pub use controller::{forget, on_activate, on_event, restart, run_in_terminal, start, stop};
-pub use orchestrator::{run_group, start_with_deps, stop_group};
+pub use controller::{forget, on_activate, on_event, restart, run_in_terminal, start, start_as, stop};
+pub use orchestrator::{run_group, run_group_as, start_with_deps, start_with_deps_as, stop_group};
 pub use state::{RunPhase, RunRecord, RunState};
 
 #[cfg(test)]
@@ -72,3 +72,6 @@ mod tests {
         out
     }
 }
+
+#[cfg(test)]
+mod debug_tests;

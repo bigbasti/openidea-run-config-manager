@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react";
+import type { MouseEvent, PointerEvent } from "react";
 
 import { ACTIONS } from "./actions";
 import { brandIcon, Glyph } from "./icons";
@@ -22,6 +22,10 @@ const STATE_GLYPH: Record<Phase, { glyph: string; className: string }> = {
 };
 
 function RowIcon({ node, dark }: { node: TreeNode; dark: boolean }) {
+  if (node.state === "running" && node.debugging) {
+    // Started with Debug (the VS Code tree's green debug glyph).
+    return <Glyph name="debug" className="state-running tone-success" />;
+  }
   if (node.state === "running" && node.reattached) {
     // Re-attached to a process that survived a plugin reload (the VS Code tree's green plug).
     return <Glyph name="plug" className="state-running tone-success" />;
@@ -49,10 +53,18 @@ interface Props {
   onToggle: () => void;
   onAction: (action: string) => void;
   onContextMenu: (e: MouseEvent) => void;
+  /** Starts a possible drag (configurations and folders). */
+  onPointerDown?: (e: PointerEvent) => void;
+  /** The row is being dragged. */
+  dragged?: boolean;
+  /** Where a drop on this row lands: right before it, or into it (a folder). */
+  drop?: "before" | "into";
 }
 
-export function TreeRow({ node, depth, expanded, selected, hovered, dark, onHover, onClick, onDoubleClick, onToggle, onAction, onContextMenu }: Props) {
-  const classes = ["row", selected ? "selected" : "", hovered ? "hovered" : ""].filter(Boolean).join(" ");
+export function TreeRow({ node, depth, expanded, selected, hovered, dark, onHover, onClick, onDoubleClick, onToggle, onAction, onContextMenu, onPointerDown, dragged, drop }: Props) {
+  const classes = ["row", selected ? "selected" : "", hovered ? "hovered" : "", dragged ? "dragged" : "", drop ? `drop-${drop}` : ""]
+    .filter(Boolean)
+    .join(" ");
   const showActions = (hovered || selected) && node.actions.length > 0;
   return (
     <div
@@ -62,6 +74,8 @@ export function TreeRow({ node, depth, expanded, selected, hovered, dark, onHove
       aria-selected={selected}
       aria-expanded={node.children ? expanded : undefined}
       title={node.tooltip}
+      data-key={node.key}
+      onPointerDown={onPointerDown}
       onMouseEnter={() => onHover(node.key)}
       onMouseLeave={() => onHover(null)}
       onClick={onClick}

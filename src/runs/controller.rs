@@ -11,7 +11,7 @@ use super::state::{self, RunPhase, RunRecord, RunState, TAIL_MAX, now_ms};
 use crate::caps;
 use crate::launch::scripts::write_script;
 use crate::adapters;
-use crate::launch::{LaunchCtx, env_files, ids};
+use crate::launch::{DebugKind, LaunchCtx, DEBUG_ARG, env_files, ids};
 use crate::model::RunConfig;
 use crate::store::{ConfigStore, Loaded};
 use crate::util::platform;
@@ -43,6 +43,12 @@ fn arm_heartbeat() {
 
 /// Starts a run of `config_id`; returns the host's operation id.
 pub fn start(project: &Project, config_id: &str) -> Result<String, String> {
+    start_as(project, config_id, false)
+}
+
+/// Starts a run of `config_id`, with Debug when `debug` (see [`DebugKind`]); returns the host's
+/// operation id.
+pub fn start_as(project: &Project, config_id: &str, debug: bool) -> Result<String, String> {
     let root = project.root().map_err(|e| e.to_string())?;
     let mut st = RunState::load(&root);
     refuse_busy(&st, config_id)?;
@@ -67,9 +73,15 @@ pub fn start(project: &Project, config_id: &str) -> Result<String, String> {
         return Err(format!("{} is incomplete: {}. Open it with Edit to complete it.", cfg.name(), e.message));
     }
 
+    let debugger = adapter.debugger(cfg);
+    if debug && debugger.is_none() {
+        return Err(format!("Debug is not supported for {} configurations.", crate::model::type_label(cfg.kind())));
+    }
+
     let mut rec = RunRecord::new(config_id, &ide_id, RunPhase::Preparing);
     rec.kind = cfg.kind().to_string();
     rec.launch_nonce = state::new_nonce();
+    rec.debug = debug;
     st.upsert(rec);
     st.save();
     let ctx = LaunchCtx {
@@ -96,6 +108,14 @@ pub fn start(project: &Project, config_id: &str) -> Result<String, String> {
         }
         st.save();
     }
+    // The script leaves out a debug branch that cannot be built: its reason is the start's error.
+    if debug && debugger.is_some_and(DebugKind::listens) {
+        if let Some(Err(e)) = adapter.debug_launch(cfg, &ctx) {
+            st.remove(config_id);
+            st.save();
+            return Err(e);
+        }
+    }
     env_files::prefetch(project, cfg, &root);
     if let Err(e) = write_script(cfg, &ide_id, &ctx, false) {
         st.remove(config_id);
@@ -111,12 +131,24 @@ pub fn start(project: &Project, config_id: &str) -> Result<String, String> {
 /// re-enters this busy plugin and deadlocks the host).
 fn launch(st: &mut RunState, cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx) -> Result<String, String> {
     let config_id = cfg.id();
+    let debug = st.get(config_id).is_some_and(|r| r.debug);
     if let Some(r) = st.get_mut(config_id) {
         r.phase = RunPhase::Starting;
     }
     st.save();
-    match host::start_run_with_options(ide_id, &[], &RunStartOptions { debug: false, output_mode: None }) {
+    let kind = adapters::adapter(cfg.kind()).and_then(|a| a.debugger(cfg)).filter(|_| debug);
+    // npm: the host starts js-debug, which launches the script. The others run the script's
+    // debug branch; the host attaches no debugger to a run the plugin starts.
+    let (args, options) = match kind {
+        Some(DebugKind::Node) => (vec![], RunStartOptions { debug: true, output_mode: None }),
+        Some(_) => (vec![DEBUG_ARG.to_string()], RunStartOptions { debug: false, output_mode: None }),
+        None => (vec![], RunStartOptions { debug: false, output_mode: None }),
+    };
+    match host::start_run_with_options(ide_id, &args, &options) {
         Ok(op) => {
+            if let Some(k) = kind.filter(|k| k.listens()) {
+                host::notify(openidea_plugin::NotificationLevel::Info, TITLE, &listen_hint(cfg.name(), k));
+            }
             if let Some(r) = st.get_mut(config_id) {
                 r.op_id = op.clone();
                 r.instance_id = state::instance_id();
@@ -137,6 +169,23 @@ fn launch(st: &mut RunState, cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx) -> 
             st.save();
             Err(e.to_string())
         }
+    }
+}
+
+/// What the user is told after the tree's Debug started a run that listens for a debugger.
+pub(crate) fn listen_hint(name: &str, kind: DebugKind) -> String {
+    let auto = "Or start it with the IDE's own Debug action (Run widget), which attaches by itself.";
+    match kind {
+        DebugKind::Jvm { port } => format!(
+            "\"{name}\" starts with JDWP listening on 127.0.0.1:{port}. Breakpoints work once the debugger attaches: Run > Attach to Process and pick this JVM, or a Remote JVM Debug configuration on that port."
+        ),
+        DebugKind::Python { port } => format!(
+            "\"{name}\" starts under debugpy listening on 127.0.0.1:{port} (debugpy must be installed in its interpreter: pip install debugpy). Attach a Python remote debug configuration to that port. {auto}"
+        ),
+        DebugKind::Go { port } => format!(
+            "\"{name}\" starts under Delve (dlv, headless) listening on 127.0.0.1:{port}. Attach a Go Remote configuration to that port. {auto}"
+        ),
+        DebugKind::Node => format!("\"{name}\" starts under the JavaScript debugger."),
     }
 }
 
@@ -473,10 +522,10 @@ pub fn restart(project: &Project, config_id: &str) -> Result<(), String> {
     let mut st = RunState::load(&root);
     // A detached run is stopped through the host first, like a live one: after a crash restart
     // the host still has it; after a reload Stop leaves it detached with the hint.
-    let terminal = match st.get_mut(config_id) {
+    let (terminal, debug) = match st.get_mut(config_id) {
         Some(r) if r.is_up() => {
             r.restart_pending = true;
-            r.terminal
+            (r.terminal, r.debug)
         }
         _ => return start(project, config_id).map(|_| ()),
     };
@@ -489,7 +538,7 @@ pub fn restart(project: &Project, config_id: &str) -> Result<(), String> {
         if terminal {
             run_in_terminal(project, config_id)?;
         } else {
-            start(project, config_id)?;
+            start_as(project, config_id, debug)?;
         }
     }
     Ok(())
@@ -544,7 +593,7 @@ pub fn on_event(event: &Event) {
         Event::Timer(id) if id == reattach::CHECK_TIMER || id == reattach::POLL_TIMER => reattach::on_timer(id),
         Event::Other { kind, .. } if kind == "run-started" => match event.run_started() {
             Some(e) => {
-                run_started(&e.id, &e.config);
+                run_started(&e.id, &e.config, e.debug);
                 super::orchestrator::poll_all();
             }
             None => log(LogLevel::Warn, "ignoring malformed run-started event"),
@@ -757,7 +806,7 @@ fn heal(r: &mut RunRecord, op_id: &str) {
     }
 }
 
-fn run_started(id: &str, config: &str) {
+fn run_started(id: &str, config: &str, debug: bool) {
     let Some((_, mut st, cfg_id, m)) = locate(id, config) else { return };
     if m == Matched::Watch {
         return;
@@ -769,6 +818,7 @@ fn run_started(id: &str, config: &str) {
         }
         heal(r, id);
         r.run_id = Some(id.to_string());
+        r.debug |= debug;
         // With run.output the output scan decides when it is running. Docker has nothing to scan
         // for: an attached container that started is up (VS Code took it from the container state).
         if r.phase == RunPhase::Starting && (!caps::granted("run.output") || r.kind == "docker") {
@@ -809,7 +859,7 @@ fn run_exited(id: &str, config: &str, status: Option<i32>, killed: bool) {
         if rec.phase == RunPhase::Stopping {
             arm_stop_timer();
         }
-        if let Err(e) = start(&project, &cfg_id) {
+        if let Err(e) = start_as(&project, &cfg_id, rec.debug) {
             log(LogLevel::Warn, &format!("restart of {cfg_id} failed: {e}"));
         }
         return;

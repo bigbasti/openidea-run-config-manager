@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 
 import { isDark, onMessage, onThemeChange, post } from "../bridge/openidea";
 import { menuFor } from "./actions";
@@ -17,6 +17,47 @@ interface Visible {
   depth: number;
   /** A blank row goes before the first top-level folder when loose rows precede it (VS Code spacer). */
   spacer: boolean;
+}
+
+/** Pixels the pointer moves before a press on a row becomes a drag. */
+const DRAG_THRESHOLD = 4;
+/** Distance from the tree's top / bottom edge that scrolls it during a drag. */
+const SCROLL_EDGE = 24;
+
+/** Where a drag would drop: onto a row (`before` a configuration, `into` a folder) or at the top level. */
+export interface DropAt {
+  /** The row under the pointer; `null` for empty space below the rows. */
+  key: string | null;
+  mode: "before" | "into" | "root";
+}
+
+/** The folder path of a `grp:` key. */
+const groupPath = (key: string) => key.slice("grp:".length);
+
+/**
+ * The drop of `source` on `target` (`null`: empty space), as the plugin performs it (`handleDrop` of
+ * the VS Code tree): a configuration goes before a configuration (into its folder), into a folder,
+ * or anywhere else to the top level; a folder is nested into a folder, or else goes to the top
+ * level. `null` when nothing would happen (a row onto itself, a folder into its own subtree).
+ */
+export function dropFor(source: TreeNode, target: TreeNode | null, byKey: Map<string, TreeNode>): DropAt | null {
+  if (target?.key === source.key) return null;
+  if (source.kind === "group") {
+    // Nothing of the folder's own subtree can take it.
+    for (let n: TreeNode | undefined = target ?? undefined; n; n = n.parent ? byKey.get(n.parent) : undefined) {
+      if (n.key === source.key) return null;
+    }
+    if (target?.kind === "group") {
+      const path = groupPath(source.key);
+      const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+      return groupPath(target.key) === parent ? null : { key: target.key, mode: "into" };
+    }
+    // Already at the top level: dropping there changes nothing.
+    return groupPath(source.key).includes("/") ? { key: target?.key ?? null, mode: "root" } : null;
+  }
+  if (target?.kind === "config") return { key: target.key, mode: "before" };
+  if (target?.kind === "group") return { key: target.key, mode: "into" };
+  return { key: target?.key ?? null, mode: "root" };
 }
 
 function StatusBanner({ model }: { model: TreeModel }) {
@@ -72,6 +113,11 @@ export function TreeView() {
   const [dark, setDark] = useState(isDark());
   const root = useRef<string | null>(null);
   const treeRef = useRef<HTMLDivElement>(null);
+  /** A press on a draggable row; `active` once the pointer moved past the threshold. */
+  const press = useRef<{ node: TreeNode; x: number; y: number; active: boolean } | null>(null);
+  /** The click that ends a drag is not a click on the row. */
+  const swallowClick = useRef(false);
+  const [drag, setDrag] = useState<{ node: TreeNode; x: number; y: number; at: DropAt | null } | null>(null);
 
   useEffect(() => {
     onMessage((msg) => {
@@ -119,6 +165,72 @@ export function TreeView() {
   };
 
   const act = (action: string, key: string) => send({ cmd: "action", action, key });
+
+  /** The drop under the pointer; `undefined` outside the tree (the drag is then cancelled). */
+  const dropAt = useCallback(
+    (source: TreeNode, x: number, y: number): DropAt | null | undefined => {
+      const el = document.elementFromPoint(x, y);
+      if (!el || !treeRef.current?.contains(el)) return undefined;
+      const key = el.closest<HTMLElement>("[data-key]")?.dataset.key;
+      return dropFor(source, key ? (byKey.get(key) ?? null) : null, byKey);
+    },
+    [byKey],
+  );
+
+  const onRowPointerDown = (e: ReactPointerEvent, n: TreeNode) => {
+    swallowClick.current = false;
+    if (e.button !== 0 || (n.kind !== "config" && n.kind !== "group")) return;
+    if ((e.target as HTMLElement).closest("button, .twistie")) return;
+    press.current = { node: n, x: e.clientX, y: e.clientY, active: false };
+  };
+
+  useEffect(() => {
+    const cancel = () => {
+      press.current = null;
+      setDrag(null);
+    };
+    const move = (e: PointerEvent) => {
+      const p = press.current;
+      if (!p) return;
+      if (!p.active) {
+        if (Math.hypot(e.clientX - p.x, e.clientY - p.y) < DRAG_THRESHOLD) return;
+        p.active = true;
+        setMenu(null);
+      }
+      const tree = treeRef.current;
+      if (tree) {
+        const r = tree.getBoundingClientRect();
+        if (e.clientY < r.top + SCROLL_EDGE) tree.scrollTop -= 8;
+        else if (e.clientY > r.bottom - SCROLL_EDGE) tree.scrollTop += 8;
+      }
+      setDrag({ node: p.node, x: e.clientX, y: e.clientY, at: dropAt(p.node, e.clientX, e.clientY) ?? null });
+    };
+    const up = (e: PointerEvent) => {
+      const p = press.current;
+      press.current = null;
+      if (!p?.active) return;
+      swallowClick.current = true;
+      setDrag(null);
+      const at = dropAt(p.node, e.clientX, e.clientY);
+      if (at) send({ cmd: "drop", source: p.node.key, target: at.key });
+    };
+    const key = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape" && press.current?.active) {
+        e.stopPropagation();
+        cancel();
+      }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("keydown", key, true);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("keydown", key, true);
+    };
+  }, [dropAt]);
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (!model || menu) return;
@@ -171,12 +283,20 @@ export function TreeView() {
 
   const showEmpty = model !== null && (model.status.kind === "missing" || (model.nodes.length === 0 && model.status.kind !== "broken"));
 
+  const rootDrop = drag?.at?.mode === "root";
   return (
-    <div className="view">
+    <div className={drag ? "view dragging" : "view"}>
       <Toolbar anyRunning={model?.anyRunning ?? false} onClick={(id) => send({ cmd: "toolbar", id })} />
       {model && <StatusBanner model={model} />}
       {showEmpty && <EmptyHint />}
-      <div className="tree" role="tree" tabIndex={0} ref={treeRef} onKeyDown={onKeyDown} aria-label="Run Configurations">
+      <div
+        className={rootDrop ? "tree drop-root" : "tree"}
+        role="tree"
+        tabIndex={0}
+        ref={treeRef}
+        onKeyDown={onKeyDown}
+        aria-label="Run Configurations"
+      >
         {visible.map(({ node, depth, spacer }) => (
           <Fragment key={node.key}>
             {spacer && <div className="spacer" aria-hidden="true" />}
@@ -188,7 +308,14 @@ export function TreeView() {
               hovered={hovered === node.key}
               dark={dark}
               onHover={setHovered}
+              onPointerDown={(e) => onRowPointerDown(e, node)}
+              dragged={drag?.node.key === node.key}
+              drop={drag?.at?.key === node.key && drag.at.mode !== "root" ? drag.at.mode : undefined}
               onClick={() => {
+                if (swallowClick.current) {
+                  swallowClick.current = false;
+                  return;
+                }
                 setSelected(node.key);
                 treeRef.current?.focus();
                 if (node.kind === "group" || node.kind === "type") toggle(node);
@@ -207,6 +334,11 @@ export function TreeView() {
           </Fragment>
         ))}
       </div>
+      {drag && (
+        <div className="drag-ghost" style={{ left: drag.x + 12, top: drag.y + 8 }} aria-hidden="true">
+          {drag.node.label}
+        </div>
+      )}
       {menu && menuNode && (
         <ContextMenu x={menu.x} y={menu.y} groups={menuFor(menuNode)} onPick={(a) => act(a, menuNode.key)} onClose={closeMenu} />
       )}

@@ -2180,6 +2180,40 @@ exports[`editor dialog layout > spring-boot form > matches_the_structure_snapsho
                 </div>
                 <div
                   class="rcm-field"
+                  data-key="typeOptions.debugPort"
+                >
+                  <div
+                    class="rcm-label"
+                  >
+                    <label
+                      for="rcm-f-typeOptions-debugPort"
+                    >
+                      Debug port
+                    </label>
+                  </div>
+                  <div
+                    class="rcm-control"
+                  >
+                    <div
+                      class="rcm-control-row"
+                    >
+                      <div
+                        class="rcm-control-main"
+                      >
+                        <input
+                          class="rcm-number"
+                          id="rcm-f-typeOptions-debugPort"
+                          max="65535"
+                          min="1"
+                          type="number"
+                          value=""
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div
+                  class="rcm-field"
                   data-key="typeOptions.colorOutput"
                 >
                   <div

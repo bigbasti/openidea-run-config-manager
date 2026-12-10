@@ -1,6 +1,6 @@
 // Form of the Quarkus type: `getFormSchema` of the VS Code extension's
 // `src/adapters/quarkus/QuarkusAdapter.ts`, copied verbatim except for the out-of-scope parts: the
-// Gradle / Maven / JDK download buttons and the debug port field (debugging is not part of this port).
+// Gradle / Maven / JDK download buttons.
 import type { FormSchema } from '../shared/formSchema';
 import { dependsOnField, envFilesField, closeTerminalOnExitField } from './sharedFields';
 import { jdkOption, readJdks } from './jdks';
@@ -132,6 +132,15 @@ export function quarkusSchema(context: Record<string, unknown>): FormSchema {
         max: 65535,
         help: 'Informational — the app itself is responsible for binding.',
         examples: ['8080', '8081'],
+      },
+      {
+        kind: 'number',
+        key: 'typeOptions.debugPort',
+        label: 'Debug port',
+        min: 1,
+        max: 65535,
+        help: 'JDWP port. Debug starts Quarkus dev mode with -Ddebug=<port>. Default 5005.',
+        examples: ['5005', '5006'],
       },
       {
         kind: 'boolean',

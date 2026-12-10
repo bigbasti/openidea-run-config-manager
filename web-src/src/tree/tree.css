@@ -316,3 +316,57 @@
   margin: 4px 0;
   background: var(--vscode-menu-separatorBackground);
 }
+
+/* ---- drag and drop (VS Code tree drop feedback) ---- */
+
+.view.dragging,
+.view.dragging .row {
+  cursor: grabbing;
+}
+
+.row.dragged {
+  opacity: 0.5;
+}
+
+/* Onto a configuration: lands right before it. */
+.row.drop-before::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  background: var(--vscode-focusBorder);
+  pointer-events: none;
+}
+
+/* Into a folder. */
+.row.drop-into {
+  background: var(--vscode-list-dropBackground, var(--vscode-list-hoverBackground));
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+/* To the top level. */
+.tree.drop-root {
+  background: var(--vscode-list-dropBackground, transparent);
+  outline: 1px dashed var(--vscode-focusBorder);
+  outline-offset: -2px;
+}
+
+.drag-ghost {
+  position: fixed;
+  z-index: 20;
+  max-width: 240px;
+  padding: 1px 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border: 1px solid var(--vscode-focusBorder);
+  border-radius: 3px;
+  background: var(--vscode-sideBar-background);
+  color: var(--vscode-foreground);
+  font-size: 12px;
+  line-height: 18px;
+  pointer-events: none;
+}

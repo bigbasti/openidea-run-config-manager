@@ -1,6 +1,6 @@
 // Form of the Java Application type: `getFormSchema` of the VS Code extension's
 // `src/adapters/java/JavaAdapter.ts`, copied verbatim except for the out-of-scope parts: the Gradle /
-// Maven / JDK download buttons and the debug port field (debugging is not part of this port).
+// Maven / JDK download buttons.
 import type { FormSchema } from '../shared/formSchema';
 import { dependsOnField, envFilesField, closeTerminalOnExitField } from './sharedFields';
 import { jdkOption, readJdks } from './jdks';
@@ -178,6 +178,15 @@ export function javaSchema(context: Record<string, unknown>): FormSchema {
         max: 65535,
         help: 'Informational — the app itself is responsible for binding.',
         examples: ['8080'],
+      },
+      {
+        kind: 'number',
+        key: 'typeOptions.debugPort',
+        label: 'Debug port',
+        min: 1,
+        max: 65535,
+        help: 'JDWP port used when running in debug mode. Default 5005.',
+        examples: ['5005', '5006'],
       },
       {
         kind: 'boolean',

@@ -1,6 +1,6 @@
 //! Spring Boot: `mvn spring-boot:run`, `gradle bootRun` or `java -cp … MainClass`.
 //! Port of `src/adapters/spring-boot/SpringBootAdapter.ts` (detect, detectStreaming, buildCommand,
-//! prepareLaunch without debug / monitoring), the `buildCwd` and rebuild watcher of
+//! prepareLaunch with debug, without monitoring), the `buildCwd` and rebuild watcher of
 //! `ExecutionService.ts`, and the Spring Boot messages of `EditorPanel.ts` (`recomputeClasspath`,
 //! `detectPort`, `validateProjectPath`).
 
@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use super::{Adapter, Detection, FieldError, StreamingPatch};
 use crate::editor::{EditorActions, EditorSession};
-use crate::launch::{LaunchCtx, LaunchSpec};
+use crate::launch::{debug_port, gradle_agent_init_script, jdwp_agent, side_file, DebugKind, LaunchCtx, LaunchSpec};
 use crate::model::RunConfig;
 use crate::util::shell::Word;
 use crate::vars::{resolve, VarCtx};
@@ -197,86 +197,18 @@ impl Adapter for SpringBoot {
 
     /// `buildCommand` + `prepareLaunch` + `buildCwd`.
     fn launch(&self, cfg: &RunConfig, ctx: &LaunchCtx) -> Result<LaunchSpec, String> {
-        let o = opts(cfg);
-        if !LAUNCH_MODES.contains(&o.launch_mode.as_str()) {
-            return Err(format!("unknown launch mode \"{}\" (expected maven, gradle or java-main)", o.launch_mode));
-        }
-        let p = ctx.platform;
-        let project_dir = p.join(&ctx.root, cfg.project_path());
-        let build_mode = o.launch_mode != "java-main";
-        let has_build_root = !o.build_root.trim().is_empty();
-        // `buildCwd`: Maven / Gradle run from the build root when one is set.
-        let pre = VarCtx { workspace_folder: ctx.root.clone(), cwd: project_dir.clone(), platform: p };
-        let cwd = if build_mode && has_build_root { path_word(&o.build_root, &pre) } else { Word::lit(&project_dir) };
-        let vars = VarCtx { cwd: literal(&cwd).unwrap_or_else(|| project_dir.clone()), ..pre };
+        launch(cfg, ctx, false)
+    }
 
-        let (mut env, path_prepend) = java_env(&o.jdk_path, &vars);
-        let mut tool_opts: Vec<Word> = Vec::new();
-        if o.color_output {
-            for (k, v) in [("FORCE_COLOR", "1"), ("CLICOLOR_FORCE", "1"), ("SPRING_OUTPUT_ANSI_ENABLED", "ALWAYS")] {
-                env.push((k.to_string(), Word::lit(v)));
-            }
-            tool_opts.push(Word::lit("-Dspring.output.ansi.enabled=ALWAYS"));
-            tool_opts.push(Word::lit(&format!("-Dlogging.pattern.console={COLORED_LOG_PATTERN}")));
-        }
-        let vm = cfg.vm_args().trim();
-        if o.launch_mode == "gradle" && !vm.is_empty() {
-            // `bootRun` has no vmArgs channel; the forked JVM honours JAVA_TOOL_OPTIONS.
-            tool_opts.push(resolve(vm, &vars));
-        }
-        if !tool_opts.is_empty() {
-            env.push(("JAVA_TOOL_OPTIONS".to_string(), joined(tool_opts, " ")));
-        }
+    fn debugger(&self, cfg: &RunConfig) -> Option<DebugKind> {
+        Some(DebugKind::Jvm { port: debug_port(cfg, 5005) })
+    }
 
-        let profiles = o.profiles.trim();
-        let program_args = args_of(cfg.program_args(), &vars);
-        let (program, args) = match o.launch_mode.as_str() {
-            "maven" => {
-                let mut args = vec![Word::lit("spring-boot:run")];
-                if !profiles.is_empty() {
-                    args.push(prefixed("-Dspring-boot.run.profiles=", resolve(profiles, &vars)));
-                }
-                if !program_args.is_empty() {
-                    args.push(prefixed("-Dspring-boot.run.arguments=", joined(program_args, " ")));
-                }
-                if !vm.is_empty() {
-                    args.push(prefixed("-Dspring-boot.run.jvmArguments=", resolve(vm, &vars)));
-                }
-                (maven_program(&o.maven_path, &vars), args)
-            }
-            "gradle" => {
-                // Multi-module: scope bootRun to the chosen module (`:api:bootRun`).
-                let prefix = if has_build_root { literal(&cwd).map(|r| detect::gradle_module_prefix(&r, &project_dir)).unwrap_or_default() } else { String::new() };
-                let task = if prefix.is_empty() { "bootRun".to_string() } else { format!("{prefix}:bootRun") };
-                let mut args = vec![Word::lit(&task)];
-                let mut run_args = Vec::new();
-                if !profiles.is_empty() {
-                    run_args.push(prefixed("--spring.profiles.active=", resolve(profiles, &vars)));
-                }
-                run_args.extend(program_args);
-                if !run_args.is_empty() {
-                    args.push(prefixed("--args=", joined(run_args, " ")));
-                }
-                (gradle_program(&o.gradle_command, &o.gradle_path, &vars), args)
-            }
-            _ => {
-                let java = java_program(&o.jdk_path, &vars);
-                let mut args = args_of(cfg.vm_args(), &vars);
-                let cp = o.classpath.trim();
-                if !cp.is_empty() {
-                    // One argument of the script however long it is: it never reaches the IDE.
-                    args.push(Word::lit("-cp"));
-                    args.push(resolve(cp, &vars));
-                }
-                if !profiles.is_empty() {
-                    args.push(prefixed("-Dspring.profiles.active=", resolve(profiles, &vars)));
-                }
-                args.push(resolve(&o.main_class, &vars));
-                args.extend(program_args);
-                (java, args)
-            }
-        };
-        Ok(LaunchSpec { cwd, env, path_prepend, program, args, files: vec![], on_exit: None })
+    /// `prepareLaunch({ debug: true })`: the JDWP agent reaches the application JVM only, through
+    /// `-Dspring-boot.run.jvmArguments` (Maven), a `bootRun` init script (Gradle) or the `java`
+    /// command line (java-main).
+    fn debug_launch(&self, cfg: &RunConfig, ctx: &LaunchCtx) -> Option<Result<LaunchSpec, String>> {
+        Some(launch(cfg, ctx, true))
     }
 
     /// `startRebuildWatcher`: `gradle -t --console=plain :<module>:classes :<module>:processResources`
@@ -308,6 +240,110 @@ impl Adapter for SpringBoot {
     fn editor_actions(&self) -> Option<&dyn EditorActions> {
         Some(&ACTIONS)
     }
+}
+
+/// The launch of `cfg`; with `debug`, a JDWP agent on the application JVM.
+fn launch(cfg: &RunConfig, ctx: &LaunchCtx, debug: bool) -> Result<LaunchSpec, String> {
+    let o = opts(cfg);
+    if !LAUNCH_MODES.contains(&o.launch_mode.as_str()) {
+        return Err(format!("unknown launch mode \"{}\" (expected maven, gradle or java-main)", o.launch_mode));
+    }
+    let p = ctx.platform;
+    let project_dir = p.join(&ctx.root, cfg.project_path());
+    let build_mode = o.launch_mode != "java-main";
+    let has_build_root = !o.build_root.trim().is_empty();
+    // `buildCwd`: Maven / Gradle run from the build root when one is set.
+    let pre = VarCtx { workspace_folder: ctx.root.clone(), cwd: project_dir.clone(), platform: p };
+    let cwd = if build_mode && has_build_root { path_word(&o.build_root, &pre) } else { Word::lit(&project_dir) };
+    let vars = VarCtx { cwd: literal(&cwd).unwrap_or_else(|| project_dir.clone()), ..pre };
+
+    let (mut env, path_prepend) = java_env(&o.jdk_path, &vars);
+    let mut tool_opts: Vec<Word> = Vec::new();
+    if o.color_output {
+        for (k, v) in [("FORCE_COLOR", "1"), ("CLICOLOR_FORCE", "1"), ("SPRING_OUTPUT_ANSI_ENABLED", "ALWAYS")] {
+            env.push((k.to_string(), Word::lit(v)));
+        }
+        tool_opts.push(Word::lit("-Dspring.output.ansi.enabled=ALWAYS"));
+        tool_opts.push(Word::lit(&format!("-Dlogging.pattern.console={COLORED_LOG_PATTERN}")));
+    }
+    let vm = cfg.vm_args().trim();
+    if o.launch_mode == "gradle" && !vm.is_empty() {
+        // `bootRun` has no vmArgs channel; the forked JVM honours JAVA_TOOL_OPTIONS.
+        tool_opts.push(resolve(vm, &vars));
+    }
+    if !tool_opts.is_empty() {
+        env.push(("JAVA_TOOL_OPTIONS".to_string(), joined(tool_opts, " ")));
+    }
+
+    let agent = debug.then(|| jdwp_agent(debug_port(cfg, 5005)));
+    let mut files = Vec::new();
+    let profiles = o.profiles.trim();
+    let program_args = args_of(cfg.program_args(), &vars);
+    let (program, args) = match o.launch_mode.as_str() {
+        "maven" => {
+            let mut args = vec![Word::lit("spring-boot:run")];
+            if !profiles.is_empty() {
+                args.push(prefixed("-Dspring-boot.run.profiles=", resolve(profiles, &vars)));
+            }
+            if !program_args.is_empty() {
+                args.push(prefixed("-Dspring-boot.run.arguments=", joined(program_args, " ")));
+            }
+            // The forked application JVM's flags; the agent joins them (never MAVEN_OPTS, which
+            // would make the Maven JVM bind the port first).
+            let mut jvm: Vec<Word> = Vec::new();
+            if !vm.is_empty() {
+                jvm.push(resolve(vm, &vars));
+            }
+            if let Some(a) = &agent {
+                jvm.push(Word::lit(a));
+            }
+            if !jvm.is_empty() {
+                args.push(prefixed("-Dspring-boot.run.jvmArguments=", joined(jvm, " ")));
+            }
+            (maven_program(&o.maven_path, &vars), args)
+        }
+        "gradle" => {
+            // Multi-module: scope bootRun to the chosen module (`:api:bootRun`).
+            let prefix = if has_build_root { literal(&cwd).map(|r| detect::gradle_module_prefix(&r, &project_dir)).unwrap_or_default() } else { String::new() };
+            let task = if prefix.is_empty() { "bootRun".to_string() } else { format!("{prefix}:bootRun") };
+            let mut args = Vec::new();
+            if let Some(a) = &agent {
+                // An init script gives the agent to bootRun's JVM only (JAVA_TOOL_OPTIONS would
+                // reach the daemon too, which then binds the port first).
+                let script = side_file(ctx, ".debug.gradle")?;
+                files.push((script.clone(), gradle_agent_init_script("it.name == 'bootRun'", a)));
+                args.extend([Word::lit("--init-script"), Word::lit(&script)]);
+            }
+            args.push(Word::lit(&task));
+            let mut run_args = Vec::new();
+            if !profiles.is_empty() {
+                run_args.push(prefixed("--spring.profiles.active=", resolve(profiles, &vars)));
+            }
+            run_args.extend(program_args);
+            if !run_args.is_empty() {
+                args.push(prefixed("--args=", joined(run_args, " ")));
+            }
+            (gradle_program(&o.gradle_command, &o.gradle_path, &vars), args)
+        }
+        _ => {
+            let java = java_program(&o.jdk_path, &vars);
+            let mut args: Vec<Word> = agent.iter().map(|a| Word::lit(a)).collect();
+            args.extend(args_of(cfg.vm_args(), &vars));
+            let cp = o.classpath.trim();
+            if !cp.is_empty() {
+                // One argument of the script however long it is: it never reaches the IDE.
+                args.push(Word::lit("-cp"));
+                args.push(resolve(cp, &vars));
+            }
+            if !profiles.is_empty() {
+                args.push(prefixed("-Dspring.profiles.active=", resolve(profiles, &vars)));
+            }
+            args.push(resolve(&o.main_class, &vars));
+            args.extend(program_args);
+            (java, args)
+        }
+    };
+    Ok(LaunchSpec { cwd, env, path_prepend, program, args, files, on_exit: None })
 }
 
 // ---- editor messages ----

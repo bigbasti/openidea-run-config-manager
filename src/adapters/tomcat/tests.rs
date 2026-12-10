@@ -544,3 +544,15 @@ fn registered_for_tomcat() {
     assert!(a.needs_folder_pick());
     assert!(a.editor_actions().is_some());
 }
+
+#[test]
+fn debug_adds_the_agent_to_catalina_opts() {
+    use crate::launch::DebugKind;
+    let _h = MockHost::install();
+    let c = cfg(json!({"typeOptions": {"vmOptions": "-Xmx1g"}}));
+    let s = Tomcat.debug_launch(&c, &ctx_for(Platform::Mac)).unwrap().unwrap();
+    assert_eq!(env_of(&s, "CATALINA_OPTS").unwrap(), "'-Xmx1g -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:8000'");
+    assert_eq!(Tomcat.debugger(&c), Some(DebugKind::Jvm { port: 8000 }));
+    let bare = with_agent(LaunchSpec { env: vec![], ..launch(&c) }, "-a");
+    assert_eq!(env_of(&bare, "CATALINA_OPTS").unwrap(), "'-a'");
+}

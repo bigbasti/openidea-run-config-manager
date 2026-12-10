@@ -3,8 +3,10 @@
 //! with `findGoMains.ts` ([`mains`]); the installations come from the IDE's Go SDKs
 //! ([`toolchains`], replacing `detectGos.ts` / `probeGosStreaming.ts` / `probeGoVersion.ts`).
 //!
-//! Launching never probes: the executable is derived from `goPath`. Not ported: debugging
-//! (`getDebugConfig`, the `goExtensionMissing` context key and its banner).
+//! Launching never probes: the executable is derived from `goPath`. Debugging (`run` and `test`):
+//! the IDE's Debug attaches Delve to the binary `go` builds; the tree's Debug runs `go run`
+//! under `dlv debug --headless` for the user to attach to. Not ported: the `goExtensionMissing`
+//! context key and its banner.
 
 use openidea_plugin::{host, LogLevel, Project};
 use serde_json::{json, Value};
@@ -12,7 +14,7 @@ use serde_json::{json, Value};
 use super::java_shared::fs::Fs;
 use super::java_shared::{args_of, path_word, sub_path};
 use super::{Adapter, Detection, FieldError, StreamingPatch};
-use crate::launch::{LaunchCtx, LaunchSpec};
+use crate::launch::{debug_port, DebugKind, LaunchCtx, LaunchSpec};
 use crate::model::RunConfig;
 use crate::util::shell::{Seg, Word};
 use crate::vars::{resolve, VarCtx};
@@ -184,6 +186,60 @@ impl Adapter for Go {
         let cwd = if build_root.trim().is_empty() { Word::lit(&project_dir) } else { path_word(build_root, &vars) };
         Ok(LaunchSpec { cwd, env, path_prepend, program, args, files: vec![], on_exit: None })
     }
+
+    /// `run` and `test` start a binary the debugger can attach to.
+    fn debugger(&self, cfg: &RunConfig) -> Option<DebugKind> {
+        matches!(launch_mode(cfg), "run" | "test").then(|| DebugKind::Go { port: debug_port(cfg, 2345) })
+    }
+
+    /// `dlv debug <package> --headless --listen 127.0.0.1:<port>` (`run` only): Delve builds and
+    /// starts the program and waits for a client (`--continue` starts it right away).
+    fn debug_launch(&self, cfg: &RunConfig, ctx: &LaunchCtx) -> Option<Result<LaunchSpec, String>> {
+        if self.debugger(cfg).is_none() {
+            return None;
+        }
+        if launch_mode(cfg) != "run" {
+            return Some(Err("Debug of go test from the Run Configurations window is not supported: use the IDE's Debug action on the configuration.".into()));
+        }
+        Some(self.launch(cfg, ctx).map(|spec| dlv_launch(cfg, ctx, spec)))
+    }
+}
+
+fn launch_mode(cfg: &RunConfig) -> &str {
+    cfg.opt("launchMode").and_then(Value::as_str).unwrap_or("")
+}
+
+/// `go run [-race] <flags> <pkg> <args>` as `dlv debug <pkg> --headless … [--build-flags=…] -- <args>`.
+fn dlv_launch(cfg: &RunConfig, ctx: &LaunchCtx, mut spec: LaunchSpec) -> LaunchSpec {
+    let p = ctx.platform;
+    let project_dir = p.join(&ctx.root, cfg.project_path());
+    let vars = VarCtx { workspace_folder: ctx.root.clone(), cwd: project_dir, platform: p };
+    let mut build: Vec<Word> = Vec::new();
+    if cfg.opt_bool("race") {
+        build.push(Word::lit("-race"));
+    }
+    build.extend(args_of(cfg.vm_args(), &vars));
+    let pkg = cfg.opt_str("packagePath").trim();
+    let mut args = vec![
+        Word::lit("debug"),
+        resolve(if pkg.is_empty() { "." } else { pkg }, &vars),
+        Word::lit("--headless"),
+        Word::lit(&format!("--listen=127.0.0.1:{}", debug_port(cfg, 2345))),
+        Word::lit("--api-version=2"),
+        Word::lit("--accept-multiclient"),
+        Word::lit("--continue"),
+    ];
+    if !build.is_empty() {
+        args.push(super::java_shared::prefixed("--build-flags=", super::java_shared::joined(build, " ")));
+    }
+    let program_args = args_of(cfg.program_args(), &vars);
+    if !program_args.is_empty() {
+        args.push(Word::lit("--"));
+        args.extend(program_args);
+    }
+    // `go install` puts dlv into `~/go/bin`, which is often not on the IDE's PATH.
+    spec.path_prepend.push(Word(vec![Seg::Env(p.home_var().into()), Seg::Lit(if p.is_windows() { "\\go\\bin".into() } else { "/go/bin".into() })]));
+    LaunchSpec { program: Word::lit("dlv"), args, ..spec }
 }
 
 #[cfg(test)]

@@ -3,17 +3,17 @@
 //! prepareLaunch), `detectQuarkus.ts`, `findQuarkusProfiles.ts`, the `buildCwd` of
 //! `ExecutionService.ts` and the `detectPort` / `validateProjectPath` messages of `EditorPanel.ts`.
 //!
-//! Not ported: debugging (`getDebugConfig`, and the `-Ddebug=<port>` / `-DdebugHost=0.0.0.0` flags
-//! the TS adapter passes unconditionally, so a plain run no longer opens the JDWP port on a chosen
-//! one; `debugPort` stays a stored option), JMX monitoring (`-Djvm.args` additions) and the
-//! 15 s "optimistic ready" timer (readiness comes from `runs/ready.rs`).
+//! Debugging passes `-Ddebug=<debugPort>` in the debug branches of the launch script only (the TS
+//! adapter passed it, and `-DdebugHost=0.0.0.0`, on every run; a plain run here keeps Quarkus's own
+//! default). Not ported: JMX monitoring (`-Djvm.args` additions) and the 15 s "optimistic ready"
+//! timer (readiness comes from `runs/ready.rs`).
 
 use openidea_plugin::{host, LogLevel, Project};
 use serde_json::{json, Value};
 
 use super::{Adapter, Detection, FieldError, StreamingPatch};
 use crate::editor::{EditorActions, EditorSession};
-use crate::launch::{LaunchCtx, LaunchSpec};
+use crate::launch::{debug_port, DebugKind, LaunchCtx, LaunchSpec};
 use crate::model::RunConfig;
 use crate::util::shell::Word;
 use crate::vars::{resolve, VarCtx};
@@ -202,6 +202,18 @@ impl Adapter for Quarkus {
         };
         args.extend(tail);
         Ok(LaunchSpec { cwd, env, path_prepend, program, args, files: vec![], on_exit: None })
+    }
+
+    fn debugger(&self, cfg: &RunConfig) -> Option<DebugKind> {
+        Some(DebugKind::Jvm { port: debug_port(cfg, 5005) })
+    }
+
+    /// Dev mode opens JDWP on `-Ddebug=<port>` in its forked JVM; the build tool's JVM gets no agent.
+    fn debug_launch(&self, cfg: &RunConfig, ctx: &LaunchCtx) -> Option<Result<LaunchSpec, String>> {
+        Some(self.launch(cfg, ctx).map(|mut spec| {
+            spec.args.push(Word::lit(&format!("-Ddebug={}", debug_port(cfg, 5005))));
+            spec
+        }))
     }
 
     fn editor_actions(&self) -> Option<&dyn EditorActions> {

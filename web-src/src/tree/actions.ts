@@ -11,6 +11,7 @@ export interface ActionInfo {
 
 export const ACTIONS: Record<string, ActionInfo> = {
   run: { title: "Run", glyph: "play" },
+  debug: { title: "Debug", glyph: "debug" },
   stop: { title: "Stop", glyph: "stop" },
   restart: { title: "Restart", glyph: "restart", tone: "tone-info" },
   forget: { title: "Forget", glyph: "circle-slash" },
@@ -46,7 +47,8 @@ export interface MenuEntry {
 
 /**
  * Right-click menu of a row: the `view/item/context` groups of the VS Code extension (sorted by group
- * id as VS Code shows them), without debug and monitoring. The `2_build` group is the node's
+ * id as VS Code shows them), without monitoring. Debug is offered where the plugin put a `debug`
+ * action on the row (types with a debugger). The `2_build` group is the node's
  * `buildActions` (Maven / Gradle / npm / pip / go quick actions, computed by the plugin).
  */
 export function menuFor(node: TreeNode): MenuEntry[][] {
@@ -65,6 +67,7 @@ export function menuFor(node: TreeNode): MenuEntry[][] {
             ]
           : [
               { label: "Run", action: "run" },
+              ...(node.actions.includes("debug") ? [{ label: "Debug", action: "debug" }] : []),
               { label: "Run in Terminal", action: "run-in-terminal" },
               ...forget,
             ],
@@ -83,6 +86,8 @@ export function menuFor(node: TreeNode): MenuEntry[][] {
         [
           { label: "Run All Sequentially", action: "run-group-sequential" },
           { label: "Run All in Parallel", action: "run-group-parallel" },
+          { label: "Debug All Sequentially", action: "debug-group-sequential" },
+          { label: "Debug All in Parallel", action: "debug-group-parallel" },
           { label: "Stop All", action: "stop-group" },
         ],
         [

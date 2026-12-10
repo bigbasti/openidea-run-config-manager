@@ -477,3 +477,39 @@ fn registered_for_java() {
     assert!(a.needs_folder_pick());
     assert!(a.editor_actions().is_some());
 }
+
+// ---- debug (`prepareLaunch({ debug: true })`) ----
+
+fn debug_on(c: &RunConfig) -> LaunchSpec {
+    let _h = openidea_plugin::mock::MockHost::install();
+    Java.debug_launch(c, &ctx_for(Platform::Mac)).expect("a debug branch").unwrap()
+}
+
+#[test]
+fn debug_maven_appends_the_agent_to_maven_opts() {
+    for mode in ["maven", "maven-custom"] {
+        let c = cfg(json!({"typeOptions": {"launchMode": mode, "customArgs": "exec:java", "debugPort": 6006}}));
+        let s = debug_on(&c);
+        let opts = s.env.iter().find(|(k, _)| k == "MAVEN_OPTS").map(|(_, v)| v.clone()).expect("MAVEN_OPTS");
+        assert_eq!(opts, Word(vec![Seg::Env("MAVEN_OPTS".into()), Seg::Lit(" -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:6006".into())]));
+        assert!(s.files.is_empty());
+    }
+}
+
+#[test]
+fn debug_gradle_targets_every_java_exec_task() {
+    let c = cfg(json!({"typeOptions": {"launchMode": "gradle", "buildTool": "gradle"}}));
+    let s = debug_on(&c);
+    let (path, text) = s.files.first().expect("the init script");
+    assert!(text.contains("it instanceof JavaExec"), "{text}");
+    assert_eq!(&s.args[..2], &[Word::lit("--init-script"), Word::lit(path)]);
+    assert!(s.env.iter().all(|(k, _)| k != "MAVEN_OPTS"));
+}
+
+#[test]
+fn debug_java_main_puts_the_agent_first() {
+    let c = cfg(json!({"vmArgs": "-Xss2m", "typeOptions": {"launchMode": "java-main", "mainClass": "a.B", "classpath": "c"}}));
+    let s = debug_on(&c);
+    assert_eq!(s.args[0], Word::lit("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:5005"));
+    assert_eq!(s.args[1], Word::lit("-Xss2m"));
+}

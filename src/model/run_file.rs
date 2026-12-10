@@ -270,6 +270,48 @@ impl RunFile {
         }
     }
 
+    /// Drag and drop of a configuration (`RunConfigService.moveConfigToIndex`): moves it right
+    /// before the configuration `before` (to the end when `None` or unknown) and into `group`
+    /// (`None`: top level), in one write. Unknown ids and invalid paths change nothing.
+    pub fn move_config(&mut self, id: &str, before: Option<&str>, group: Option<&str>) -> bool {
+        let group = group.map(str::trim).filter(|g| !g.is_empty());
+        if group.is_some_and(|g| !is_valid_folder_path(g)) || before == Some(id) {
+            return false;
+        }
+        let Some(from) = self.position(id) else { return false };
+        let entry = self.entries_mut().remove(from);
+        let to = before.and_then(|b| self.position(b)).unwrap_or(self.entries().len());
+        self.entries_mut().insert(to, entry);
+        self.set_group(id, group);
+        true
+    }
+
+    /// Drag and drop of a folder (`GroupService.moveFolder`): moves `path` with its sub-folders and
+    /// members under `new_parent` (`""`: top level). Dropping a folder into itself or one of its
+    /// sub-folders is refused.
+    pub fn move_group(&mut self, path: &str, new_parent: &str) -> Result<(), String> {
+        let (path, parent) = (path.trim(), new_parent.trim());
+        if path.is_empty() {
+            return Ok(());
+        }
+        if !parent.is_empty() && !is_valid_folder_path(parent) {
+            return Err("Invalid destination folder path.".into());
+        }
+        if parent == path || is_strict_descendant(parent, path) {
+            return Err("Cannot drop a folder into itself or one of its descendants.".into());
+        }
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let target = if parent.is_empty() { name.to_string() } else { format!("{parent}/{name}") };
+        if target == path {
+            return Ok(());
+        }
+        if self.groups().contains(&target) {
+            return Err(format!("Folder \"{target}\" already exists"));
+        }
+        self.rename_group(path, &target);
+        Ok(())
+    }
+
     /// Renames a folder; members, sub-folders and their members follow.
     pub fn rename_group(&mut self, from: &str, to: &str) {
         let to = to.trim();
@@ -734,5 +776,67 @@ mod tests {
         assert_eq!(c.group(), Some("Services/API"));
         assert!(c.to_value().get("monitoring").is_some());
         assert_eq!(f.groups(), ["Empty Folder", "Frontend", "Services", "Services/API"]);
+    }
+    // ---- drag and drop ----
+
+    fn order(f: &RunFile) -> Vec<(String, Option<String>)> {
+        f.configs().0.iter().map(|c| (c.id().to_string(), c.group().map(str::to_string))).collect()
+    }
+
+    fn ids(v: &[(&str, Option<&str>)]) -> Vec<(String, Option<String>)> {
+        v.iter().map(|(i, g)| (i.to_string(), g.map(str::to_string))).collect()
+    }
+
+    #[test]
+    fn move_config_before_a_target_takes_its_folder() {
+        let mut f = file_with(vec![cc("a", "A", None), cc("b", "B", Some("X")), cc("c", "C", Some("X"))]);
+        assert!(f.move_config("a", Some("c"), Some("X")));
+        assert_eq!(order(&f), ids(&[("b", Some("X")), ("a", Some("X")), ("c", Some("X"))]));
+        assert_eq!(f.groups(), vec!["X".to_string()]);
+        // Forward moves land right before the target too (the array shifts as VS Code adjusts for).
+        assert!(f.move_config("b", Some("c"), Some("X")));
+        assert_eq!(order(&f), ids(&[("a", Some("X")), ("b", Some("X")), ("c", Some("X"))]));
+    }
+
+    #[test]
+    fn move_config_into_a_folder_or_the_top_level_goes_last() {
+        let mut f = file_with(vec![cc("a", "A", Some("X")), cc("b", "B", None), cc("c", "C", None)]);
+        assert!(f.move_config("a", None, None));
+        assert_eq!(order(&f), ids(&[("b", None), ("c", None), ("a", None)]));
+        assert!(!f.to_text().contains("\"group\""), "the key goes, not an empty value");
+        assert!(f.move_config("b", None, Some("New/Sub")));
+        assert_eq!(order(&f), ids(&[("c", None), ("a", None), ("b", Some("New/Sub"))]));
+        assert_eq!(f.groups(), vec!["New".to_string(), "New/Sub".to_string()]);
+    }
+
+    #[test]
+    fn move_config_refuses_nonsense() {
+        let mut f = file_with(vec![cc("a", "A", None), cc("b", "B", None)]);
+        let before = f.clone();
+        assert!(!f.move_config("a", Some("a"), None));
+        assert!(!f.move_config("zz", None, None));
+        assert!(!f.move_config("a", None, Some("bad//path")));
+        assert_eq!(f, before);
+    }
+
+    #[test]
+    fn move_group_nests_and_unnests_with_members() {
+        let mut f = file_with(vec![cc("a", "A", Some("API")), cc("b", "B", Some("API/v1")), cc("c", "C", Some("Backend"))]);
+        f.move_group("API", "Backend").unwrap();
+        assert_eq!(order(&f), ids(&[("a", Some("Backend/API")), ("b", Some("Backend/API/v1")), ("c", Some("Backend"))]));
+        f.move_group("Backend/API/v1", "").unwrap();
+        assert_eq!(order(&f), ids(&[("a", Some("Backend/API")), ("b", Some("v1")), ("c", Some("Backend"))]));
+        f.move_group("v1", "").unwrap();
+        assert_eq!(order(&f)[1], ("b".to_string(), Some("v1".to_string())), "already there: nothing changes");
+    }
+
+    #[test]
+    fn move_group_refuses_cycles_and_collisions() {
+        let mut f = file_with(vec![cc("a", "A", Some("A/B")), cc("b", "B", Some("C/B"))]);
+        f.add_group("A/B/Deep");
+        assert!(f.move_group("A", "A").is_err());
+        assert!(f.move_group("A", "A/B/Deep").unwrap_err().contains("descendants"));
+        assert!(f.move_group("C/B", "A").unwrap_err().contains("already exists"));
+        assert_eq!(order(&f), ids(&[("a", Some("A/B")), ("b", Some("C/B"))]));
     }
 }

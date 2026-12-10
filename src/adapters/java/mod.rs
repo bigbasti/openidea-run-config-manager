@@ -1,9 +1,8 @@
 //! Java Application: `mvn exec:java`, `gradle run`, `java -cp … MainClass` and the custom
 //! Maven / Gradle command modes. Port of `src/adapters/java/JavaAdapter.ts` and `detectJavaApp.ts`
-//! (detect, detectStreaming, buildCommand, prepareLaunch without debug / monitoring), the `buildCwd`
+//! (detect, detectStreaming, buildCommand, prepareLaunch with debug, without monitoring), the `buildCwd`
 //! of `ExecutionService.ts` and the `recomputeClasspath` / `validateProjectPath` messages of
 //! `EditorPanel.ts`. The Java adapter has no rebuild watcher and no recompute-on-run in the TS code.
-//! Debugging (`getDebugConfig`, JDWP, the Gradle init script) is not part of this port.
 
 use std::sync::LazyLock;
 
@@ -18,9 +17,9 @@ use super::java_shared::{
 };
 use super::{Adapter, Detection, FieldError, StreamingPatch};
 use crate::editor::{EditorActions, EditorSession};
-use crate::launch::{LaunchCtx, LaunchSpec};
+use crate::launch::{debug_port, gradle_agent_init_script, jdwp_agent, side_file, DebugKind, LaunchCtx, LaunchSpec};
 use crate::model::RunConfig;
-use crate::util::shell::Word;
+use crate::util::shell::{Seg, Word};
 use crate::vars::{resolve, VarCtx};
 
 pub struct Java;
@@ -279,68 +278,100 @@ impl Adapter for Java {
 
     /// `buildCommand` + `prepareLaunch` (env) + `buildCwd`.
     fn launch(&self, cfg: &RunConfig, ctx: &LaunchCtx) -> Result<LaunchSpec, String> {
-        let o = opts(cfg);
-        let b = &o.build;
-        let mode = o.launch_mode.as_str();
-        if !LAUNCH_MODES.contains(&mode) {
-            return Err(format!("unknown launch mode \"{mode}\" (expected maven, gradle, java-main, maven-custom or gradle-custom)"));
-        }
-        let p = ctx.platform;
-        let project_dir = p.join(&ctx.root, cfg.project_path());
-        let has_build_root = !b.build_root.trim().is_empty();
-        // `buildCwd`: only the maven and gradle modes run from the build root.
-        let pre = VarCtx { workspace_folder: ctx.root.clone(), cwd: project_dir.clone(), platform: p };
-        let cwd = if matches!(mode, "maven" | "gradle") && has_build_root { path_word(&b.build_root, &pre) } else { Word::lit(&project_dir) };
-        let vars = VarCtx { cwd: literal(&cwd).unwrap_or_else(|| project_dir.clone()), ..pre };
+        launch(cfg, ctx, false)
+    }
 
-        let (mut env, path_prepend) = java_env(&b.jdk_path, &vars);
-        if o.color_output {
-            for k in ["FORCE_COLOR", "CLICOLOR_FORCE"] {
-                env.push((k.to_string(), Word::lit("1")));
-            }
-        }
+    fn debugger(&self, cfg: &RunConfig) -> Option<DebugKind> {
+        Some(DebugKind::Jvm { port: debug_port(cfg, 5005) })
+    }
 
-        let program_args = args_of(cfg.program_args(), &vars);
-        let (program, args) = match mode {
-            "maven" => {
-                let mut args = vec![Word::lit("exec:java"), prefixed("-Dexec.mainClass=", resolve(&o.main_class, &vars))];
-                if !program_args.is_empty() {
-                    args.push(prefixed("-Dexec.args=", joined(program_args, " ")));
-                }
-                (maven_program(&b.maven_path, &vars), args)
-            }
-            "gradle" => {
-                // Multi-module: scope `run` to the chosen module (`:api:run`).
-                let prefix = if has_build_root { literal(&cwd).map(|r| fs::gradle_module_prefix(&r, &project_dir)).unwrap_or_default() } else { String::new() };
-                let task = if prefix.is_empty() { "run".to_string() } else { format!("{prefix}:run") };
-                let mut args = vec![Word::lit("--console=plain"), Word::lit(&task)];
-                if !program_args.is_empty() {
-                    args.push(prefixed("--args=", joined(program_args, " ")));
-                }
-                // VM args are not passed: the `run` task reads them from `applicationDefaultJvmArgs`.
-                (gradle_program(&b.gradle_command, &b.gradle_path, &vars), args)
-            }
-            "maven-custom" => (maven_program(&b.maven_path, &vars), args_of(&o.custom_args, &vars)),
-            "gradle-custom" => (gradle_program(&b.gradle_command, &b.gradle_path, &vars), args_of(&o.custom_args, &vars)),
-            _ => {
-                let mut args = args_of(cfg.vm_args(), &vars);
-                let cp = o.classpath.trim();
-                if !cp.is_empty() {
-                    // One argument of the script however long it is: it never reaches the IDE.
-                    args.push(Word::lit("-cp"));
-                    args.push(resolve(cp, &vars));
-                }
-                args.push(resolve(&o.main_class, &vars));
-                args.extend(program_args);
-                (java_program(&b.jdk_path, &vars), args)
-            }
-        };
-        Ok(LaunchSpec { cwd, env, path_prepend, program, args, files: vec![], on_exit: None })
+    /// `prepareLaunch({ debug: true })`: `MAVEN_OPTS` (exec:java runs in the Maven JVM), an init
+    /// script for every `JavaExec` task (Gradle), or the `java` command line (java-main).
+    fn debug_launch(&self, cfg: &RunConfig, ctx: &LaunchCtx) -> Option<Result<LaunchSpec, String>> {
+        Some(launch(cfg, ctx, true))
     }
 
     fn editor_actions(&self) -> Option<&dyn EditorActions> {
         Some(&ACTIONS)
     }
+}
+
+/// The launch of `cfg`; with `debug`, a JDWP agent on the application JVM.
+fn launch(cfg: &RunConfig, ctx: &LaunchCtx, debug: bool) -> Result<LaunchSpec, String> {
+    let o = opts(cfg);
+    let b = &o.build;
+    let mode = o.launch_mode.as_str();
+    if !LAUNCH_MODES.contains(&mode) {
+        return Err(format!("unknown launch mode \"{mode}\" (expected maven, gradle, java-main, maven-custom or gradle-custom)"));
+    }
+    let p = ctx.platform;
+    let project_dir = p.join(&ctx.root, cfg.project_path());
+    let has_build_root = !b.build_root.trim().is_empty();
+    // `buildCwd`: only the maven and gradle modes run from the build root.
+    let pre = VarCtx { workspace_folder: ctx.root.clone(), cwd: project_dir.clone(), platform: p };
+    let cwd = if matches!(mode, "maven" | "gradle") && has_build_root { path_word(&b.build_root, &pre) } else { Word::lit(&project_dir) };
+    let vars = VarCtx { cwd: literal(&cwd).unwrap_or_else(|| project_dir.clone()), ..pre };
+
+    let (mut env, path_prepend) = java_env(&b.jdk_path, &vars);
+    if o.color_output {
+        for k in ["FORCE_COLOR", "CLICOLOR_FORCE"] {
+            env.push((k.to_string(), Word::lit("1")));
+        }
+    }
+
+    let agent = debug.then(|| jdwp_agent(debug_port(cfg, 5005)));
+    let mut files = Vec::new();
+    if let Some(a) = agent.as_ref().filter(|_| matches!(mode, "maven" | "maven-custom")) {
+        // No fork: the Maven JVM is the application's (JAVA_TOOL_OPTIONS would also reach JVMs it forks).
+        env.push(("MAVEN_OPTS".to_string(), Word(vec![Seg::Env("MAVEN_OPTS".into()), Seg::Lit(format!(" {a}"))])));
+    }
+    let mut init_script: Vec<Word> = Vec::new();
+    if let Some(a) = agent.as_ref().filter(|_| matches!(mode, "gradle" | "gradle-custom")) {
+        // Every JavaExec task's JVM (`application`'s run and custom ones); the daemon stays plain.
+        let script = side_file(ctx, ".debug.gradle")?;
+        files.push((script.clone(), gradle_agent_init_script("it instanceof JavaExec", a)));
+        init_script = vec![Word::lit("--init-script"), Word::lit(&script)];
+    }
+    let program_args = args_of(cfg.program_args(), &vars);
+    let (program, mut args) = match mode {
+        "maven" => {
+            let mut args = vec![Word::lit("exec:java"), prefixed("-Dexec.mainClass=", resolve(&o.main_class, &vars))];
+            if !program_args.is_empty() {
+                args.push(prefixed("-Dexec.args=", joined(program_args, " ")));
+            }
+            (maven_program(&b.maven_path, &vars), args)
+        }
+        "gradle" => {
+            // Multi-module: scope `run` to the chosen module (`:api:run`).
+            let prefix = if has_build_root { literal(&cwd).map(|r| fs::gradle_module_prefix(&r, &project_dir)).unwrap_or_default() } else { String::new() };
+            let task = if prefix.is_empty() { "run".to_string() } else { format!("{prefix}:run") };
+            let mut args = vec![Word::lit("--console=plain"), Word::lit(&task)];
+            if !program_args.is_empty() {
+                args.push(prefixed("--args=", joined(program_args, " ")));
+            }
+            // VM args are not passed: the `run` task reads them from `applicationDefaultJvmArgs`.
+            (gradle_program(&b.gradle_command, &b.gradle_path, &vars), args)
+        }
+        "maven-custom" => (maven_program(&b.maven_path, &vars), args_of(&o.custom_args, &vars)),
+        "gradle-custom" => (gradle_program(&b.gradle_command, &b.gradle_path, &vars), args_of(&o.custom_args, &vars)),
+        _ => {
+            let mut args: Vec<Word> = agent.iter().map(|a| Word::lit(a)).collect();
+            args.extend(args_of(cfg.vm_args(), &vars));
+            let cp = o.classpath.trim();
+            if !cp.is_empty() {
+                // One argument of the script however long it is: it never reaches the IDE.
+                args.push(Word::lit("-cp"));
+                args.push(resolve(cp, &vars));
+            }
+            args.push(resolve(&o.main_class, &vars));
+            args.extend(program_args);
+            (java_program(&b.jdk_path, &vars), args)
+        }
+    };
+    if !init_script.is_empty() {
+        args.splice(0..0, init_script);
+    }
+    Ok(LaunchSpec { cwd, env, path_prepend, program, args, files, on_exit: None })
 }
 
 // ---- editor messages ----

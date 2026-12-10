@@ -1,7 +1,8 @@
 // Form of the Spring Boot type: `getFormSchema` of the VS Code extension's
 // `src/adapters/spring-boot/SpringBootAdapter.ts`, copied verbatim except for the out-of-scope parts:
-// the Gradle / Maven / JDK download buttons, the debug port field and the debugger line of the JDK
-// help (debugging is not part of this port); "VS Code" in the JDK help reads "the IDE".
+// the Gradle / Maven / JDK download buttons and the debugger line of the JDK help; "VS Code" in the
+// JDK help reads "the IDE". The debug port applies to every launch mode here (java-main too: Debug
+// starts the JVM with JDWP listening on it).
 import type { FormSchema } from '../shared/formSchema';
 import { dependsOnField, envFilesField, closeTerminalOnExitField } from './sharedFields';
 import { jdkOption, readJdks } from './jdks';
@@ -202,6 +203,15 @@ export function springBootSchema(context: Record<string, unknown>): FormSchema {
         max: 65535,
         help: 'Informational — the app itself is responsible for binding.',
         examples: ['8080', '8081'],
+      },
+      {
+        kind: 'number',
+        key: 'typeOptions.debugPort',
+        label: 'Debug port',
+        min: 1,
+        max: 65535,
+        help: 'JDWP port the application JVM listens on when started with Debug (attach a Remote JVM Debug configuration to it). Default 5005.',
+        examples: ['5005', '5006'],
       },
       {
         kind: 'boolean',

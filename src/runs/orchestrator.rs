@@ -139,6 +139,9 @@ struct Orch {
     /// chains stored by an earlier version ([`rearm`] fills it in).
     #[serde(default)]
     deadline_ms: Option<u64>,
+    /// The configurations of the chain started with Debug (the root, or a group's members).
+    #[serde(default)]
+    debug: Vec<String>,
 }
 
 fn prefix(root: &str) -> String {
@@ -273,6 +276,11 @@ fn plan_error(name: &str, e: PlanResult) -> String {
 /// (plus its delay) in plan order. Without dependencies this is a plain start. `Ok("")`: the chain
 /// is under way.
 pub fn start_with_deps(project: &Project, config_id: &str) -> Result<String, String> {
+    start_with_deps_as(project, config_id, false)
+}
+
+/// [`start_with_deps`]; with `debug` the configuration itself (not its dependencies) is debugged.
+pub fn start_with_deps_as(project: &Project, config_id: &str, debug: bool) -> Result<String, String> {
     let root = project.root().map_err(|e| e.to_string())?;
     let configs = configs_of(project)?;
     let steps = match plan_steps(config_id, &configs) {
@@ -280,7 +288,7 @@ pub fn start_with_deps(project: &Project, config_id: &str) -> Result<String, Str
         Err(e) => return Err(plan_error(&name_of(&configs, config_id), e)),
     };
     if steps.is_empty() {
-        return controller::start(project, config_id);
+        return controller::start_as(project, config_id, debug);
     }
     let st = RunState::load(&root);
     controller::refuse_busy(&st, config_id)?;
@@ -292,15 +300,16 @@ pub fn start_with_deps(project: &Project, config_id: &str) -> Result<String, Str
         .map(|(id, delay)| Step { id, delay })
         .collect();
     if steps.is_empty() {
-        return controller::start(project, config_id);
+        return controller::start_as(project, config_id, debug);
     }
     let subject = name_of(&configs, config_id);
-    begin(project, &root, &configs, config_id, steps, vec![config_id.to_string()], subject, false)?;
+    let debugged = if debug { vec![config_id.to_string()] } else { Vec::new() };
+    begin(project, &root, &configs, config_id, steps, vec![config_id.to_string()], subject, false, debugged)?;
     Ok(String::new())
 }
 
 #[allow(clippy::too_many_arguments)]
-fn begin(project: &Project, root: &str, configs: &[RunConfig], id: &str, steps: Vec<Step>, finals: Vec<String>, subject: String, group: bool) -> Result<(), String> {
+fn begin(project: &Project, root: &str, configs: &[RunConfig], id: &str, steps: Vec<Step>, finals: Vec<String>, subject: String, group: bool, debug: Vec<String>) -> Result<(), String> {
     if let Some(o) = load(root, id) {
         if !stale(&o) {
             return Err("Its dependency chain is already starting. Stop it or wait for it to finish.".into());
@@ -323,7 +332,7 @@ fn begin(project: &Project, root: &str, configs: &[RunConfig], id: &str, steps: 
         st.upsert(rec);
     }
     st.save();
-    let mut o = Orch { id: id.to_string(), steps, cur: 0, stage: Stage::Start, finals, subject, group, deadline_ms: None };
+    let mut o = Orch { id: id.to_string(), steps, cur: 0, stage: Stage::Start, finals, subject, group, deadline_ms: None, debug };
     drive(project, root, &mut o);
     Ok(())
 }
@@ -355,6 +364,12 @@ fn members_of(project: &Project, path: &str) -> Result<(Vec<RunConfig>, Vec<Stri
 /// first), each step awaited, no delays; the first failure skips the rest. Parallel: the members'
 /// dependencies come up first (when there are any not running), then all members start together.
 pub fn run_group(project: &Project, path: &str, sequential: bool) -> Result<(), String> {
+    run_group_as(project, path, sequential, false)
+}
+
+/// [`run_group`]; with `debug` every member that has a debugger is debugged (the others, and the
+/// members' dependencies, run).
+pub fn run_group_as(project: &Project, path: &str, sequential: bool, debug: bool) -> Result<(), String> {
     let root = project.root().map_err(|e| e.to_string())?;
     let (configs, members) = members_of(project, path)?;
     let st = RunState::load(&root);
@@ -392,15 +407,21 @@ pub fn run_group(project: &Project, path: &str, sequential: bool) -> Result<(), 
     if chain.is_empty() && finals.is_empty() {
         return Ok(());
     }
+    let debugged: Vec<String> = if debug {
+        let debuggable = |id: &String| configs.iter().find(|c| c.id() == id).is_some_and(|c| crate::adapters::adapter(c.kind()).and_then(|a| a.debugger(c)).is_some());
+        members.iter().filter(|id| debuggable(id)).cloned().collect()
+    } else {
+        Vec::new()
+    };
     if chain.is_empty() {
         // Nothing to wait for: start every member at once.
         let errors: Vec<String> = finals
             .iter()
-            .filter_map(|id| controller::start(project, id).err().map(|e| format!("{}: {e}", name_of(&configs, id))))
+            .filter_map(|id| controller::start_as(project, id, debugged.contains(id)).err().map(|e| format!("{}: {e}", name_of(&configs, id))))
             .collect();
         return if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) };
     }
-    begin(project, &root, &configs, &format!("grp:{path}"), chain, finals, path.to_string(), true)
+    begin(project, &root, &configs, &format!("grp:{path}"), chain, finals, path.to_string(), true, debugged)
 }
 
 /// Stops a folder's running members and cancels a chain that is still starting them.
@@ -479,7 +500,7 @@ fn finish(project: &Project, root: &str, o: &Orch) {
         .iter()
         // Only what is still queued: a final the user stopped meanwhile stays stopped.
         .filter(|id| st.get(id).is_some_and(RunRecord::is_pending))
-        .filter_map(|id| controller::start(project, id).err().map(|e| format!("{}: {e}", name_of(&configs, id))))
+        .filter_map(|id| controller::start_as(project, id, o.debug.contains(id)).err().map(|e| format!("{}: {e}", name_of(&configs, id))))
         .collect();
     if !errors.is_empty() {
         crate::view::commands::report(project, &errors.join("\n"));
@@ -507,7 +528,7 @@ fn drive(project: &Project, root: &str, o: &mut Orch) {
                     // (Another chain may have started it: still awaited, but its delay is moot.)
                     Some(r) if r.is_up() => o.steps[o.cur].delay = 0,
                     Some(_) => {
-                        if let Err(e) = controller::start(project, &step.id) {
+                        if let Err(e) = controller::start_as(project, &step.id, o.debug.contains(&step.id)) {
                             abort(project, root, o, &step.id, &e);
                             return;
                         }

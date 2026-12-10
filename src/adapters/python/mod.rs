@@ -7,7 +7,9 @@
 //!
 //! Interpreters come from the IDE's Python SDKs and the project's virtual environments
 //! ([`interpreters`]); launching never probes: the executable is derived from `pythonPath`.
-//! Not ported: debugging (`prepareLaunch` with debugpy, `getDebugConfig`), the pip proxy probe
+//! Debugging: the tree's Debug runs `python <vmArgs> -m debugpy --listen 127.0.0.1:<debugPort>`
+//! (`prepareLaunch({ debug: true })`, without `--wait-for-client`: the user attaches); the IDE's
+//! Debug attaches to the first Python process of a plain run. Not ported: the pip proxy probe
 //! (`detectPipProxy`, the build-tool settings panel) and `checkDependencies.ts` (a pre-flight of
 //! the debug/run service, not part of the adapter's contract).
 
@@ -18,7 +20,7 @@ use super::java_shared::args_of;
 use super::java_shared::fs::Fs;
 use super::{Adapter, Detection, FieldError, StreamingPatch};
 use crate::editor::EditorActions;
-use crate::launch::{LaunchCtx, LaunchSpec};
+use crate::launch::{debug_port, DebugKind, LaunchCtx, LaunchSpec};
 use crate::model::RunConfig;
 use crate::util::shell::Word;
 use crate::vars::{resolve, split_args, VarCtx};
@@ -210,6 +212,22 @@ impl Adapter for Python {
             other => return Err(format!("unknown Python launch mode \"{other}\" (expected script, module, framework, pytest or custom)")),
         }
         Ok(LaunchSpec { cwd: Word::lit(&project_dir), env: vec![], path_prepend: vec![], program, args, files: vec![], on_exit: None })
+    }
+
+    fn debugger(&self, cfg: &RunConfig) -> Option<DebugKind> {
+        Some(DebugKind::Python { port: debug_port(cfg, 5678) })
+    }
+
+    /// `-m debugpy --listen 127.0.0.1:<port>` after the interpreter flags (debugpy must be
+    /// installed in the interpreter). The IDE's Debug needs no branch: it attaches to a plain run.
+    fn debug_launch(&self, cfg: &RunConfig, ctx: &LaunchCtx) -> Option<Result<LaunchSpec, String>> {
+        let vars = VarCtx { workspace_folder: ctx.root.clone(), cwd: ctx.platform.join(&ctx.root, cfg.project_path()), platform: ctx.platform };
+        let at = args_of(cfg.vm_args(), &vars).len();
+        Some(self.launch(cfg, ctx).map(|mut spec| {
+            let listen = format!("127.0.0.1:{}", debug_port(cfg, 5678));
+            spec.args.splice(at..at, [Word::lit("-m"), Word::lit("debugpy"), Word::lit("--listen"), Word::lit(&listen)]);
+            spec
+        }))
     }
 
     fn editor_actions(&self) -> Option<&dyn EditorActions> {

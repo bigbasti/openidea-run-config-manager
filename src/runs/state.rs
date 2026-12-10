@@ -85,6 +85,10 @@ pub struct RunRecord {
     /// `Stopping`: when the stop counts as failed if no exit came (epoch ms).
     #[serde(default)]
     pub stop_deadline_ms: Option<u64>,
+    /// Started with Debug (from the tree, or the IDE's Debug action per its run-started event):
+    /// the row says "Debug", and Restart debugs again.
+    #[serde(default)]
+    pub debug: bool,
 }
 
 /// A process the plugin knows by pid and start time (the start time tells a reused pid apart).
@@ -133,6 +137,7 @@ impl RunRecord {
             control: None,
             poll_misses: 0,
             stop_deadline_ms: None,
+            debug: false,
         }
     }
 

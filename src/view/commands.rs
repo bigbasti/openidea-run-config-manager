@@ -129,6 +129,7 @@ pub fn on_tree_message(msg: &Value, ctx: &Invocation) -> Result<(), Error> {
             return Ok(());
         }
         "action" => action(&project, text("action"), text("key")),
+        "drop" => drop(&project, text("source"), msg.get("target").and_then(Value::as_str)),
         "toolbar" => toolbar(&project, text("id")),
         "toggle" => {
             let root = project.root()?;
@@ -203,6 +204,7 @@ fn action(project: &Project, action: &str, key: &str) -> Result<(), String> {
     }
     match (action, t) {
         ("run", Target::Config(id)) => runs::start_with_deps(project, &id).map(|_| ()),
+        ("debug", Target::Config(id)) => runs::start_with_deps_as(project, &id, true).map(|_| ()),
         ("run-in-terminal", Target::Config(id)) => runs::run_in_terminal(project, &id).map(|_| ()),
         ("stop", Target::Config(id)) => runs::stop(project, &id),
         ("restart", Target::Config(id)) => runs::restart(project, &id),
@@ -226,6 +228,8 @@ fn action(project: &Project, action: &str, key: &str) -> Result<(), String> {
         ("add-item", Target::Group(path)) => add_item(project, &path),
         ("run-group-sequential", Target::Group(path)) => runs::run_group(project, &path, true),
         ("run-group-parallel", Target::Group(path)) => runs::run_group(project, &path, false),
+        ("debug-group-sequential", Target::Group(path)) => runs::run_group_as(project, &path, true, true),
+        ("debug-group-parallel", Target::Group(path)) => runs::run_group_as(project, &path, false, true),
         ("stop-group", Target::Group(path)) => runs::stop_group(project, &path),
         ("rename-group", Target::Group(path)) => rename_group(project, &path),
         ("delete-group", Target::Group(path)) => delete_group(project, &path),
@@ -234,6 +238,41 @@ fn action(project: &Project, action: &str, key: &str) -> Result<(), String> {
             Ok(())
         }
     }
+}
+
+/// Drag and drop in the tree (`handleDrop` of the VS Code tree provider). A configuration dropped
+/// on a folder moves into it (last); on another configuration, right before it and into its folder;
+/// anywhere else (a type bucket, a dependency row, empty space) to the top level (last). A folder
+/// dropped on a folder is nested into it; anywhere else it goes to the top level.
+fn drop(project: &Project, source: &str, target: Option<&str>) -> Result<(), String> {
+    let target = target.map(|k| target_row(project, k)).unwrap_or(Target::Unknown);
+    match target_row(project, source) {
+        Target::Config(id) => {
+            let (before, group) = match &target {
+                Target::Config(t) if *t == id => return Ok(()),
+                Target::Config(t) => (Some(t.clone()), find_config(project, t)?.group().map(str::to_string)),
+                Target::Group(path) => (None, Some(path.clone())),
+                _ => (None, None),
+            };
+            mutate(project, |f| {
+                f.move_config(&id, before.as_deref(), group.as_deref());
+                Ok(())
+            })
+        }
+        Target::Group(path) => {
+            let parent = match &target {
+                Target::Group(p) => p.clone(),
+                _ => String::new(),
+            };
+            mutate(project, |f| f.move_group(&path, &parent)).map_err(|e| format!("Move folder failed: {e}"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// [`target`] for a drop: a dependency row stays a dependency row (it is not its configuration).
+fn target_row(project: &Project, key: &str) -> Target {
+    if key.starts_with("dep:") { Target::Unknown } else { target(project, key) }
 }
 
 fn clone(project: &Project, id: &str) -> Result<(), String> {

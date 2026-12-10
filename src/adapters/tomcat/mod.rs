@@ -9,7 +9,9 @@
 //! ([`runtime`]); `CATALINA_BASE` is `<plugin_dir>/tomcat-<fnv(root)>-<ide id>` instead of
 //! `.vscode/rcm-tomcat/<id>`, so the project stays clean.
 //!
-//! Not ported: debugging (`getDebugConfig`, the JDWP flag and `debugPort`), JMX monitoring (the
+//! Debugging puts the JDWP agent (`debugPort`, default 8000) into `CATALINA_OPTS` of the debug
+//! branches of the launch script, so only Tomcat's JVM gets it (not the build before it).
+//! Not ported: JMX monitoring (the
 //! Monitoring view's agent; the user's own `jmxPort` option is kept), the 10-minute build timeout
 //! (the run can be stopped) and the download buttons.
 
@@ -23,7 +25,7 @@ use crate::adapters::spring_boot::detect::{has_custom_logback, has_spring_boot_d
 use crate::adapters::spring_boot::profiles::find_spring_profiles;
 use crate::adapters::spring_boot::COLORED_LOG_PATTERN;
 use crate::editor::{EditorActions, EditorSession};
-use crate::launch::{LaunchCtx, LaunchSpec};
+use crate::launch::{debug_port, jdwp_agent, DebugKind, LaunchCtx, LaunchSpec};
 use crate::model::RunConfig;
 use crate::util::hash::fnv1a64_hex;
 use crate::util::platform::Platform;
@@ -203,6 +205,15 @@ pub fn launch_in(cfg: &RunConfig, ctx: &LaunchCtx, plugin_dir: &str) -> Result<L
     Ok(LaunchSpec { cwd: Word::lit(&base), env, path_prepend, program, args, files, on_exit: None })
 }
 
+/// `spec` with `agent` added to `CATALINA_OPTS` (catalina puts it on Tomcat's `java` line only).
+pub fn with_agent(mut spec: LaunchSpec, agent: &str) -> LaunchSpec {
+    match spec.env.iter_mut().find(|(k, _)| k == "CATALINA_OPTS") {
+        Some((_, opts)) => *opts = joined(vec![opts.clone(), Word::lit(agent)], " "),
+        None => spec.env.push(("CATALINA_OPTS".to_string(), Word::lit(agent))),
+    }
+    spec
+}
+
 /// `watch_launch` with the plugin directory given. The watcher runs in the folder the build runs
 /// in: the build root when set, the project with system Gradle, else (wrapper) the Gradle root the
 /// build's helper finds by walking up, found the same way by a watcher helper script.
@@ -337,6 +348,14 @@ impl Adapter for Tomcat {
     fn launch(&self, cfg: &RunConfig, ctx: &LaunchCtx) -> Result<LaunchSpec, String> {
         let dir = host::fs::plugin_dir().map_err(|e| format!("plugin directory: {e}"))?;
         launch_in(cfg, ctx, &dir)
+    }
+
+    fn debugger(&self, cfg: &RunConfig) -> Option<DebugKind> {
+        Some(DebugKind::Jvm { port: debug_port(cfg, 8000) })
+    }
+
+    fn debug_launch(&self, cfg: &RunConfig, ctx: &LaunchCtx) -> Option<Result<LaunchSpec, String>> {
+        Some(self.launch(cfg, ctx).map(|spec| with_agent(spec, &jdwp_agent(debug_port(cfg, 8000)))))
     }
 
     /// "Rebuild on save" (Gradle only): `gradle -t :<module>:classes :<module>:processResources` in

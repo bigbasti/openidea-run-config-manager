@@ -1,4 +1,4 @@
-// Form tests of the Tomcat type, plus the out-of-scope removals (download buttons, debug port).
+// Form tests of the Tomcat type, plus the out-of-scope removals (download buttons).
 import { describe, expect, test } from 'vitest';
 import { tomcatSchema } from './tomcat';
 import { schemaFor } from './index';
@@ -28,6 +28,7 @@ describe('tomcat form schema', () => {
       'typeOptions.httpsPort',
       'typeOptions.ajpPort',
       'typeOptions.jmxPort',
+      'typeOptions.debugPort',
       'typeOptions.buildProjectPath',
       'typeOptions.buildTool',
       'typeOptions.gradlePath',
@@ -45,9 +46,9 @@ describe('tomcat form schema', () => {
     expect(s.advanced.map(f => f.key)).toEqual(['envFiles', 'env', 'typeOptions.vmOptions', 'dependsOn', 'closeTerminalOnExit']);
   });
 
-  test('has no debug port field and no download action', () => {
+  test('has a debug port field and no download action', () => {
     const fields = all({});
-    expect(fields.map(f => f.key)).not.toContain('typeOptions.debugPort');
+    expect(fields.map(f => f.key)).toContain('typeOptions.debugPort');
     expect(fields.filter(f => f.action)).toEqual([]);
     const home = fields.find(f => f.key === 'typeOptions.tomcatHome')!;
     expect(home.help).not.toContain('cloud icon');

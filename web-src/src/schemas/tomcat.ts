@@ -1,7 +1,6 @@
 // Form of the Tomcat type: `getFormSchema` of the VS Code extension's
 // `src/adapters/tomcat/TomcatAdapter.ts`, copied verbatim except for the out-of-scope parts: the
-// Tomcat / JDK / Gradle / Maven download buttons (and the help sentence pointing at the Tomcat one)
-// and the debug port field (debugging is not part of this port).
+// Tomcat / JDK / Gradle / Maven download buttons (and the help sentence pointing at the Tomcat one).
 import type { FormSchema } from '../shared/formSchema';
 import { dependsOnField, envFilesField, closeTerminalOnExitField } from './sharedFields';
 import { jdkOption, readJdks } from './jdks';
@@ -102,6 +101,15 @@ export function tomcatSchema(context: Record<string, unknown>): FormSchema {
         max: 65535,
         help: 'Enables JMX remote by passing -Dcom.sun.management.jmxremote.port=<n>.',
         examples: ['1099'],
+      },
+      {
+        kind: 'number',
+        key: 'typeOptions.debugPort',
+        label: 'Debug port',
+        min: 1,
+        max: 65535,
+        help: 'JDWP port used when running in debug mode. Default 8000.',
+        examples: ['8000', '5005'],
       },
       // Deployment section.
       {

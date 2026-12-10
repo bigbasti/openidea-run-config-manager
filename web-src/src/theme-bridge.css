@@ -12,6 +12,7 @@
   --vscode-sideBar-background: var(--openidea-bg, transparent);
   --vscode-sideBarSectionHeader-foreground: var(--openidea-fg-strong, var(--openidea-fg, #cccccc));
   --vscode-list-hoverBackground: var(--openidea-bg-hover, rgba(128, 128, 128, 0.12));
+  --vscode-list-dropBackground: color-mix(in srgb, var(--openidea-focus-ring, #0078d4) 18%, transparent);
   --vscode-list-activeSelectionBackground: var(--openidea-bg-selected, rgba(0, 120, 212, 0.3));
   --vscode-list-inactiveSelectionBackground: var(--openidea-bg-selected, rgba(128, 128, 128, 0.2));
   --vscode-focusBorder: var(--openidea-focus-ring, #0078d4);

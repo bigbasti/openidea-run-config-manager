@@ -65,9 +65,11 @@ describe('spring-boot form schema', () => {
     expect(warn({ hasCustomLogback: true }, 'typeOptions.colorOutput')).toContain('custom logback');
   });
 
-  test('out of scope: no download buttons, no debug port, no debugger help', () => {
+  test('out of scope: no download buttons, no debugger help; the debug port is in every launch mode', () => {
     const fields = all({});
-    expect(fields.map(f => f.key)).not.toContain('typeOptions.debugPort');
+    const port = fields.find(f => f.key === 'typeOptions.debugPort')!;
+    expect(port.dependsOn).toBeUndefined();
+    expect(port.help).toContain('Default 5005');
     for (const f of fields) {
       const id = (f as any).action?.id;
       expect(id === undefined || id === 'recomputeClasspath').toBe(true);

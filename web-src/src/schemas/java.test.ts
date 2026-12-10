@@ -48,10 +48,10 @@ describe('java form schema', () => {
     expect(field({ buildTool: null }, 'typeOptions.launchMode').help).toContain('Detected build tool: maven.');
   });
 
-  test('download buttons and the debug port are out of scope', () => {
+  test('download buttons are out of scope; the debug port is there', () => {
     for (const f of fields({})) {
-      expect(f.key).not.toBe('typeOptions.debugPort');
       expect(f.action?.id ?? '').not.toMatch(/Download$/);
     }
+    expect(fields({}).map(f => f.key)).toContain('typeOptions.debugPort');
   });
 });

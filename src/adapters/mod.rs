@@ -3,7 +3,7 @@
 use openidea_plugin::Project;
 use serde_json::Value;
 
-use crate::launch::{LaunchCtx, LaunchSpec};
+use crate::launch::{DebugKind, LaunchCtx, LaunchSpec};
 use crate::model::RunConfig;
 
 pub mod custom_command;
@@ -56,6 +56,15 @@ pub trait Adapter: Sync {
     }
     fn launch(&self, cfg: &RunConfig, ctx: &LaunchCtx) -> Result<LaunchSpec, String>;
     fn watch_launch(&self, _cfg: &RunConfig, _ctx: &LaunchCtx) -> Option<LaunchSpec> {
+        None
+    }
+    /// The debugger of `cfg` (`supportsDebug` / `getDebugConfig` of the TS adapter); `None` hides Debug.
+    fn debugger(&self, _cfg: &RunConfig) -> Option<DebugKind> {
+        None
+    }
+    /// The launch of the script's debug branch (`prepareLaunch({ debug: true })`, see
+    /// [`crate::launch::DEBUG_ARG`]); `None` when the type has none (the main launch runs).
+    fn debug_launch(&self, _cfg: &RunConfig, _ctx: &LaunchCtx) -> Option<Result<LaunchSpec, String>> {
         None
     }
     /// `prepareLaunch` work that needs the machine (e.g. recomputing a classpath). Runs in `start`

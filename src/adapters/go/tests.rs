@@ -241,3 +241,27 @@ fn registered_for_go() {
     assert!(a.editor_actions().is_none());
     assert!(a.watch_launch(&cfg(json!({})), &ctx_for(Platform::Mac)).is_none());
 }
+
+#[test]
+fn debug_run_starts_headless_delve() {
+    use crate::launch::DebugKind;
+    let c = cfg_with(json!({"packagePath": "./cmd/server", "race": true}), json!({"vmArgs": "-tags dev", "programArgs": "--port 1"}));
+    let s = Go.debug_launch(&c, &ctx_for(Platform::Mac)).unwrap().unwrap();
+    assert_eq!(s.program, Word::lit("dlv"));
+    assert_eq!(
+        s.args,
+        lits(&["debug", "./cmd/server", "--headless", "--listen=127.0.0.1:2345", "--api-version=2", "--accept-multiclient", "--continue", "--build-flags=-race -tags dev", "--", "--port", "1"])
+    );
+    assert_eq!(s.path_prepend.last(), Some(&Word(vec![Seg::Env("HOME".into()), Seg::Lit("/go/bin".into())])));
+    assert_eq!(Go.debugger(&c), Some(DebugKind::Go { port: 2345 }));
+}
+
+#[test]
+fn debug_of_test_is_the_ides_and_build_has_none() {
+    let test = cfg(json!({"launchMode": "test"}));
+    assert!(Go.debugger(&test).is_some());
+    assert!(Go.debug_launch(&test, &ctx_for(Platform::Mac)).unwrap().is_err());
+    for mode in ["build", "install", "custom"] {
+        assert!(Go.debugger(&cfg(json!({"launchMode": mode}))).is_none(), "{mode}");
+    }
+}

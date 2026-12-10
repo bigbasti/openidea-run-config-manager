@@ -5,7 +5,7 @@ use openidea_plugin::{
     host,
 };
 
-use super::{LaunchCtx, LaunchSpec, PidFile, render_launch};
+use super::{LaunchCtx, LaunchSpec, PidFile, render_launch_with_debug};
 use crate::adapters;
 use crate::caps;
 use crate::envfile::parse_dotenv;
@@ -67,6 +67,19 @@ fn write_with(project: &Project, cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx,
     } else {
         adapter.launch(cfg, ctx)?
     };
+    // The debug branch; one that cannot be built is left out (a debug start reports its error).
+    let debug = if watch {
+        None
+    } else {
+        match adapter.debug_launch(cfg, ctx) {
+            Some(Ok(spec)) => Some(spec),
+            Some(Err(e)) => {
+                log(openidea_plugin::LogLevel::Info, &format!("debug launch of {} left out: {e}", cfg.id()));
+                None
+            }
+            None => None,
+        }
+    };
     let id = if watch { format!("{ide_id}.watch") } else { ide_id.to_string() };
     // The nonce of the configuration's run, so a listing rewrites the script a start wrote unchanged.
     let nonce = crate::runs::RunState::load(&ctx.root).get(cfg.id()).map(|r| r.launch_nonce.clone()).filter(|n| !n.is_empty());
@@ -74,7 +87,7 @@ fn write_with(project: &Project, cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx,
         Some(nonce) => Some(PidFile { path: pid_path(&ctx.root, &id).map_err(|e| e.to_string())?, nonce }),
         None => None,
     };
-    write_spec_with(project, cfg, &id, spec, cfg.name(), ctx, pid.as_ref())
+    write_with_debug(project, cfg, &id, spec, debug, cfg.name(), ctx, pid.as_ref())
 }
 
 /// Writes `spec` (with the env files and `env` of `cfg` in front of the spec's own env) as the
@@ -85,8 +98,15 @@ pub fn write_spec(project: &Project, cfg: &RunConfig, file_id: &str, spec: Launc
 }
 
 fn write_spec_with(project: &Project, cfg: &RunConfig, file_id: &str, spec: LaunchSpec, title: &str, ctx: &LaunchCtx, pid: Option<&PidFile>) -> Result<String, String> {
-    let spec = LaunchSpec { env: env_for(cfg, project, spec.env.clone()), ..spec };
-    let text = render_launch(&spec, title, ctx.platform, pid);
+    write_with_debug(project, cfg, file_id, spec, None, title, ctx, pid)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_with_debug(project: &Project, cfg: &RunConfig, file_id: &str, spec: LaunchSpec, debug: Option<LaunchSpec>, title: &str, ctx: &LaunchCtx, pid: Option<&PidFile>) -> Result<String, String> {
+    let with_env = |spec: LaunchSpec| LaunchSpec { env: env_for(cfg, project, spec.env.clone()), ..spec };
+    let spec = with_env(spec);
+    let debug = debug.map(with_env);
+    let text = render_launch_with_debug(&spec, debug.as_ref(), title, ctx.platform, pid);
     let path = script_path(&ctx.root, file_id, ctx.platform).map_err(|e| e.to_string())?;
     if ctx.platform.is_windows() {
         host::fs::write_bytes(&path, text.as_bytes())
@@ -112,7 +132,7 @@ fn ide_name(name: &str, suffix: &str) -> String {
     out
 }
 
-fn entry(id: &str, name: String, path: &str, p: Platform) -> PluginExecutionConfiguration {
+fn entry(id: &str, name: String, path: &str, p: Platform, debugger: Option<openidea_plugin::Debugger>) -> PluginExecutionConfiguration {
     PluginExecutionConfiguration {
         launch: PluginLaunchConfiguration {
             config: PluginRunConfiguration {
@@ -125,7 +145,7 @@ fn entry(id: &str, name: String, path: &str, p: Platform) -> PluginExecutionConf
                 framework: None,
             },
             env: Vec::new(),
-            debugger: None,
+            debugger,
         },
         output_mode: OutputMode::Pty,
     }
@@ -154,7 +174,10 @@ pub fn execution_list(project: &Project) -> Vec<PluginExecutionConfiguration> {
     for (cfg, (_, ide_id)) in configs.iter().zip(ids::ide_ids(&configs)) {
         let ctx = LaunchCtx { ide_id: ide_id.clone(), root: base.root.clone(), workspace_folder_name: base.workspace_folder_name.clone(), platform: base.platform };
         match write_with(project, cfg, &ide_id, &ctx, false) {
-            Ok(path) => out.push(entry(&ide_id, ide_name(cfg.name(), ""), &path, p)),
+            Ok(path) => {
+                let debugger = adapters::adapter(cfg.kind()).and_then(|a| a.debugger(cfg)).and_then(|k| k.debugger());
+                out.push(entry(&ide_id, ide_name(cfg.name(), ""), &path, p, debugger));
+            }
             Err(e) => {
                 log(openidea_plugin::LogLevel::Warn, &format!("configuration {} not launchable: {e}", cfg.id()));
                 continue;
@@ -164,7 +187,7 @@ pub fn execution_list(project: &Project) -> Vec<PluginExecutionConfiguration> {
         let has_watch = adapters::adapter(cfg.kind()).is_some_and(|a| a.watch_launch(cfg, &ctx).is_some());
         if has_watch {
             match write_with(project, cfg, &ide_id, &ctx, true) {
-                Ok(path) => out.push(entry(&watch_id, ide_name(cfg.name(), " (watch)"), &path, p)),
+                Ok(path) => out.push(entry(&watch_id, ide_name(cfg.name(), " (watch)"), &path, p, None)),
                 Err(e) => log(openidea_plugin::LogLevel::Warn, &format!("watch of {} skipped: {e}", cfg.id())),
             }
         }
@@ -177,7 +200,7 @@ pub fn execution_list(project: &Project) -> Vec<PluginExecutionConfiguration> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::launch::render_script;
+    use crate::launch::{render_launch, render_script};
     use crate::util::platform::set_for_test;
     use crate::util::shell::Seg;
     use openidea_plugin::mock::MockHost;

@@ -703,3 +703,38 @@ fn registered_for_spring_boot() {
     assert!(a.needs_folder_pick());
     assert!(a.editor_actions().is_some());
 }
+
+// ---- debug (`prepareLaunch({ debug: true })`) ----
+
+fn debug_on(c: &RunConfig) -> LaunchSpec {
+    let _h = MockHost::install();
+    SpringBoot.debug_launch(c, &ctx_for(Platform::Mac)).expect("a debug branch").unwrap()
+}
+
+#[test]
+fn debug_maven_puts_the_agent_into_jvm_arguments_after_the_vm_args() {
+    let c = cfg(json!({"vmArgs": "-Xmx1g", "typeOptions": {"debugPort": 8787}}));
+    let s = debug_on(&c);
+    let jvm = s.args.iter().find_map(|w| literal(w).and_then(|t| t.strip_prefix("-Dspring-boot.run.jvmArguments=").map(str::to_string)));
+    assert_eq!(jvm.as_deref(), Some("-Xmx1g -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:8787"));
+    assert!(env_of(&s, "MAVEN_OPTS").is_none() && env_of(&s, "JAVA_TOOL_OPTIONS").is_none(), "never on the Maven JVM");
+    let plain = launch(&cfg(json!({})));
+    assert!(!plain.args.iter().any(|w| literal(w).is_some_and(|t| t.contains("jdwp"))), "a plain run has no agent");
+}
+
+#[test]
+fn debug_gradle_writes_a_boot_run_init_script() {
+    let s = debug_on(&cfg(gradle(json!({}))));
+    let (path, text) = s.files.first().expect("the init script");
+    assert!(path.ends_with(&format!("-rcm-x.debug.gradle")), "{path}");
+    assert!(text.contains("it.name == 'bootRun'") && text.contains("suspend=n,address=127.0.0.1:5005"), "{text}");
+    assert_eq!(&s.args[..3], &[Word::lit("--init-script"), Word::lit(path), Word::lit("bootRun")]);
+}
+
+#[test]
+fn debug_java_main_puts_the_agent_first() {
+    let s = debug_on(&jm(json!({"vmArgs": "-Xmx1g"})));
+    assert_eq!(literal(&s.args[0]).unwrap(), "-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:5005");
+    assert_eq!(literal(&s.args[1]).unwrap(), "-Xmx1g");
+    assert_eq!(SpringBoot.debugger(&jm(json!({}))), Some(DebugKind::Jvm { port: 5005 }));
+}

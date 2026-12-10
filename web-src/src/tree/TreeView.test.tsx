@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { TreeView } from "./TreeView";
+import { dropFor, TreeView } from "./TreeView";
 import type { TreeModel, TreeNode } from "./types";
 
 let handlers: Array<(text: string) => void>;
@@ -105,6 +105,8 @@ describe("TreeView", () => {
       "Add Sub-folder or Configuration…",
       "Run All Sequentially",
       "Run All in Parallel",
+      "Debug All Sequentially",
+      "Debug All in Parallel",
       "Stop All",
       "Rename Group…",
       "Delete Group",
@@ -242,4 +244,116 @@ describe("TreeView", () => {
     expect(screen.queryByText("Other")).toBeNull();
     expect(screen.getByText("API")).toBeTruthy();
   });
+
+  it("debug_in_the_config_menu_and_a_debug_run_glyph", () => {
+    render(<TreeView />);
+    deliver(
+      model([
+        node({ key: "cfg:1", label: "API", icon: "spring-boot", actions: ["run", "debug", "edit", "clone", "delete"] }),
+        node({ key: "cfg:2", label: "Web", state: "running", debugging: true, description: "Debug", actions: ["restart", "stop", "edit", "clone", "delete"] }),
+      ]),
+    );
+    fireEvent.mouseEnter(row("API"));
+    expect(within(row("API")).getAllByRole("button").map((b) => b.getAttribute("title"))).toEqual(["Run", "Debug", "Edit", "Clone", "Delete"]);
+    fireEvent.contextMenu(row("API"), { clientX: 10, clientY: 10 });
+    const menu = screen.getByRole("menu");
+    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent).slice(0, 3)).toEqual(["Run", "Debug", "Run in Terminal"]);
+    fireEvent.click(within(menu).getByText("Debug"));
+    expect(sent()).toContainEqual({ cmd: "action", action: "debug", key: "cfg:1" });
+    expect(row("Web").querySelector("[data-glyph=debug]")?.className).toContain("tone-success");
+  });
 });
+
+describe("dropFor", () => {
+  const nodes = [
+    node({ key: "grp:A", kind: "group", label: "A", icon: "folder", children: true, actions: [] }),
+    node({ key: "grp:A/B", kind: "group", label: "B", icon: "folder", parent: "grp:A", children: true, actions: [] }),
+    node({ key: "cfg:1", label: "One", parent: "grp:A/B" }),
+    node({ key: "grp:C", kind: "group", label: "C", icon: "folder", children: true, actions: [] }),
+    node({ key: "cfg:2", label: "Two" }),
+    node({ key: "type:npm", kind: "type", label: "npm", icon: "npm", children: true, actions: [] }),
+  ];
+  const by = new Map(nodes.map((n) => [n.key, n]));
+  const n = (k: string) => by.get(k)!;
+
+  it("config_lands_before_a_config_into_a_folder_or_at_the_top_level", () => {
+    expect(dropFor(n("cfg:2"), n("cfg:1"), by)).toEqual({ key: "cfg:1", mode: "before" });
+    expect(dropFor(n("cfg:2"), n("grp:C"), by)).toEqual({ key: "grp:C", mode: "into" });
+    expect(dropFor(n("cfg:1"), n("type:npm"), by)).toEqual({ key: "type:npm", mode: "root" });
+    expect(dropFor(n("cfg:1"), null, by)).toEqual({ key: null, mode: "root" });
+    expect(dropFor(n("cfg:1"), n("cfg:1"), by)).toBeNull();
+  });
+
+  it("folder_nests_but_never_into_its_own_subtree", () => {
+    expect(dropFor(n("grp:C"), n("grp:A/B"), by)).toEqual({ key: "grp:A/B", mode: "into" });
+    expect(dropFor(n("grp:A"), n("grp:A/B"), by)).toBeNull();
+    expect(dropFor(n("grp:A"), n("cfg:1"), by)).toBeNull();
+    expect(dropFor(n("grp:A/B"), n("grp:A"), by)).toBeNull();
+    expect(dropFor(n("grp:A/B"), null, by)).toEqual({ key: null, mode: "root" });
+    expect(dropFor(n("grp:C"), null, by)).toBeNull();
+  });
+});
+
+describe("TreeView drag and drop", () => {
+  let under: Element | null;
+
+  beforeEach(() => {
+    install(true);
+    // jsdom has neither PointerEvent nor layout.
+    class FakePointerEvent extends MouseEvent {}
+    (window as unknown as { PointerEvent: typeof MouseEvent }).PointerEvent ??= FakePointerEvent;
+    under = null;
+    document.elementFromPoint = vi.fn(() => under);
+  });
+
+  const pointer = (type: string, x: number, y: number) => act(() => void window.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y })));
+
+  function dragRow(label: string, onto: Element | null, end = true) {
+    fireEvent.pointerDown(row(label), { button: 0, clientX: 5, clientY: 5 });
+    under = onto;
+    pointer("pointermove", 5, 40);
+    if (end) pointer("pointerup", 5, 40);
+  }
+
+  it("dropping_a_config_on_a_config_posts_the_drop_and_swallows_the_click", () => {
+    render(<TreeView />);
+    deliver(sample);
+    dragRow("Web", row("API"), false);
+    expect(row("API").className).toContain("drop-before");
+    expect(document.querySelector('[data-key="cfg:2"]')?.className).toContain("dragged");
+    expect(screen.getByText("Web", { selector: ".drag-ghost" })).toBeTruthy();
+    pointer("pointerup", 5, 40);
+    fireEvent.click(row("Web"));
+    expect(sent()).toContainEqual({ cmd: "drop", source: "cfg:2", target: "cfg:1" });
+    expect(row("Web").getAttribute("aria-selected")).toBe("false");
+    expect(document.querySelector(".drag-ghost")).toBeNull();
+  });
+
+  it("dropping_on_empty_space_moves_to_the_top_level_and_outside_cancels", () => {
+    render(<TreeView />);
+    deliver(sample);
+    dragRow("API", screen.getByRole("tree"), false);
+    expect(screen.getByRole("tree").className).toContain("drop-root");
+    pointer("pointerup", 5, 40);
+    expect(sent()).toContainEqual({ cmd: "drop", source: "cfg:1", target: null });
+    dragRow("API", document.body);
+    expect(sent().filter((m) => (m as { cmd: string }).cmd === "drop")).toHaveLength(1);
+  });
+
+  it("a_small_move_is_a_click_and_escape_cancels_a_drag", () => {
+    render(<TreeView />);
+    deliver(sample);
+    fireEvent.pointerDown(row("Backend"), { button: 0, clientX: 5, clientY: 5 });
+    pointer("pointermove", 6, 6);
+    pointer("pointerup", 6, 6);
+    fireEvent.click(row("Backend"));
+    expect(sent()).toContainEqual({ cmd: "toggle", key: "grp:Backend", expanded: false });
+    deliver(sample);
+    dragRow("API", row("Web"), false);
+    act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    pointer("pointerup", 5, 40);
+    expect(sent().some((m) => (m as { cmd: string }).cmd === "drop")).toBe(false);
+    expect(row("Web").className).not.toContain("drop-before");
+  });
+});
+

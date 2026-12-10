@@ -1137,3 +1137,93 @@ fn ready_schedules_the_reattach_check_without_probing() {
     assert!(host.timers().contains_key(crate::runs::reattach::CHECK_TIMER), "{:?}", host.timers());
     assert_eq!(RunState::load(ROOT).get("a").unwrap().phase, RunPhase::Detached, "checked later, by the timer");
 }
+
+// ---- drag and drop (`handleDrop` of the VS Code tree provider) ----
+
+fn stored(project: &Project) -> Vec<(String, Option<String>)> {
+    let text = project.read_file(".vscode/run.json").unwrap();
+    RunFile::parse(&text).unwrap().configs().0.iter().map(|c| (c.id().to_string(), c.group().map(str::to_string))).collect()
+}
+
+fn order(v: &[(&str, Option<&str>)]) -> Vec<(String, Option<String>)> {
+    v.iter().map(|(i, g)| (i.to_string(), g.map(str::to_string))).collect()
+}
+
+#[test]
+fn dropping_a_config_on_a_config_inserts_it_before_in_its_folder() {
+    let (host, project) = setup(vec![cc("a", None), cc("b", Some("X")), cc("c", Some("X"))]);
+    send(&host, json!({"cmd":"drop","source":"cfg:a","target":"cfg:c"}));
+    assert_eq!(stored(&project), order(&[("b", Some("X")), ("a", Some("X")), ("c", Some("X"))]));
+    assert!(keys(&last_tree(&host)).contains(&"cfg:a".to_string()), "the tree is posted again");
+}
+
+#[test]
+fn dropping_a_config_on_a_folder_bucket_dep_or_empty_space() {
+    let (host, project) = setup(vec![cc("a", None), cc("b", Some("X")), cc("c", None)]);
+    send(&host, json!({"cmd":"drop","source":"cfg:a","target":"grp:X"}));
+    assert_eq!(stored(&project), order(&[("b", Some("X")), ("c", None), ("a", Some("X"))]));
+    send(&host, json!({"cmd":"drop","source":"cfg:a","target":null}));
+    assert_eq!(stored(&project), order(&[("b", Some("X")), ("c", None), ("a", None)]));
+    send(&host, json!({"cmd":"drop","source":"cfg:b","target":"type:custom-command"}));
+    assert_eq!(stored(&project), order(&[("c", None), ("a", None), ("b", None)]));
+    send(&host, json!({"cmd":"drop","source":"cfg:c","target":"dep:a:0"}));
+    assert_eq!(stored(&project), order(&[("a", None), ("b", None), ("c", None)]), "a dependency row is not its configuration");
+}
+
+#[test]
+fn dropping_a_config_on_itself_writes_nothing() {
+    let (host, project) = setup(vec![cc("a", Some("X")), cc("b", None)]);
+    let before = project.read_file(".vscode/run.json").unwrap();
+    send(&host, json!({"cmd":"drop","source":"cfg:a","target":"cfg:a"}));
+    assert_eq!(project.read_file(".vscode/run.json").unwrap(), before);
+}
+
+#[test]
+fn dropping_a_folder_nests_it_or_moves_it_to_the_top_level() {
+    let (host, project) = setup(vec![cc("a", Some("API")), cc("b", Some("Backend"))]);
+    send(&host, json!({"cmd":"drop","source":"grp:API","target":"grp:Backend"}));
+    assert_eq!(stored(&project), order(&[("a", Some("Backend/API")), ("b", Some("Backend"))]));
+    assert!(keys(&last_tree(&host)).contains(&"grp:Backend/API".to_string()));
+    send(&host, json!({"cmd":"drop","source":"grp:Backend/API","target":"cfg:b"}));
+    assert_eq!(stored(&project), order(&[("a", Some("API")), ("b", Some("Backend"))]));
+}
+
+#[test]
+fn dropping_a_folder_into_its_own_subtree_is_an_error() {
+    let (host, project) = setup(vec![cc("a", Some("A/B"))]);
+    send(&host, json!({"cmd":"drop","source":"grp:A","target":"grp:A/B"}));
+    assert_eq!(stored(&project), order(&[("a", Some("A/B"))]));
+    let n = host.notifications();
+    assert!(n.last().is_some_and(|n| n.body.contains("Move folder failed") && n.body.contains("descendants")), "{n:?}");
+}
+
+// ---- debug ----
+
+#[test]
+fn debuggable_rows_get_a_debug_action() {
+    let npm = json!({"id":"n","name":"Web","type":"npm","projectPath":"","workspaceFolder":"p","env":{},"programArgs":"","vmArgs":"",
+        "typeOptions":{"scriptName":"dev","packageManager":"npm","nodePath":""}});
+    let (host, _project) = setup(vec![npm, cc("c", None)]);
+    send(&host, json!({"cmd":"ready"}));
+    let m = last_tree(&host);
+    assert_eq!(node(&m, "cfg:n")["actions"], json!(["run", "debug", "edit", "clone", "delete"]));
+    assert_eq!(node(&m, "cfg:c")["actions"], json!(["run", "edit", "clone", "delete"]));
+}
+
+#[test]
+fn a_debug_run_is_marked_and_the_action_starts_it() {
+    let npm = json!({"id":"n","name":"Web","type":"npm","projectPath":"","workspaceFolder":"p","env":{},"programArgs":"","vmArgs":"",
+        "typeOptions":{"scriptName":"dev","packageManager":"npm","nodePath":""}});
+    let (host, project) = setup(vec![npm]);
+    host.set_execution_configurations(crate::launch::scripts::execution_list(&project));
+    send(&host, json!({"cmd":"action","action":"debug","key":"cfg:n"}));
+    let runs = host.configuration_run_options();
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].3.debug);
+    let mut st = RunState::load(ROOT);
+    st.get_mut("n").unwrap().phase = RunPhase::Running;
+    st.save();
+    crate::view::tree::push_tree(&project);
+    let row = node(&last_tree(&host), "cfg:n");
+    assert_eq!((row["debugging"].clone(), row["description"].clone()), (json!(true), json!("Debug")));
+}

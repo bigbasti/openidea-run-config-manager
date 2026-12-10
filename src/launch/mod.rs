@@ -29,6 +29,84 @@ pub struct LaunchSpec {
     pub on_exit: Option<(Word, Vec<Word>)>,
 }
 
+/// The argument the tree's Debug button appends to the launch script: it runs the script's debug
+/// branch, in which the debuggee listens on its debug port without suspending (JDWP, debugpy,
+/// Delve headless) for the user to attach to. The host attaches no debugger to a run a plugin
+/// starts (OpenIDEA 0.1.59 refuses `attach-child` there), except js-debug for npm.
+pub const DEBUG_ARG: &str = "--rcm-debug";
+
+/// The debugger of a configuration type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DebugKind {
+    /// npm: js-debug starts the launch script and attaches to every Node process it starts (the
+    /// VS Code `pwa-node` launch of `npm run <script>`). The tree's Debug button starts it too.
+    Node,
+    /// The JVM types: JDWP on `port`, on the application JVM only. The IDE's own Debug cannot
+    /// debug them: OpenIDEA 0.1.59 runs a `java` launch debugger only for its own Java
+    /// configurations, and an `attach-child` run gives the script no sign that it is debugged.
+    Jvm { port: u16 },
+    /// Python: `-m debugpy --listen 127.0.0.1:<port>`; the IDE's Debug attaches to the first
+    /// Python process of a plain run.
+    Python { port: u16 },
+    /// Go `run`: `dlv debug --headless` on `port`; the IDE's Debug attaches Delve to the binary
+    /// `go run` / `go test` builds (its path contains `go-build`).
+    Go { port: u16 },
+}
+
+impl DebugKind {
+    /// The debugger the IDE's own Debug action uses for the configuration (`None`: it has none).
+    pub fn debugger(self) -> Option<openidea_plugin::Debugger> {
+        use openidea_plugin::Debugger;
+        match self {
+            DebugKind::Node => Some(Debugger::Launch { language: "javascript".into() }),
+            DebugKind::Jvm { .. } => None,
+            DebugKind::Python { .. } => Some(Debugger::AttachChild { kind: "python".into(), command_contains: None }),
+            DebugKind::Go { .. } => Some(Debugger::AttachChild { kind: "go".into(), command_contains: Some("go-build".into()) }),
+        }
+    }
+
+    /// Whether the tree's Debug button runs the debug branch of the script ([`DEBUG_ARG`]; all
+    /// but npm, which the host debugs itself).
+    pub fn listens(self) -> bool {
+        !matches!(self, DebugKind::Node)
+    }
+}
+
+/// The JDWP agent of a debug launch: listening on loopback `port`, not suspending (as the VS Code
+/// extension's attach flow, which bound `*:<port>`).
+pub fn jdwp_agent(port: u16) -> String {
+    format!("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:{port}")
+}
+
+/// A `debugPort` type option, or `default` when it is missing or out of range.
+pub fn debug_port(cfg: &crate::model::RunConfig, default: u16) -> u16 {
+    cfg.opt("debugPort").and_then(serde_json::Value::as_u64).and_then(|p| u16::try_from(p).ok()).filter(|p| *p > 0).unwrap_or(default)
+}
+
+/// A helper file of a launch next to its script: `<plugin_dir>/launch-<fnv(root)>-<ide_id><suffix>`.
+pub fn side_file(ctx: &LaunchCtx, suffix: &str) -> Result<String, String> {
+    let dir = openidea_plugin::host::fs::plugin_dir().map_err(|e| e.to_string())?;
+    let sep = if dir.contains('\\') { '\\' } else { '/' };
+    Ok(format!("{dir}{sep}launch-{}-{}{suffix}", crate::util::hash::fnv1a64_hex(&ctx.root), ctx.ide_id))
+}
+
+/// A Gradle init script that gives `agent` to the JVM of the tasks `select` matches (a Groovy
+/// expression over `it`, e.g. `it.name == 'bootRun'`), so the daemon stays a plain JVM.
+pub fn gradle_agent_init_script(select: &str, agent: &str) -> String {
+    let quoted = agent.replace('\\', "\\\\").replace('\'', "\\'");
+    [
+        "allprojects {".to_string(),
+        "  afterEvaluate {".to_string(),
+        format!("    tasks.matching {{ {select} }}.configureEach {{"),
+        format!("      jvmArgs '{quoted}'"),
+        "    }".to_string(),
+        "  }".to_string(),
+        "}".to_string(),
+        String::new(),
+    ]
+    .join("\n")
+}
+
 fn valid_env_name(n: &str) -> bool {
     let mut cs = n.chars();
     matches!(cs.next(), Some(c) if c.is_ascii_alphabetic() || c == '_') && cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -74,14 +152,46 @@ pub fn render_script(spec: &LaunchSpec, title: &str, p: Platform) -> String {
 
 /// [`render_script`] that also writes the run's [`PidFile`].
 pub fn render_launch(spec: &LaunchSpec, title: &str, p: Platform, pid: Option<&PidFile>) -> String {
+    render_launch_with_debug(spec, None, title, p, pid)
+}
+
+/// [`render_launch`] with a debug branch in front of the main launch: it runs when the script's
+/// first argument is [`DEBUG_ARG`] and ends the script (`exec` / `exit`), so the main launch runs
+/// only without it.
+pub fn render_launch_with_debug(spec: &LaunchSpec, debug: Option<&LaunchSpec>, title: &str, p: Platform, pid: Option<&PidFile>) -> String {
     let title: String = title.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    let env: Vec<&(String, Word)> = spec.env.iter().filter(|(k, _)| valid_env_name(k)).collect();
     let mut out: Vec<String> = Vec::new();
-    let main = command_line(&spec.program, &spec.args, p);
-    let exit = spec.on_exit.as_ref().map(|(prog, args)| command_line(prog, args, p));
     if p.is_windows() {
         out.push(format!("\u{feff}# {title}"));
         out.push("$PSNativeCommandArgumentPassing = 'Legacy'".into());
+        if let Some(debug) = debug {
+            out.push(format!("if ($args.Count -gt 0 -and $args[0] -eq '{DEBUG_ARG}') {{"));
+            out.extend(body(debug, p, pid));
+            out.push("}".into());
+        }
+    } else {
+        out.push("#!/bin/sh".into());
+        out.push(format!("# {title}"));
+        if let Some(debug) = debug {
+            out.push(format!("if [ \"${{1:-}}\" = '{DEBUG_ARG}' ]; then"));
+            out.extend(body(debug, p, pid));
+            out.push("fi".into());
+        }
+    }
+    out.extend(body(spec, p, pid));
+    let mut text = out.join("\n");
+    text.push('\n');
+    text.retain(|c| c != '\0');
+    text
+}
+
+/// The lines of one launch: helper files, directory, environment, pid file, program.
+fn body(spec: &LaunchSpec, p: Platform, pid: Option<&PidFile>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let env: Vec<&(String, Word)> = spec.env.iter().filter(|(k, _)| valid_env_name(k)).collect();
+    let main = command_line(&spec.program, &spec.args, p);
+    let exit = spec.on_exit.as_ref().map(|(prog, args)| command_line(prog, args, p));
+    if p.is_windows() {
         for (path, content) in &spec.files {
             let dir = path.rsplit_once(['/', '\\']).map_or(".", |(d, _)| d);
             out.push(format!("New-Item -ItemType Directory -Force -Path {} | Out-Null", Word::lit(dir).render(p)));
@@ -123,8 +233,6 @@ pub fn render_launch(spec: &LaunchSpec, title: &str, p: Platform, pid: Option<&P
             }
         }
     } else {
-        out.push("#!/bin/sh".into());
-        out.push(format!("# {title}"));
         for (path, content) in &spec.files {
             let dir = path.rsplit_once('/').map_or(".", |(d, _)| if d.is_empty() { "/" } else { d });
             out.push(format!("mkdir -p {} || exit 1", Word::lit(dir).render(p)));
@@ -161,8 +269,8 @@ pub fn render_launch(spec: &LaunchSpec, title: &str, p: Platform, pid: Option<&P
             }
         }
     }
-    let mut text = out.join("\n");
-    text.push('\n');
-    text.retain(|c| c != '\0');
-    text
+    out
 }
+
+#[cfg(test)]
+mod debug_tests;

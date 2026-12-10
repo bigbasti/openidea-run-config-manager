@@ -1535,6 +1535,18 @@ Use this for ad-hoc invocations that don't fit the standard main-class / program
       "min": 1,
     },
     {
+      "examples": [
+        "5005",
+        "5006",
+      ],
+      "help": "JDWP port used when running in debug mode. Default 5005.",
+      "key": "typeOptions.debugPort",
+      "kind": "number",
+      "label": "Debug port",
+      "max": 65535,
+      "min": 1,
+    },
+    {
       "help": "Sets \`FORCE_COLOR=1\` / \`CLICOLOR_FORCE=1\` so libraries that auto-detect TTY don't strip ANSI codes in the integrated terminal.",
       "inlineLabel": true,
       "key": "typeOptions.colorOutput",
@@ -2503,6 +2515,18 @@ Useful for diagnosing crashes — the typical case where stopping a config blank
       "min": 1,
     },
     {
+      "examples": [
+        "5005",
+        "5006",
+      ],
+      "help": "JDWP port. Debug starts Quarkus dev mode with -Ddebug=<port>. Default 5005.",
+      "key": "typeOptions.debugPort",
+      "kind": "number",
+      "label": "Debug port",
+      "max": 65535,
+      "min": 1,
+    },
+    {
       "help": "Sets \`FORCE_COLOR=1\` and \`CLICOLOR_FORCE=1\` so libraries that auto-detect TTY don't strip ANSI codes.
 
 Quarkus's console usually gets colors right on its own, but the integrated terminal can confuse its detection.",
@@ -2858,6 +2882,18 @@ Use this when your project picks up new dependencies frequently — without it, 
       "min": 1,
     },
     {
+      "examples": [
+        "5005",
+        "5006",
+      ],
+      "help": "JDWP port the application JVM listens on when started with Debug (attach a Remote JVM Debug configuration to it). Default 5005.",
+      "key": "typeOptions.debugPort",
+      "kind": "number",
+      "label": "Debug port",
+      "max": 65535,
+      "min": 1,
+    },
+    {
       "dependsOn": {
         "equals": [
           "gradle",
@@ -3075,6 +3111,18 @@ Auto-detected from \`CATALINA_HOME\` / \`TOMCAT_HOME\` / \`/opt/apache-tomcat-*\
       "key": "typeOptions.jmxPort",
       "kind": "number",
       "label": "JMX port (optional)",
+      "max": 65535,
+      "min": 1,
+    },
+    {
+      "examples": [
+        "8000",
+        "5005",
+      ],
+      "help": "JDWP port used when running in debug mode. Default 8000.",
+      "key": "typeOptions.debugPort",
+      "kind": "number",
+      "label": "Debug port",
       "max": 65535,
       "min": 1,
     },
