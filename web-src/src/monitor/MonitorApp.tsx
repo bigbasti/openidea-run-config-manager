@@ -4,7 +4,7 @@
  */
 import { useEffect, useState } from "react";
 
-import { getVsCodeApi } from "./monitorApi";
+import { attachView, getVsCodeApi } from "./monitorApi";
 import { MonitorView } from "./MonitorView";
 
 export interface MonitoredRun {
@@ -51,6 +51,10 @@ export function MonitorApp() {
     getVsCodeApi().postMessage({ cmd: "ready" });
     return () => window.removeEventListener("message", handler);
   }, []);
+
+  // After the view's own effects (children first): it listens, so what came before it is replayed.
+  const shown = runs && runs.length > 0 ? (runs.find((r) => r.configId === selected) ?? runs[0]!).configId : null;
+  useEffect(() => (shown === null ? undefined : attachView(shown)), [shown]);
 
   if (runs === null) return <div className="monitor-empty">Loading…</div>;
   if (runs.length === 0) {

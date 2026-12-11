@@ -57,4 +57,20 @@ describe("MonitorApp", () => {
     expect(screen.getByText("No JMX connection on port 41000 yet.")).toBeTruthy();
     expect(container.querySelector(".monitor-bar b")?.textContent).toBe("Api");
   });
+
+  it("keeps_the_history_that_arrives_before_the_view_listens", () => {
+    render(<MonitorApp />);
+    const t = Date.now();
+    const tick = { type: "metrics", t, heapUsed: 300 * 1024 * 1024, heapCommitted: 512 * 1024 * 1024, heapMax: 512 * 1024 * 1024, nonHeapUsed: 0, cpuLoad: 0.25, threadCount: 23, gcCount: 0, gcTime: 0 };
+    // As the plugin answers `ready`: the list and the stored history back to back, before React
+    // has mounted the run's view.
+    act(() =>
+      handlers.forEach((h) => {
+        h(JSON.stringify({ cmd: "monitor.list", root: "/p", runs: [runs[0]], selected: "a" }));
+        h(JSON.stringify({ cmd: "batch", root: "/p", messages: [{ cmd: "monitor.tick", configId: "a", metrics: tick, startTime: t - 1000 }] }));
+      }),
+    );
+    expect(screen.queryByText("No data yet")).toBeNull();
+    expect(screen.getAllByText("300 MB").length).toBeGreaterThan(0);
+  });
 });

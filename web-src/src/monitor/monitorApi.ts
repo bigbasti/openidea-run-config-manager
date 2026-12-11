@@ -3,6 +3,10 @@
  * bridge: `postMessage` sends JSON text to the plugin; the plugin's `batch` messages are unpacked
  * into window `message` events, as VS Code delivers them. Messages of another project's window are
  * dropped (`root`, learnt from the first `monitor.list`).
+ *
+ * The plugin posts a run's stored history right after `monitor.list`, before React has mounted that
+ * run's view, so messages of a run whose view isn't listening yet are kept and replayed when it is
+ * (`attachView`, called by `MonitorApp` once the view's effects ran).
  */
 import { onMessage, post } from "../bridge/openidea";
 
@@ -14,6 +18,37 @@ export interface VsCodeApi {
 
 let api: VsCodeApi | undefined;
 let root: string | null = null;
+/** The run whose view listens, and the messages of other runs, kept for their view. */
+let listening: string | null = null;
+let pending = new Map<string, unknown[]>();
+const PENDING_CAP = 2000;
+
+function dispatch(data: unknown): void {
+  window.dispatchEvent(new MessageEvent("message", { data }));
+}
+
+function keep(data: unknown): void {
+  const id = (data as { configId?: unknown } | null)?.configId;
+  if (typeof id !== "string" || id === listening) return;
+  const list = pending.get(id) ?? [];
+  list.push(data);
+  if (list.length > PENDING_CAP) list.shift();
+  pending.set(id, list);
+}
+
+/**
+ * The view of `configId` listens now: replays what arrived for it before. Messages kept for other
+ * runs go (the plugin sends a run's history again when it is selected).
+ */
+export function attachView(configId: string): () => void {
+  listening = configId;
+  const replay = pending.get(configId) ?? [];
+  pending = new Map();
+  for (const data of replay) dispatch(data);
+  return () => {
+    if (listening === configId) listening = null;
+  };
+}
 
 export function getVsCodeApi(): VsCodeApi {
   if (!api) {
@@ -30,11 +65,14 @@ export function getVsCodeApi(): VsCodeApi {
       if (msg.cmd === "monitor.list") {
         if (root === null && from !== null) root = from;
         if (from !== root) return;
-        window.dispatchEvent(new MessageEvent("message", { data: msg }));
+        dispatch(msg);
         return;
       }
       if (msg.cmd !== "batch" || (root !== null && from !== root) || !Array.isArray(msg.messages)) return;
-      for (const data of msg.messages) window.dispatchEvent(new MessageEvent("message", { data }));
+      for (const data of msg.messages) {
+        keep(data);
+        dispatch(data);
+      }
     });
   }
   return api;
@@ -44,4 +82,6 @@ export function getVsCodeApi(): VsCodeApi {
 export function resetMonitorApiForTest(): void {
   api = undefined;
   root = null;
+  listening = null;
+  pending = new Map();
 }
