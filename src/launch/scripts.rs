@@ -72,9 +72,10 @@ fn write_with(project: &Project, cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx,
     // its error). The variant comes from the run record, so a listing during a monitored run
     // writes the same script the start wrote.
     let record = crate::runs::RunState::load(&ctx.root).get(cfg.id()).cloned();
-    let variant = match record.as_ref().and_then(|r| r.monitor_port.map(|p| (r.debug, p))) {
-        Some((debug, port)) => Variant::monitor(debug, port),
-        None => Variant::DEBUG,
+    let variant = match record.as_ref() {
+        Some(r) if r.monitor_port.is_some() => Variant::monitor(r.debug, r.monitor_port.unwrap_or_default()),
+        Some(r) if r.net_port.is_some() => Variant::network(r.debug, r.net_port.unwrap_or_default()),
+        _ => Variant::DEBUG,
     };
     let debug = if watch {
         None

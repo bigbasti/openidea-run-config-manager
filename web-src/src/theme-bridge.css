@@ -35,6 +35,10 @@
   --vscode-charts-orange: color-mix(in srgb, var(--openidea-warning, #cca700) 70%, var(--openidea-danger, #f14c4c));
   --vscode-charts-purple: color-mix(in srgb, var(--openidea-info, #3794ff) 50%, var(--openidea-danger, #f14c4c));
 
+  /* network view (web-src/src/network) */
+  --vscode-badge-background: var(--openidea-accent, #0078d4);
+  --vscode-badge-foreground: var(--openidea-fg-on-accent, #ffffff);
+
   /* monitor view (web-src/src/monitor) */
   --vscode-editorWidget-border: var(--openidea-border, #454545);
   --vscode-editorGroupHeader-tabsBackground: var(--openidea-bg-elevated, #252526);

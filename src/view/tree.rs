@@ -298,15 +298,22 @@ impl Builder<'_> {
         // Run with Monitoring: the live heap / CPU of the last tick follows the row's description.
         let root = self.project.root().unwrap_or_default();
         let monitored = active && rec.is_some_and(|r| r.monitor_port.is_some());
+        let net_monitored = active && rec.is_some_and(|r| r.net_port.is_some());
         let mut description =
             if debugging && rec.is_some_and(|r| r.phase == RunPhase::Running) { Some("Debug".to_string()) } else { rec.and_then(row_description) };
-        if monitored {
-            if let Some(sum) = crate::monitor::summary(&root, cfg.id()) {
-                description = Some(match description {
-                    Some(d) => format!("{d}  {sum}"),
-                    None => sum,
-                });
-            }
+        let sum = if monitored {
+            crate::monitor::summary(&root, cfg.id())
+        } else if net_monitored {
+            // Run with Network Monitor: `⇅ N req, M err`.
+            crate::netmon::summary(&root, cfg.id())
+        } else {
+            None
+        };
+        if let Some(sum) = sum {
+            description = Some(match description {
+                Some(d) => format!("{d}  {sum}"),
+                None => sum,
+            });
         }
         self.push(Row {
             key: &key,
@@ -341,6 +348,12 @@ impl Builder<'_> {
             }
             if monitored {
                 m.insert("monitored".into(), json!(true));
+            }
+            if !active && !queued && net_monitorable(cfg) {
+                m.insert("netMonitorable".into(), json!(true));
+            }
+            if net_monitored {
+                m.insert("netMonitored".into(), json!(true));
             }
         }
         let mut seen = HashSet::from([cfg.id().to_string()]);
@@ -470,6 +483,11 @@ impl Builder<'_> {
 /// The configuration can run with monitoring (a JVM type).
 fn monitorable(cfg: &RunConfig) -> bool {
     crate::adapters::adapter(cfg.kind()).is_some_and(|a| a.monitorable(cfg))
+}
+
+/// The configuration can run with the network monitor (Spring Boot).
+fn net_monitorable(cfg: &RunConfig) -> bool {
+    crate::adapters::adapter(cfg.kind()).is_some_and(|a| a.net_monitorable(cfg))
 }
 
 /// The configuration has a debugger (the Debug button and menu entries).

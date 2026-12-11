@@ -20,6 +20,7 @@ export default defineConfig({
         editor: path.resolve(import.meta.dirname, "editor.html"),
         ports: path.resolve(import.meta.dirname, "ports.html"),
         monitor: path.resolve(import.meta.dirname, "monitor.html"),
+        network: path.resolve(import.meta.dirname, "network.html"),
       },
     },
   },

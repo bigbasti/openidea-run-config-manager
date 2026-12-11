@@ -90,6 +90,36 @@ level can be changed) and the class histogram. It also has **Save Heap Dump**, w
 run starts; **Open Monitor View** on a running row brings it back. The row shows the live heap and
 CPU (`256 MB  12.5%`). Restart monitors again. When the run ends, the agent stops.
 
+### Network monitor
+
+**Run with Network Monitor** and **Debug with Network Monitor** (right-click a Spring Boot
+configuration) start it with the network agent of the VS Code extension (`rcm-network-agent.jar`,
+Java 8+, source in `network-agent/`) in the application JVM:
+`-javaagent:<jar>=port=<port>,id=<configuration id>,mask=1`. It takes the same way as the debug
+agent: `-Dspring-boot.run.jvmArguments` (Maven; quoted for Plexus when the jar's path has a space),
+the `bootRun` init script (Gradle) or the `java` command line, never `MAVEN_OPTS` or
+`JAVA_TOOL_OPTIONS`. It is never combined with JMX monitoring, and with dependencies only the
+configuration itself gets it. Restart keeps it.
+
+The agent records what the app serves (servlet javax / jakarta, WebFlux) and the calls it makes
+(RestTemplate / RestClient, WebClient, Apache HttpClient 4 / 5, OkHttp, the JDK HttpClient,
+HttpURLConnection): method, URL, headers, text bodies up to 256 KiB, status, timing and the
+configured timeouts, plus the Spring network settings. Secrets in headers, query strings and forms
+are masked in the agent (`mask=1`, always on; JSON bodies are not redacted).
+
+The agent sends its records to a loopback port. VS Code listens there itself; a plugin cannot, so
+the plugin starts a small relay (`rcm-net-relay.jar`, source in `net-relay/`) with the
+configuration's JDK. It listens on `127.0.0.1:<port>` and passes each line to the plugin, which
+binds the connection whose `hello` names the configuration and closes any other. The plugin keeps
+the newest 1000 exchanges and 32 MiB of body text per run (older bodies lose their text first).
+The agent reconnects by itself, so a relay that died, or a plugin reload, costs no data beyond the
+agent's queue.
+
+The **Network** tool window (bottom) shows the VS Code panel: the request list with filters, sort
+and a waterfall, the details (headers, payload, response, timing, timeouts), the Spring network
+configuration, Pause, Clear, **Export HAR** (written through `sh` / PowerShell to the file you pick),
+**Copy as cURL** and **Open in editor** (a read-only tab). The row shows `⇅ N req, M err`.
+
 ### Blocking ports
 
 **Find Blocking Ports** (the plug button of the title toolbar, or Find Action › "Run Configurations:
@@ -150,6 +180,7 @@ Optional (the plugin works with reduced detection when denied):
 | `process:sh` / `process:powershell` | Runs your configurations and probes installed tools (macOS/Linux resp. Windows). Without it nothing can be started from the tree. |
 | `run.output` | Shows run output in the tree and detects readiness / failure patterns. |
 | `build.read` | Lists installed JDKs, Maven and Gradle for the editor. |
+| `clipboard` | Network monitor: Copy as cURL, Copy URL, copy a body. |
 
 There is no `ide.commands`: a plugin-triggered IDE reload deadlocks the host, so the plugin cannot
 make the IDE reload its run configurations itself (see [Known limitations](#known-limitations)).
@@ -243,7 +274,7 @@ Nothing of this is written to the plugin log. Uninstalling the plugin removes it
 ## Out of scope
 
 Monitoring of npm runs (its Node agent reports to a TCP server in the extension, which a plugin
-cannot open), the network monitor, MCP, the JDK / Maven / Gradle / Node / Tomcat download dialogs and
+cannot open), MCP, the JDK / Maven / Gradle / Node / Tomcat download dialogs and
 the build-tool proxy settings panel are not ported.
 
 ## Development

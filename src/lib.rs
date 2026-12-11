@@ -14,6 +14,7 @@ pub mod runs;
 pub mod scanner;
 pub mod model;
 pub mod monitor;
+pub mod netmon;
 pub mod ports;
 pub mod probe;
 pub mod proc;
@@ -32,6 +33,7 @@ impl Plugin for Main {
         caps::set(&ctx.capabilities);
         runs::on_activate();
         monitor::on_activate();
+        netmon::on_activate();
         if let Err(e) = host::subscribe_paths("files-changed", &[".vscode/run.json"]) {
             host::log(LogLevel::Warn, &format!("subscribe run.json changes: {e}"));
         }
@@ -48,6 +50,7 @@ impl Plugin for Main {
             match e {
                 Event::Timer(id) if id == editor::SLOW_TIMER => editor::on_timer(),
                 Event::Timer(id) if id == monitor::POLL_TIMER => monitor::on_timer(),
+                Event::Timer(id) if id == netmon::POLL_TIMER => netmon::on_timer(),
                 Event::FilesChanged(batch) => match batch.project.clone().or_else(|| ctx.project().and_then(|p| p.root().ok())) {
                     Some(root) => changed_files.push(root),
                     None => all_changed = true,
@@ -91,6 +94,9 @@ impl Views for Main {
         if view == monitor::view::VIEW {
             return Ok(View::message("The Monitor is shown by the plugin's page."));
         }
+        if view == netmon::view::VIEW {
+            return Ok(View::message("The Network Monitor is shown by the plugin's page."));
+        }
         if view != view::VIEW {
             return Err(Error::NotFound(view.into()));
         }
@@ -109,6 +115,10 @@ impl Views for Main {
         }
         if view == monitor::view::VIEW {
             monitor::view::on_view_event(event, ctx);
+            return Ok(());
+        }
+        if view == netmon::view::VIEW {
+            netmon::view::on_view_event(event, ctx);
             return Ok(());
         }
         let ViewEvent::Message(text) = event else { return Ok(()) };

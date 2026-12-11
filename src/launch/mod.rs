@@ -109,19 +109,31 @@ pub fn gradle_agent_init_script(select: &str, jvm_opts: &[String]) -> String {
 }
 
 /// What the start-time branch of a launch script adds to a plain run (`--rcm-debug` selects it):
-/// the debugger, JMX for the Monitor view (`Run with Monitoring`), or both.
+/// the debugger, JMX for the Monitor view (`Run with Monitoring`), the network agent
+/// (`Run with Network Monitor`), or the debugger with one of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Variant {
     pub debug: bool,
     /// The JMX port of a monitored run.
     pub jmx_port: Option<u16>,
+    /// The relay port of a network-monitored run (the agent's `port=`).
+    pub net_port: Option<u16>,
 }
 
 impl Variant {
-    pub const DEBUG: Variant = Variant { debug: true, jmx_port: None };
+    pub const DEBUG: Variant = Variant { debug: true, jmx_port: None, net_port: None };
 
     pub fn monitor(debug: bool, port: u16) -> Variant {
-        Variant { debug, jmx_port: Some(port) }
+        Variant { debug, jmx_port: Some(port), net_port: None }
+    }
+
+    pub fn network(debug: bool, port: u16) -> Variant {
+        Variant { debug, jmx_port: None, net_port: Some(port) }
+    }
+
+    /// Anything beyond the debugger.
+    pub fn watched(&self) -> bool {
+        self.jmx_port.is_some() || self.net_port.is_some()
     }
 }
 

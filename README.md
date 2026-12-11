@@ -19,6 +19,9 @@ that is blocking a port.
 - **Debug.** Start a configuration in debug mode from the tree.
 - **Watch a Java app.** *Run with Monitoring* shows heap, CPU, threads, garbage collection and the
   biggest classes while the app runs, and saves heap or thread dumps.
+- **See the HTTP traffic of a Spring Boot app.** *Run with Network Monitor* lists every request the
+  app serves and every call it makes to other services, with headers, bodies and timing, like the
+  Network tab of a browser. Copy a request as cURL or export everything as a HAR file.
 - **Fix "port already in use".** Before a start the plugin checks the configuration's ports and
   offers to stop the process holding one. *Find Blocking Ports* lists every listening port with its
   process.
@@ -36,7 +39,8 @@ that is blocking a port.
 | **Go** | `go run` and `go test` |
 | **Other** | Docker containers, HTTP requests, any shell command |
 
-Works on macOS, Linux and Windows. Monitoring is available for the Java types.
+Works on macOS, Linux and Windows. Monitoring is available for the Java types, the network monitor
+for Spring Boot.
 
 ## Screenshots
 
@@ -52,6 +56,11 @@ configuration that is not running.
 **Monitor**: live heap, CPU, threads and GC of a Java app started with *Run with Monitoring*.
 
 ![The Monitor tool window showing a Spring Boot app](docs/images/monitor.png)
+
+**Network**: the requests of a Spring Boot app started with *Run with Network Monitor*; calls it
+makes are indented under the request that made them.
+
+![The Network tool window showing requests and the details of one](docs/images/network.png)
 
 ## Getting started
 
@@ -83,8 +92,11 @@ OpenIDEA asks you to allow these when you install the plugin:
 | Events, storage | Keeps the tree up to date and remembers folders you collapsed. |
 | Run `sh` / `powershell` (optional) | Starts your configurations, detects installed tools and lists listening ports. It stops a process only after you confirm. Without it nothing can be started. |
 | Run output, build info (optional) | Shows run status and lists installed JDKs, Maven and Gradle. |
+| Clipboard (optional) | Network monitor: Copy as cURL, copy a URL or a body. |
 
 Java monitoring opens a JMX port bound to `127.0.0.1`, so it can't be reached from other machines.
+The network monitor's receiver also listens on `127.0.0.1` only, and passwords, tokens and cookies
+in headers and query strings are masked before they leave your app.
 
 ## More
 

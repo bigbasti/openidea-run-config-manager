@@ -12,6 +12,7 @@ wasm = "dist/plugin.wasm"
 activation = [
   "on-view:configs",
   "on-view:monitor",
+  "on-view:network",
   "on-event:files-changed",
   "on-event:run-exited",
   "on-event:terminal-exited",
@@ -22,7 +23,7 @@ activation = [
 
 [capabilities]
 required = ["project.read", "project.write", "events", "storage"]
-optional = ["process:sh", "process:powershell", "run.output", "build.read"]
+optional = ["process:sh", "process:powershell", "run.output", "build.read", "clipboard"]
 
 [capabilities.reasons]
 "project.read" = "Reads .vscode/run.json and detects project types (npm, Gradle, Maven, ...)."
@@ -33,6 +34,7 @@ optional = ["process:sh", "process:powershell", "run.output", "build.read"]
 "process:powershell" = "Runs your run configurations and probes installed tools on Windows."
 "run.output" = "Shows the output of runs started from the tree."
 "build.read" = "Lists installed JDKs, Maven and Gradle for the editor."
+"clipboard" = "Network Monitor: Copy as cURL, copy a URL or a body."
 
 [[contributes.views]]
 id = "configs"
@@ -48,6 +50,14 @@ title = "Monitor"
 location = "bottom"
 icon = "icons/monitor.svg"
 web = "web/monitor.html"
+header = "none"
+
+[[contributes.views]]
+id = "network"
+title = "Network"
+location = "bottom"
+icon = "icons/network.svg"
+web = "web/network.html"
 header = "none"
 
 [[contributes.dialogs]]

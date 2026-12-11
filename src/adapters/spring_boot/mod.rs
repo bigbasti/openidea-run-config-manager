@@ -212,11 +212,23 @@ impl Adapter for SpringBoot {
     }
 
     /// `prepareLaunch({ debug, monitor })`: the agent and / or the JMX flags take the same way.
+    /// The network agent (`-javaagent:…=port=…,id=…,mask=1`) joins them the same way.
     fn variant_launch(&self, cfg: &RunConfig, ctx: &LaunchCtx, v: Variant) -> Option<Result<LaunchSpec, String>> {
-        Some(launch(cfg, ctx, &jvm_extras(v, debug_port(cfg, 5005))))
+        let mut extra = jvm_extras(v, debug_port(cfg, 5005));
+        if let Some(port) = v.net_port {
+            match crate::netmon::agent_arg(cfg.id(), port) {
+                Ok(arg) => extra.push(arg),
+                Err(e) => return Some(Err(e)),
+            }
+        }
+        Some(launch(cfg, ctx, &extra))
     }
 
     fn monitorable(&self, _cfg: &RunConfig) -> bool {
+        true
+    }
+
+    fn net_monitorable(&self, _cfg: &RunConfig) -> bool {
         true
     }
 
@@ -303,7 +315,9 @@ fn launch(cfg: &RunConfig, ctx: &LaunchCtx, extra: &[String]) -> Result<LaunchSp
             if !vm.is_empty() {
                 jvm.push(resolve(vm, &vars));
             }
-            jvm.extend(extra.iter().map(|a| Word::lit(a)));
+            // Plexus splits `jvmArguments` on spaces outside double quotes (backslashes are literal):
+            // an argument with a space (the agent jar under "Application Support") is quoted.
+            jvm.extend(extra.iter().map(|a| Word::lit(&quote_for_maven_jvm_arguments(a))));
             if !jvm.is_empty() {
                 args.push(prefixed("-Dspring-boot.run.jvmArguments=", joined(jvm, " ")));
             }
@@ -387,3 +401,13 @@ impl EditorActions for Actions {
 mod tests;
 #[cfg(test)]
 mod tests_detect;
+
+/// `quoteForMavenJvmArguments`: Plexus `translateCommandline` groups a quoted token; backslashes
+/// are literal, so only whitespace needs the quotes.
+pub(crate) fn quote_for_maven_jvm_arguments(arg: &str) -> String {
+    if arg.chars().any(char::is_whitespace) {
+        format!("\"{arg}\"")
+    } else {
+        arg.to_string()
+    }
+}

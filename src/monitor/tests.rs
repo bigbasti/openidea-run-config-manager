@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use super::*;
 use crate::caps;
 use crate::launch::scripts::{execution_list, script_path};
-use crate::runs::{on_event, restart, start_with, RunState};
+use crate::runs::{on_event, restart, start_with, RunState, Watch};
 use crate::util::platform::Platform;
 use crate::Main;
 
@@ -120,7 +120,7 @@ fn own_package_is_the_main_class_prefix() {
 fn run_with_monitoring_opens_jmx_in_the_start_branch() {
     let (host, project) = setup(vec![spring("s", "java-main"), spring("m", "maven")]);
     install_fake();
-    start_with(&project, "s", false, true).unwrap();
+    start_with(&project, "s", false, Watch::Jmx).unwrap();
     let port = RunState::load(ROOT).get("s").unwrap().monitor_port.expect("a JMX port");
     assert!((40000..60000).contains(&port));
     assert_eq!(starts(&host), vec![("rcm-s".to_string(), vec!["--rcm-debug".to_string()])]);
@@ -132,7 +132,7 @@ fn run_with_monitoring_opens_jmx_in_the_start_branch() {
     assert_eq!(script_of("rcm-s"), script);
     assert!(host.revealed_views().contains(&view::VIEW.to_string()), "the Monitor window comes up");
     // Maven: the JMX flags join the forked application JVM's arguments, with the debug agent.
-    start_with(&project, "m", true, true).unwrap();
+    start_with(&project, "m", true, Watch::Jmx).unwrap();
     let mport = RunState::load(ROOT).get("m").unwrap().monitor_port.unwrap();
     let m = script_of("rcm-m");
     assert!(m.contains("-Dspring-boot.run.jvmArguments=-agentlib:jdwp=") && m.contains(&format!("jmxremote.rmi.port={mport}")), "{m}");
@@ -144,12 +144,12 @@ fn quarkus_and_tomcat_take_their_own_channels() {
     let t = base("t", "tomcat", json!({"tomcatHome":"/opt/tomcat","jdkPath":"","httpPort":8080,"jmxPort":9010,"buildProjectPath":"","buildRoot":"","buildTool":"none","artifactPath":"/p/app.war","artifactKind":"war","applicationContext":"/","vmOptions":""}));
     let (_host, project) = setup(vec![q, t]);
     install_fake();
-    start_with(&project, "q", false, true).unwrap();
+    start_with(&project, "q", false, Watch::Jmx).unwrap();
     let qport = RunState::load(ROOT).get("q").unwrap().monitor_port.unwrap();
     let qs = script_of("rcm-q");
     assert!(qs.contains(&format!("-Djvm.args=-Dcom.sun.management.jmxremote=true -Dcom.sun.management.jmxremote.port={qport}")), "{qs}");
     // Tomcat with its own jmxPort: monitored there, no second set of flags.
-    start_with(&project, "t", false, true).unwrap();
+    start_with(&project, "t", false, Watch::Jmx).unwrap();
     assert_eq!(RunState::load(ROOT).get("t").unwrap().monitor_port, Some(9010));
     let ts = script_of("rcm-t");
     assert!(!ts.contains("jmxremote.rmi.port"), "{ts}");
@@ -158,7 +158,7 @@ fn quarkus_and_tomcat_take_their_own_channels() {
 #[test]
 fn types_without_a_jvm_cannot_be_monitored() {
     let (host, project) = setup(vec![base("n", "npm", json!({"scriptName":"dev","packageManager":"npm","nodePath":""}))]);
-    assert_eq!(start_with(&project, "n", false, true).unwrap_err(), "Monitoring is not supported for npm / Node.js configurations.");
+    assert_eq!(start_with(&project, "n", false, Watch::Jmx).unwrap_err(), "Monitoring is not supported for npm / Node.js configurations.");
     assert!(starts(&host).is_empty());
 }
 
@@ -166,7 +166,7 @@ fn types_without_a_jvm_cannot_be_monitored() {
 fn the_agent_feeds_the_view_and_the_tree_and_ends_with_the_run() {
     let (host, project) = setup(vec![spring("s", "java-main")]);
     let fake = install_fake();
-    let op = start_with(&project, "s", false, true).unwrap();
+    let op = start_with(&project, "s", false, Watch::Jmx).unwrap();
     let port = RunState::load(ROOT).get("s").unwrap().monitor_port.unwrap();
     on_event(&ev("run-started", json!({"id":op,"config":"rcm-s","debug":false})));
     fake.out.borrow_mut().push_back(line(json!({"type":"metrics","t":1,"heapUsed":256.0*1024.0*1024.0,"cpuLoad":0.125})));
@@ -209,7 +209,7 @@ fn the_agent_feeds_the_view_and_the_tree_and_ends_with_the_run() {
 fn an_agent_that_gives_up_is_started_again_while_the_run_is_up() {
     let (_host, project) = setup(vec![spring("s", "java-main")]);
     let fake = install_fake();
-    start_with(&project, "s", false, true).unwrap();
+    start_with(&project, "s", false, Watch::Jmx).unwrap();
     on_timer();
     assert_eq!(fake.scripts.borrow().len(), 1);
     // JMX not up within the agent's 10 s: it reports and exits.
@@ -224,7 +224,7 @@ fn an_agent_that_gives_up_is_started_again_while_the_run_is_up() {
 fn restart_monitors_again() {
     let (host, project) = setup(vec![spring("s", "java-main")]);
     install_fake();
-    let op = start_with(&project, "s", false, true).unwrap();
+    let op = start_with(&project, "s", false, Watch::Jmx).unwrap();
     on_event(&ev("run-started", json!({"id":op,"config":"rcm-s","debug":false})));
     restart(&project, "s").unwrap();
     on_event(&ev("run-exited", json!({"id":op,"config":"rcm-s","status":143,"killed":true})));

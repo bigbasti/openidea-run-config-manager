@@ -22,7 +22,7 @@
 use openidea_plugin::{host, NotificationLevel, Project};
 use serde::{Deserialize, Serialize};
 
-use super::controller;
+use super::controller::{self, Watch};
 use super::state::{now_ms, RunPhase, RunRecord, RunState};
 use crate::launch::ids;
 use crate::model::RunConfig;
@@ -145,6 +145,22 @@ struct Orch {
     /// The configurations of the chain started with monitoring (the root).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     monitor: Vec<String>,
+    /// The configurations of the chain started with the network monitor (the root).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    network: Vec<String>,
+}
+
+impl Orch {
+    /// How `id` of this chain is watched when it starts.
+    fn watch(&self, id: &str) -> Watch {
+        if self.monitor.iter().any(|m| m == id) {
+            Watch::Jmx
+        } else if self.network.iter().any(|m| m == id) {
+            Watch::Network
+        } else {
+            Watch::Off
+        }
+    }
 }
 
 fn prefix(root: &str) -> String {
@@ -284,16 +300,22 @@ pub fn start_with_deps(project: &Project, config_id: &str) -> Result<String, Str
 
 /// [`start_with_deps`]; with `debug` the configuration itself (not its dependencies) is debugged.
 pub fn start_with_deps_as(project: &Project, config_id: &str, debug: bool) -> Result<String, String> {
-    start_chain(project, config_id, debug, false)
+    start_chain(project, config_id, debug, Watch::Off)
 }
 
 /// Run / Debug with Monitoring: [`start_with_deps_as`] with the configuration itself (not its
 /// dependencies) monitored, as VS Code forwards `{ monitor: true }` to the root launch only.
 pub fn start_with_deps_monitored(project: &Project, config_id: &str, debug: bool) -> Result<String, String> {
-    start_chain(project, config_id, debug, true)
+    start_chain(project, config_id, debug, Watch::Jmx)
 }
 
-fn start_chain(project: &Project, config_id: &str, debug: bool, monitor: bool) -> Result<String, String> {
+/// Run / Debug with Network Monitor: [`start_with_deps_as`] with the network agent in the
+/// configuration itself (not its dependencies), as VS Code forwards `{ networkMonitor: true }`.
+pub fn start_with_deps_network(project: &Project, config_id: &str, debug: bool) -> Result<String, String> {
+    start_chain(project, config_id, debug, Watch::Network)
+}
+
+fn start_chain(project: &Project, config_id: &str, debug: bool, watch: Watch) -> Result<String, String> {
     let root = project.root().map_err(|e| e.to_string())?;
     let configs = configs_of(project)?;
     let steps = match plan_steps(config_id, &configs) {
@@ -301,7 +323,7 @@ fn start_chain(project: &Project, config_id: &str, debug: bool, monitor: bool) -
         Err(e) => return Err(plan_error(&name_of(&configs, config_id), e)),
     };
     if steps.is_empty() {
-        return controller::start_with(project, config_id, debug, monitor);
+        return controller::start_with(project, config_id, debug, watch);
     }
     let st = RunState::load(&root);
     controller::refuse_busy(&st, config_id)?;
@@ -313,17 +335,17 @@ fn start_chain(project: &Project, config_id: &str, debug: bool, monitor: bool) -
         .map(|(id, delay)| Step { id, delay })
         .collect();
     if steps.is_empty() {
-        return controller::start_with(project, config_id, debug, monitor);
+        return controller::start_with(project, config_id, debug, watch);
     }
     let subject = name_of(&configs, config_id);
     let debugged = if debug { vec![config_id.to_string()] } else { Vec::new() };
-    let monitored = if monitor { vec![config_id.to_string()] } else { Vec::new() };
-    begin(project, &root, &configs, config_id, steps, vec![config_id.to_string()], subject, false, debugged, monitored)?;
+    let only = |w: Watch| if watch == w { vec![config_id.to_string()] } else { Vec::new() };
+    begin(project, &root, &configs, config_id, steps, vec![config_id.to_string()], subject, false, debugged, (only(Watch::Jmx), only(Watch::Network)))?;
     Ok(String::new())
 }
 
 #[allow(clippy::too_many_arguments)]
-fn begin(project: &Project, root: &str, configs: &[RunConfig], id: &str, steps: Vec<Step>, finals: Vec<String>, subject: String, group: bool, debug: Vec<String>, monitor: Vec<String>) -> Result<(), String> {
+fn begin(project: &Project, root: &str, configs: &[RunConfig], id: &str, steps: Vec<Step>, finals: Vec<String>, subject: String, group: bool, debug: Vec<String>, (monitor, network): (Vec<String>, Vec<String>)) -> Result<(), String> {
     if let Some(o) = load(root, id) {
         if !stale(&o) {
             return Err("Its dependency chain is already starting. Stop it or wait for it to finish.".into());
@@ -346,7 +368,7 @@ fn begin(project: &Project, root: &str, configs: &[RunConfig], id: &str, steps: 
         st.upsert(rec);
     }
     st.save();
-    let mut o = Orch { id: id.to_string(), steps, cur: 0, stage: Stage::Start, finals, subject, group, deadline_ms: None, debug, monitor };
+    let mut o = Orch { id: id.to_string(), steps, cur: 0, stage: Stage::Start, finals, subject, group, deadline_ms: None, debug, monitor, network };
     drive(project, root, &mut o);
     Ok(())
 }
@@ -431,11 +453,11 @@ pub fn run_group_as(project: &Project, path: &str, sequential: bool, debug: bool
         // Nothing to wait for: start every member at once.
         let errors: Vec<String> = finals
             .iter()
-            .filter_map(|id| controller::start_with(project, id, debugged.contains(id), false).err().map(|e| format!("{}: {e}", name_of(&configs, id))))
+            .filter_map(|id| controller::start_with(project, id, debugged.contains(id), Watch::Off).err().map(|e| format!("{}: {e}", name_of(&configs, id))))
             .collect();
         return if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) };
     }
-    begin(project, &root, &configs, &format!("grp:{path}"), chain, finals, path.to_string(), true, debugged, Vec::new())
+    begin(project, &root, &configs, &format!("grp:{path}"), chain, finals, path.to_string(), true, debugged, (Vec::new(), Vec::new()))
 }
 
 /// Stops a folder's running members and cancels a chain that is still starting them.
@@ -514,7 +536,7 @@ fn finish(project: &Project, root: &str, o: &Orch) {
         .iter()
         // Only what is still queued: a final the user stopped meanwhile stays stopped.
         .filter(|id| st.get(id).is_some_and(RunRecord::is_pending))
-        .filter_map(|id| controller::start_with(project, id, o.debug.contains(id), o.monitor.contains(id)).err().map(|e| format!("{}: {e}", name_of(&configs, id))))
+        .filter_map(|id| controller::start_with(project, id, o.debug.contains(id), o.watch(id)).err().map(|e| format!("{}: {e}", name_of(&configs, id))))
         .collect();
     if !errors.is_empty() {
         crate::view::commands::report(project, &errors.join("\n"));
@@ -542,7 +564,7 @@ fn drive(project: &Project, root: &str, o: &mut Orch) {
                     // (Another chain may have started it: still awaited, but its delay is moot.)
                     Some(r) if r.is_up() => o.steps[o.cur].delay = 0,
                     Some(_) => {
-                        if let Err(e) = controller::start_with(project, &step.id, o.debug.contains(&step.id), o.monitor.contains(&step.id)) {
+                        if let Err(e) = controller::start_with(project, &step.id, o.debug.contains(&step.id), o.watch(&step.id)) {
                             abort(project, root, o, &step.id, &e);
                             return;
                         }

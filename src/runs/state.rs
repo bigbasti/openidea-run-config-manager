@@ -93,6 +93,10 @@ pub struct RunRecord {
     /// the monitor agent reads. Restart monitors again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub monitor_port: Option<u16>,
+    /// Started with the network monitor (`Run with Network Monitor`, Spring Boot): the loopback
+    /// port the relay listens on and the application's network agent sends to. Restart keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net_port: Option<u16>,
 }
 
 /// A process the plugin knows by pid and start time (the start time tells a reused pid apart).
@@ -143,6 +147,7 @@ impl RunRecord {
             stop_deadline_ms: None,
             debug: false,
             monitor_port: None,
+            net_port: None,
         }
     }
 

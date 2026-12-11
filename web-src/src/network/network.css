@@ -1,0 +1,49 @@
+/* The Network tool window: the copied VS Code panel styles itself inline with `--vscode-*`
+   variables (theme-bridge.css maps them to the IDE's); these are the VS Code webview's base rules
+   for its controls, the page frame and the run chooser. */
+:root { color-scheme: light dark; }
+/* `html body`: theme-bridge.css (a shared chunk, loaded after this) zeroes the body's padding. */
+html body {
+  margin: 0;
+  padding: 8px 12px;
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+  color: var(--vscode-foreground);
+  background: var(--vscode-editor-background);
+}
+input, select, textarea {
+  box-sizing: border-box;
+  padding: 4px 8px;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 2px;
+  font: inherit;
+}
+input:focus, select:focus, textarea:focus {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+button {
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+  border: none;
+  padding: 4px 12px;
+  border-radius: 2px;
+  cursor: pointer;
+  font: inherit;
+}
+button.secondary {
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+}
+button:hover { filter: brightness(1.1); }
+.net-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12px; }
+.net-note {
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border-left: 3px solid var(--vscode-inputValidation-warningBorder);
+  background: var(--vscode-inputValidation-warningBackground);
+  font-size: 12px;
+}
+.net-empty { padding: 24px; color: var(--vscode-descriptionForeground); line-height: 1.6; }

@@ -14,7 +14,7 @@
 //! run ends the agent is stopped. The Monitor tool window ([`view`]) shows the data.
 //!
 //! Not ported: monitoring npm runs (its Node agent dials back to a TCP server in the extension; a
-//! plugin cannot listen) and the Network Monitor.
+//! plugin cannot listen). The Network Monitor is [`crate::netmon`].
 
 pub mod view;
 

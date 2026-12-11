@@ -367,5 +367,9 @@ describe("monitoring menu entries", () => {
     const live = node({ key: "cfg:1", label: "API", actions: ["restart", "stop", "edit", "clone", "delete"], monitored: true });
     expect(labels(live)).toContain("Open Monitor View");
     expect(labels({ ...live, monitored: false })).not.toContain("Open Monitor View");
+    const spring = { ...idle, monitorable: true, netMonitorable: true };
+    expect(labels(spring)).toEqual(expect.arrayContaining(["Run with Network Monitor", "Debug with Network Monitor"]));
+    expect(labels(idle)).not.toContain("Run with Network Monitor");
+    expect(labels({ ...live, netMonitored: true })).toContain("Open Network Monitor");
   });
 });

@@ -378,7 +378,7 @@ pub fn poll_now(project: &Project, root: &str) {
             let Some(r) = st.get(&id).filter(|r| r.control.as_ref() == Some(&c)) else { continue };
             log(LogLevel::Info, &format!("re-attached run of {id} ended"));
             if r.restart_pending {
-                restart.push((id.clone(), r.terminal, r.debug, r.monitor_port.is_some()));
+                restart.push((id.clone(), r.terminal, r.debug, super::controller::Watch::of(r)));
             }
             if let Control::Pid { watch: Some(w), .. } = c {
                 leftovers.push(w);
@@ -391,8 +391,8 @@ pub fn poll_now(project: &Project, root: &str) {
             // The main process ended: its watcher goes with it, as `run_exited` stops the watch run.
             let _ = kill(project, &leftovers, "Stopping a watcher");
         }
-        for (id, terminal, debug, monitor) in restart {
-            let r = if terminal { super::controller::run_in_terminal(project, &id) } else { super::controller::start_with(project, &id, debug, monitor) };
+        for (id, terminal, debug, watch) in restart {
+            let r = if terminal { super::controller::run_in_terminal(project, &id) } else { super::controller::start_with(project, &id, debug, watch) };
             if let Err(e) = r {
                 log(LogLevel::Warn, &format!("restart of {id} failed: {e}"));
             }

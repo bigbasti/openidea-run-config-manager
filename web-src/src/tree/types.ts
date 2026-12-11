@@ -34,6 +34,10 @@ export interface TreeNode {
   monitorable?: boolean;
   /** A live run with monitoring: Open Monitor View is offered. */
   monitored?: boolean;
+  /** Run / Debug with Network Monitor is offered (an idle Spring Boot configuration). */
+  netMonitorable?: boolean;
+  /** A live run with the network monitor: Open Network Monitor is offered. */
+  netMonitored?: boolean;
   parent?: string;
   children: boolean;
   /** Present when `children`: the persisted expand state. */

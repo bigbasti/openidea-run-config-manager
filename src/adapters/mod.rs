@@ -72,7 +72,7 @@ pub trait Adapter: Sync {
     /// launch, the launch with JMX for the Monitor view, or both. `None`: no such branch (the
     /// default only knows [`Self::debug_launch`]).
     fn variant_launch(&self, cfg: &RunConfig, ctx: &LaunchCtx, v: Variant) -> Option<Result<LaunchSpec, String>> {
-        if v.jmx_port.is_none() && v.debug {
+        if !v.watched() && v.debug {
             self.debug_launch(cfg, ctx)
         } else {
             None
@@ -82,6 +82,12 @@ pub trait Adapter: Sync {
     /// Whether `cfg` can run with monitoring (`Run with Monitoring`: a JVM with JMX that the
     /// bundled monitor agent reads).
     fn monitorable(&self, _cfg: &RunConfig) -> bool {
+        false
+    }
+
+    /// Whether `cfg` can run with the network monitor (`Run with Network Monitor`: the network
+    /// agent in the application JVM). Spring Boot only, as in VS Code.
+    fn net_monitorable(&self, _cfg: &RunConfig) -> bool {
         false
     }
 
