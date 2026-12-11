@@ -1,10 +1,10 @@
 id = "bigbasti.run-config-manager"
 name = "Run Configuration Manager"
-version = "0.1.3"
+version = "0.1.4"
 description = "Manage, auto-create and run project run configurations from .vscode/run.json."
 authors = ["bigbasti"]
 license = "MIT"
-change-notes = "0.1.3 — Run / Debug with Network Monitor (Spring Boot), HTTP Response panel, proxy setting for HTTP requests, Monitor keeps its history when the window opens mid-run."
+change-notes = "0.1.4 — Network Monitor: OkHttp response bodies are no longer read ahead of the application (streaming responses such as SSE reach it right away). 0.1.3: Network Monitor, HTTP Response panel, proxy setting for HTTP requests."
 categories = ["tools"]
 icon = "icon.svg"
 engines.openidea = "^1.22"
