@@ -1,10 +1,10 @@
 id = "bigbasti.run-config-manager"
 name = "Run Configuration Manager"
-version = "0.1.2"
+version = "0.1.3"
 description = "Manage, auto-create and run project run configurations from .vscode/run.json."
 authors = ["bigbasti"]
 license = "MIT"
-change-notes = "0.1.2 — JMX of Run/Debug with Monitoring and of a Tomcat JMX port is bound to 127.0.0.1."
+change-notes = "0.1.3 — Run / Debug with Network Monitor (Spring Boot), HTTP Response panel, proxy setting for HTTP requests, Monitor keeps its history when the window opens mid-run."
 categories = ["tools"]
 icon = "icon.svg"
 engines.openidea = "^1.22"
@@ -13,6 +13,7 @@ activation = [
   "on-view:configs",
   "on-view:monitor",
   "on-view:network",
+  "on-view:http-response",
   "on-event:files-changed",
   "on-event:run-exited",
   "on-event:terminal-exited",
@@ -58,6 +59,14 @@ title = "Network"
 location = "bottom"
 icon = "icons/network.svg"
 web = "web/network.html"
+header = "none"
+
+[[contributes.views]]
+id = "http-response"
+title = "HTTP Response"
+location = "bottom"
+icon = "icons/http-response.svg"
+web = "web/response.html"
 header = "none"
 
 [[contributes.dialogs]]
