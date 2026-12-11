@@ -13,6 +13,7 @@ pub mod launch;
 pub mod runs;
 pub mod scanner;
 pub mod model;
+pub mod httpview;
 pub mod monitor;
 pub mod netmon;
 pub mod ports;
@@ -97,6 +98,9 @@ impl Views for Main {
         if view == netmon::view::VIEW {
             return Ok(View::message("The Network Monitor is shown by the plugin's page."));
         }
+        if view == httpview::VIEW {
+            return Ok(View::message("The HTTP response is shown by the plugin's page."));
+        }
         if view != view::VIEW {
             return Err(Error::NotFound(view.into()));
         }
@@ -119,6 +123,10 @@ impl Views for Main {
         }
         if view == netmon::view::VIEW {
             netmon::view::on_view_event(event, ctx);
+            return Ok(());
+        }
+        if view == httpview::VIEW {
+            httpview::on_view_event(event, ctx);
             return Ok(());
         }
         let ViewEvent::Message(text) = event else { return Ok(()) };

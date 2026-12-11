@@ -220,6 +220,7 @@ fn launch(st: &mut RunState, cfg: &RunConfig, ide_id: &str, ctx: &LaunchCtx) -> 
             if let Some(port) = net_port {
                 crate::netmon::attach(&ctx.root, cfg, port);
             }
+            crate::httpview::begin(&ctx.root, cfg, &op);
             start_watcher(cfg, ide_id, ctx, st);
             Ok(op)
         }
@@ -778,6 +779,9 @@ fn run_output(e: &RunOutputEvent) -> bool {
     }
     let Some((root, mut st, cfg_id)) = locate_output(&e.run_id, e.config_id.as_deref()) else { return false };
     let Some(rec) = st.get_mut(&cfg_id) else { return false };
+    if rec.kind == "http-request" {
+        crate::httpview::output(&root, &cfg_id, &e.run_id, &e.stream, &e.text);
+    }
     if (rec.is_detached() || rec.control.is_some()) && rec.op_id == e.run_id {
         heal(rec, &e.run_id);
         st.save();
@@ -907,6 +911,11 @@ fn run_exited(id: &str, config: &str, status: Option<i32>, killed: bool) {
     let Some(rec) = st.get(&cfg_id).cloned() else { return };
     if let Some(w) = &rec.watch_op_id {
         let _ = stop_quiet(w);
+    }
+    if rec.kind == "http-request" {
+        if let Ok(root) = project.root() {
+            crate::httpview::finish(&root, &cfg_id, id, status);
+        }
     }
     // An HTTP error answer ends curl with 0; the run still failed.
     let http_error = rec.kind == "http-request" && rec.http_status.is_some_and(|s| s >= 400);

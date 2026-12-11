@@ -552,6 +552,55 @@ exports[`editor dialog layout > http-request form > matches_the_structure_snapsh
                     </div>
                   </div>
                 </div>
+                <div
+                  class="rcm-field"
+                  data-key="typeOptions.responseSink"
+                >
+                  <div
+                    class="rcm-label"
+                  >
+                    <label
+                      for="rcm-f-typeOptions-responseSink"
+                    >
+                      Show response in
+                    </label>
+                  </div>
+                  <div
+                    class="rcm-control"
+                  >
+                    <div
+                      class="rcm-control-row"
+                    >
+                      <div
+                        class="rcm-control-main"
+                      >
+                        <span
+                          class="rcm-select"
+                        >
+                          <select
+                            id="rcm-f-typeOptions-responseSink"
+                          >
+                            <option
+                              value="output"
+                            >
+                              Run window only
+                            </option>
+                            <option
+                              value="panel"
+                            >
+                              Run window + response panel
+                            </option>
+                          </select>
+                          <span
+                            aria-hidden="true"
+                            class="glyph rcm-select-chevron"
+                            data-glyph="chevron"
+                          />
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </section>
@@ -733,6 +782,60 @@ exports[`editor dialog layout > http-request form > matches_the_structure_snapsh
                             Follow redirects
                           </span>
                         </label>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div
+                  class="rcm-field"
+                  data-key="typeOptions.proxyMode"
+                >
+                  <div
+                    class="rcm-label"
+                  >
+                    <label
+                      for="rcm-f-typeOptions-proxyMode"
+                    >
+                      Proxy
+                    </label>
+                  </div>
+                  <div
+                    class="rcm-control"
+                  >
+                    <div
+                      class="rcm-control-row"
+                    >
+                      <div
+                        class="rcm-control-main"
+                      >
+                        <span
+                          class="rcm-select"
+                        >
+                          <select
+                            id="rcm-f-typeOptions-proxyMode"
+                          >
+                            <option
+                              value="system"
+                            >
+                              System (environment variables, ~/.curlrc)
+                            </option>
+                            <option
+                              value="none"
+                            >
+                              No proxy
+                            </option>
+                            <option
+                              value="custom"
+                            >
+                              Custom proxy
+                            </option>
+                          </select>
+                          <span
+                            aria-hidden="true"
+                            class="glyph rcm-select-chevron"
+                            data-glyph="chevron"
+                          />
+                        </span>
                       </div>
                     </div>
                   </div>

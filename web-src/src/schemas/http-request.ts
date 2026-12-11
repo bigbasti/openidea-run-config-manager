@@ -260,6 +260,19 @@ export function httpRequestSchema(context: Record<string, unknown>): FormSchema 
         dependsOn: { key: 'typeOptions.bodyKind', equals: 'xml' },
         help: 'Sent with Content-Type application/xml. ' + VAR_SYNTAX_HINT,
       },
+      {
+        kind: 'select',
+        key: 'typeOptions.responseSink',
+        label: 'Show response in',
+        options: [
+          { value: 'output', label: 'Run window only' },
+          { value: 'panel', label: 'Run window + response panel' },
+        ],
+        help:
+          'The raw response (status line, headers, body) always appears in the **Run** tool window.\n\n' +
+          'Pick **Run window + response panel** to also show it in the **HTTP Response** tool window: status, time, size, headers and the body, with JSON as a collapsible tree. ' +
+          'Useful for big JSON responses. Needs the plugin\'s "Run output" permission.',
+      },
       // A script stored by the VS Code extension is kept but not run here: say so.
       {
         kind: 'textarea',
@@ -288,6 +301,36 @@ export function httpRequestSchema(context: Record<string, unknown>): FormSchema 
         label: 'Follow redirects',
         inlineLabel: true,
         help: 'When enabled, 30x responses are followed up to 5 hops; the final response is what the run prints.',
+      },
+      {
+        kind: 'select',
+        key: 'typeOptions.proxyMode',
+        label: 'Proxy',
+        options: [
+          { value: 'system', label: 'System (environment variables, ~/.curlrc)' },
+          { value: 'none', label: 'No proxy' },
+          { value: 'custom', label: 'Custom proxy' },
+        ],
+        help:
+          'System: curl uses the proxy from http_proxy / https_proxy / ALL_PROXY (and NO_PROXY) of the IDE\'s environment or from ~/.curlrc. ' +
+          'No proxy: always connect directly — use this when a request to a local or internal host fails with 502 / 503 from a proxy. ' +
+          'Custom: send the request through the proxy below.',
+      },
+      {
+        kind: 'text',
+        key: 'typeOptions.proxyUrl',
+        label: 'Proxy URL',
+        placeholder: 'http://proxy.example.com:3128',
+        dependsOn: { key: 'typeOptions.proxyMode', equals: 'custom' },
+        help: 'http://, https:// or socks5:// with host and port. Credentials may be included (http://user:pass@host:port); in a run they are passed to curl through a file only you can read, not on its command line. ' + VAR_SYNTAX_HINT,
+      },
+      {
+        kind: 'text',
+        key: 'typeOptions.proxyBypass',
+        label: 'Bypass proxy for',
+        placeholder: 'localhost, 127.0.0.1, .internal.example.com',
+        dependsOn: { key: 'typeOptions.proxyMode', equals: 'custom' },
+        help: 'Hosts that connect directly, comma-separated. A leading dot matches the domain and its subdomains.',
       },
       {
         kind: 'boolean',

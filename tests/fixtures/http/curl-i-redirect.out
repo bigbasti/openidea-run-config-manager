@@ -1,0 +1,27 @@
+HTTP/1.0 301 Moved Permanently
+Server: SimpleHTTP/0.6 Python/3.9.6
+Date: Fri, 11 Dec 2026 08:47:35 GMT
+Location: /api/
+Content-Length: 0
+
+HTTP/1.0 200 OK
+Server: SimpleHTTP/0.6 Python/3.9.6
+Date: Fri, 11 Dec 2026 08:47:35 GMT
+Content-type: text/html; charset=utf-8
+Content-Length: 350
+
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN" "http://www.w3.org/TR/html4/strict.dtd">
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>Directory listing for /api/</title>
+</head>
+<body>
+<h1>Directory listing for /api/</h1>
+<hr>
+<ul>
+<li><a href="index.json">index.json</a></li>
+</ul>
+<hr>
+</body>
+</html>

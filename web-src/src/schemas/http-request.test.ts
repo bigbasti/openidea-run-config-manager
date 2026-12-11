@@ -20,7 +20,7 @@ describe('http-request form schema', () => {
     }
   });
 
-  test('fields in the order of the extension, without the response sink', () => {
+  test('fields in the order of the extension', () => {
     const s = httpRequestSchema({});
     expect(s.common.map(f => f.key)).toEqual(['name']);
     expect(s.typeSpecific.map(f => f.key)).toEqual([
@@ -31,12 +31,20 @@ describe('http-request form schema', () => {
       'typeOptions.authOAuthClientCredentials.clientSecret', 'typeOptions.authOAuthClientCredentials.scope',
       'typeOptions.authOAuthClientCredentials.clientAuth',
       'typeOptions.bodyKind', 'typeOptions.bodyRaw', 'typeOptions.bodyForm', 'typeOptions.bodyRaw', 'typeOptions.bodyRaw',
-      'typeOptions.assertScript',
+      'typeOptions.responseSink', 'typeOptions.assertScript',
     ]);
     expect(s.advanced.map(f => f.key)).toEqual([
-      'envFiles', 'typeOptions.timeoutMs', 'typeOptions.followRedirects', 'typeOptions.verifyTls', 'dependsOn',
+      'envFiles', 'typeOptions.timeoutMs', 'typeOptions.followRedirects', 'typeOptions.proxyMode', 'typeOptions.proxyUrl',
+      'typeOptions.proxyBypass', 'typeOptions.verifyTls', 'dependsOn',
     ]);
-    expect(all().map(f => f.key)).not.toContain('typeOptions.responseSink');
+    expect((all().find(f => f.key === 'typeOptions.responseSink') as any).options.map((o: any) => o.value)).toEqual(['output', 'panel']);
+  });
+
+  test('the proxy url and bypass list show for a custom proxy only', () => {
+    const f = (k: string) => all().find(x => x.key === k) as any;
+    expect(f('typeOptions.proxyMode').options.map((o: any) => o.value)).toEqual(['system', 'none', 'custom']);
+    expect(f('typeOptions.proxyUrl').dependsOn).toEqual({ key: 'typeOptions.proxyMode', equals: 'custom' });
+    expect(f('typeOptions.proxyBypass').dependsOn).toEqual({ key: 'typeOptions.proxyMode', equals: 'custom' });
   });
 
   test('method and url share a row; headers use the suggestion editor', () => {

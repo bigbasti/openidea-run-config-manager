@@ -224,11 +224,33 @@ fn token_args(cfg: &RunConfig, vars: &VarCtx, target: Target) -> Out {
     if scope_text.as_deref() != Some("") {
         a.args.extend([lit("--data-urlencode"), cat(&[lit("scope="), scope])]);
     }
+    proxy(&mut a, cfg, vars);
     if !flag(cfg, "verifyTls", true) {
         a.args.push(lit("--insecure"));
     }
     a.args.extend([lit("--max-time"), lit(&max_time(cfg))]);
     a
+}
+
+/// The proxy of the request (`proxyMode`): `system` (or absent) leaves curl to the environment
+/// (`http_proxy`, `https_proxy`, `ALL_PROXY`, `NO_PROXY`) and `~/.curlrc`; `none` turns every proxy
+/// off for every host (`--noproxy '*'` wins over both); `custom` uses `proxyUrl` (it may carry
+/// credentials: a run puts it in the config file) and skips it for the hosts of `proxyBypass`.
+fn proxy(a: &mut Out, cfg: &RunConfig, vars: &VarCtx) {
+    match cfg.opt_str("proxyMode") {
+        "none" => a.args.extend([lit("--noproxy"), lit("*")]),
+        "custom" => {
+            let url = resolve(cfg.opt_str("proxyUrl").trim(), vars);
+            if !is_empty(&url) {
+                a.secret("proxy", "--proxy", url);
+            }
+            let bypass: String = cfg.opt_str("proxyBypass").split([',', ' ', '\n']).map(str::trim).filter(|h| !h.is_empty()).collect::<Vec<_>>().join(",");
+            if !bypass.is_empty() {
+                a.args.extend([lit("--noproxy"), resolve(&bypass, vars)]);
+            }
+        }
+        _ => {}
+    }
 }
 
 pub fn build(cfg: &RunConfig, vars: &VarCtx, target: Target) -> Built {
@@ -333,6 +355,7 @@ pub fn build(cfg: &RunConfig, vars: &VarCtx, target: Target) -> Built {
     for r in user {
         out.secret("header", "-H", cat(&[r.key, lit(": "), r.value]));
     }
+    proxy(&mut out, cfg, vars);
     let a = &mut out.args;
 
     match body_kind {

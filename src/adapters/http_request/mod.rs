@@ -67,7 +67,8 @@ impl Adapter for HttpRequest {
                     "authBearer": {"token": ""},
                     "authApiKey": {"name": "", "value": "", "location": "header"},
                     "authOAuthClientCredentials": {"tokenUrl": "", "clientId": "", "clientSecret": "", "scope": "", "clientAuth": "header"},
-                    "timeoutMs": 30000, "followRedirects": true, "verifyTls": true, "assertScript": "", "responseSink": "output"
+                    "timeoutMs": 30000, "followRedirects": true, "verifyTls": true, "assertScript": "", "responseSink": "output",
+                    "proxyMode": "system", "proxyUrl": "", "proxyBypass": ""
                 }
             }),
             context: json!({}),
@@ -92,6 +93,9 @@ impl Adapter for HttpRequest {
             if oc("clientId") {
                 errors.push(err("authOAuthClientCredentials.clientId", "Client ID is required for OAuth client credentials"));
             }
+        }
+        if cfg.opt_str("proxyMode") == "custom" && cfg.opt_str("proxyUrl").trim().is_empty() {
+            errors.push(err("proxyUrl", "Proxy URL is required when the proxy is set to a custom one"));
         }
         errors
     }

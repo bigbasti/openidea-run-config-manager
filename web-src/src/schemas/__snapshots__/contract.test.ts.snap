@@ -782,6 +782,48 @@ A missing file is highlighted in orange and skipped at run time (the launch cont
       "label": "Follow redirects",
     },
     {
+      "help": "System: curl uses the proxy from http_proxy / https_proxy / ALL_PROXY (and NO_PROXY) of the IDE's environment or from ~/.curlrc. No proxy: always connect directly — use this when a request to a local or internal host fails with 502 / 503 from a proxy. Custom: send the request through the proxy below.",
+      "key": "typeOptions.proxyMode",
+      "kind": "select",
+      "label": "Proxy",
+      "options": [
+        {
+          "label": "System (environment variables, ~/.curlrc)",
+          "value": "system",
+        },
+        {
+          "label": "No proxy",
+          "value": "none",
+        },
+        {
+          "label": "Custom proxy",
+          "value": "custom",
+        },
+      ],
+    },
+    {
+      "dependsOn": {
+        "equals": "custom",
+        "key": "typeOptions.proxyMode",
+      },
+      "help": "http://, https:// or socks5:// with host and port. Credentials may be included (http://user:pass@host:port); in a run they are passed to curl through a file only you can read, not on its command line. Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time.",
+      "key": "typeOptions.proxyUrl",
+      "kind": "text",
+      "label": "Proxy URL",
+      "placeholder": "http://proxy.example.com:3128",
+    },
+    {
+      "dependsOn": {
+        "equals": "custom",
+        "key": "typeOptions.proxyMode",
+      },
+      "help": "Hosts that connect directly, comma-separated. A leading dot matches the domain and its subdomains.",
+      "key": "typeOptions.proxyBypass",
+      "kind": "text",
+      "label": "Bypass proxy for",
+      "placeholder": "localhost, 127.0.0.1, .internal.example.com",
+    },
+    {
       "help": "Disable for local servers with self-signed certs. Re-enable in production — turning this off accepts ANY certificate.",
       "inlineLabel": true,
       "key": "typeOptions.verifyTls",
@@ -1166,6 +1208,24 @@ Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFold
       "label": "XML body",
       "placeholder": "<?xml version="1.0"?><root>...</root>",
       "rows": 8,
+    },
+    {
+      "help": "The raw response (status line, headers, body) always appears in the **Run** tool window.
+
+Pick **Run window + response panel** to also show it in the **HTTP Response** tool window: status, time, size, headers and the body, with JSON as a collapsible tree. Useful for big JSON responses. Needs the plugin's "Run output" permission.",
+      "key": "typeOptions.responseSink",
+      "kind": "select",
+      "label": "Show response in",
+      "options": [
+        {
+          "label": "Run window only",
+          "value": "output",
+        },
+        {
+          "label": "Run window + response panel",
+          "value": "panel",
+        },
+      ],
     },
     {
       "help": "Assert scripts aren't run in OpenIDEA yet — this request passes on any 2xx. The script stays in run.json untouched.",

@@ -1,0 +1,68 @@
+/* The HTTP Response tool window: the VS Code response panel's styles (`PANEL_STYLES` of
+   HttpRequestRunner.ts) on the `--vscode-*` variables theme-bridge.css maps to the IDE's. */
+/* `html body`: theme-bridge.css (a shared chunk, loaded after this) zeroes the body's padding. */
+html body {
+  margin: 0;
+  padding: 10px 12px;
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: var(--vscode-font-size);
+  color: var(--vscode-foreground);
+  background: var(--vscode-editor-background);
+}
+h2 { margin: 0 0 4px 0; font-size: 1.2em; word-break: break-all; }
+h3 { margin: 12px 0 6px 0; font-size: 1em; opacity: 0.9; }
+.meta { opacity: 0.85; margin-bottom: 12px; font-family: var(--vscode-font-family); }
+.muted { color: var(--vscode-descriptionForeground); }
+table { border-collapse: collapse; margin-bottom: 4px; }
+td { padding: 2px 8px; vertical-align: top; word-break: break-all; }
+td:first-child { opacity: 0.7; white-space: nowrap; word-break: normal; }
+.code { background: var(--vscode-editorWidget-background); padding: 8px; white-space: pre-wrap; word-break: break-word; border-radius: 2px; margin: 0; }
+.code.error { color: var(--vscode-errorForeground); }
+.json-root { background: var(--vscode-editorWidget-background); padding: 8px; border-radius: 2px; line-height: 1.4em; }
+.json-row { display: block; }
+.json-toggle { display: inline-block; width: 1em; cursor: pointer; user-select: none; text-align: center; opacity: 0.7; }
+.json-toggle:hover { opacity: 1; }
+.json-children { padding-left: 1.4em; border-left: 1px dotted var(--vscode-editorWidget-border); margin-left: 0.4em; }
+.json-collapsed > .json-children { display: none; }
+.json-summary { display: none; opacity: 0.6; margin-left: 4px; font-style: italic; }
+.json-collapsed > .json-summary { display: inline; }
+.tok-string { color: var(--vscode-charts-green); }
+.tok-number { color: var(--vscode-charts-blue); }
+.tok-boolean, .tok-null { color: var(--vscode-charts-purple); }
+.tok-null { font-style: italic; }
+.tok-property { color: var(--vscode-symbolIcon-propertyForeground); }
+.tok-punctuation { opacity: 0.85; }
+.status-2xx { color: var(--vscode-charts-green); }
+.status-3xx { color: var(--vscode-charts-blue); }
+.status-4xx { color: var(--vscode-editorWarning-foreground); }
+.status-5xx, .status-err { color: var(--vscode-errorForeground); }
+.bar { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; font-family: var(--vscode-font-family); }
+.bar .spacer { flex: 1; }
+.bar select {
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 2px;
+  padding: 3px 6px;
+  font: inherit;
+  max-width: 70%;
+}
+button {
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+  border: none;
+  padding: 4px 10px;
+  border-radius: 2px;
+  cursor: pointer;
+  font: inherit;
+}
+button.secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
+button:hover { filter: brightness(1.1); }
+.note {
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border-left: 3px solid var(--vscode-inputValidation-warningBorder);
+  font-family: var(--vscode-font-family);
+  font-size: 12px;
+}
+.empty { padding: 24px; color: var(--vscode-descriptionForeground); line-height: 1.6; font-family: var(--vscode-font-family); }

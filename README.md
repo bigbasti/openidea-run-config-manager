@@ -37,7 +37,7 @@ that is blocking a port.
 | **JavaScript / TypeScript** | npm, yarn and pnpm scripts (React, Angular, Vue, Vite, Next.js, Svelte, Node) |
 | **Python** | Scripts and modules, with virtual environments |
 | **Go** | `go run` and `go test` |
-| **Other** | Docker containers, HTTP requests, any shell command |
+| **Other** | Docker containers, HTTP requests (with a response viewer), any shell command |
 
 Works on macOS, Linux and Windows. Monitoring is available for the Java types, the network monitor
 for Spring Boot.

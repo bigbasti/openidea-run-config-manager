@@ -21,6 +21,7 @@ export default defineConfig({
         ports: path.resolve(import.meta.dirname, "ports.html"),
         monitor: path.resolve(import.meta.dirname, "monitor.html"),
         network: path.resolve(import.meta.dirname, "network.html"),
+        response: path.resolve(import.meta.dirname, "response.html"),
       },
     },
   },

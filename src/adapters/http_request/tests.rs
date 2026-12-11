@@ -339,6 +339,7 @@ fn secrets_never_reach_curl_arguments() {
         json!({"headers": [row("X-Token", "hdr-SECRET", true)]}),
         oauth(json!({"clientId": "id", "clientSecret": "cs-SECRET"})),
         oauth(json!({"clientId": "id", "clientSecret": "cs-SECRET", "clientAuth": "body"})),
+        json!({"proxyMode": "custom", "proxyUrl": "http://user:px-SECRET@proxy.example.com:3128"}),
     ];
     for p in [Platform::Mac, Platform::Windows] {
         for c in &cases {
@@ -571,4 +572,39 @@ fn real_oauth_helper_fetches_the_token_then_sends_it() {
     assert!(token_request.starts_with("POST /token "), "{token_request}");
     assert!(token_request.ends_with("grant_type=client_credentials&client_id=cid&client_secret=shh&scope=read"), "{token_request}");
     assert!(server.join().unwrap()[0].contains("Authorization: Bearer tok-123"));
+}
+
+#[test]
+fn the_proxy_follows_the_proxy_mode() {
+    // System (and configurations without the field, e.g. written by the VS Code extension): curl's own.
+    for over in [json!({}), json!({"proxyMode": "system", "proxyUrl": "http://ignored:1"})] {
+        let c = preview(over);
+        assert!(!c.contains("--proxy") && !c.contains("--noproxy"), "{c}");
+    }
+    // No proxy: off for every host, whatever the environment or ~/.curlrc say.
+    assert!(preview(json!({"proxyMode": "none"})).contains("--noproxy '*'"));
+    // Custom: the proxy and the hosts that skip it.
+    let c = preview(json!({"proxyMode": "custom", "proxyUrl": " http://proxy.example.com:3128 ", "proxyBypass": "localhost, .internal.example.com\n127.0.0.1"}));
+    assert!(c.contains("--proxy 'http://proxy.example.com:3128'") && c.contains("--noproxy 'localhost,.internal.example.com,127.0.0.1'"), "{c}");
+    // The token request of OAuth goes the same way.
+    let mut over = oauth(json!({}));
+    over["proxyMode"] = json!("none");
+    let t = token_preview(over);
+    assert!(t.contains("--noproxy '*'"), "{t}");
+}
+
+#[test]
+fn a_custom_proxy_needs_its_url() {
+    let errs = HttpRequest.validate(&cfg(json!({"proxyMode": "custom", "proxyUrl": " "})));
+    assert!(errs.iter().any(|e| e.field_key.ends_with("proxyUrl")), "{errs:?}");
+    assert!(HttpRequest.validate(&cfg(json!({"proxyMode": "none"}))).is_empty());
+}
+
+#[test]
+fn a_custom_proxy_reaches_curl_through_the_config_file() {
+    let _h = MockHost::install();
+    let s = HttpRequest.launch(&cfg(json!({"proxyMode": "custom", "proxyUrl": "http://u:p@proxy:3128", "proxyBypass": "localhost"})), &ctx_for(Platform::Mac)).unwrap();
+    let text = &s.files.first().expect("a helper").1;
+    assert!(text.contains("printf '%s = \"%s\"\\n' proxy \"$(rcm_cq 'http://u:p@proxy:3128')\""), "{text}");
+    assert!(text.contains("'--noproxy' 'localhost'"), "{text}");
 }

@@ -90,6 +90,29 @@ level can be changed) and the class histogram. It also has **Save Heap Dump**, w
 run starts; **Open Monitor View** on a running row brings it back. The row shows the live heap and
 CPU (`256 MB  12.5%`). Restart monitors again. When the run ends, the agent stops.
 
+### HTTP response panel
+
+**Show response in** of an HTTP request (`typeOptions.responseSink`, as in VS Code) adds, with
+**Run window + response panel** (`panel`), the **HTTP Response** tool window (bottom) to the raw
+output in the Run tool window: method and URL, status, time, size, headers and the body — JSON as a
+collapsible tree, anything else as text — with **Copy body** and **Open in editor**, and a chooser
+of the project's last 20 responses. The plugin keeps the run's output from its `run-output` events
+(so it needs the **Run output** permission; without it a notification says so) up to 4 MiB, and
+when curl ends takes the final answer from it: redirects followed with `-L`, `100 Continue` and a
+proxy's `CONNECT` answer come first and are skipped. When curl gets no answer, its error shows. The
+time is measured by the plugin from the start to curl's end, so it includes curl's own start.
+
+### HTTP request proxy
+
+HTTP requests run with `curl`. **Proxy** (in the editor's advanced section, `typeOptions.proxyMode`)
+decides how: **System** (the default, and what configurations without the field get) leaves it to
+curl, which uses `http_proxy` / `https_proxy` / `ALL_PROXY` / `NO_PROXY` from the IDE's environment
+and `~/.curlrc`; **No proxy** connects directly to every host (`--noproxy '*'`, which wins over
+both), the fix when a local or internal host answers 502 / 503 through a proxy; **Custom** sends the
+request through `proxyUrl` (`--proxy`; in a run it goes to the private curl config file, since it
+may hold credentials) except for the hosts of `proxyBypass` (`--noproxy`). The OAuth token request
+uses the same setting. The VS Code extension sends requests from Node and ignores these fields.
+
 ### Network monitor
 
 **Run with Network Monitor** and **Debug with Network Monitor** (right-click a Spring Boot
@@ -262,8 +285,8 @@ HTTP basic / bearer / API key / OAuth credentials) ends up in these places, all 
 - **Plugin storage** keeps the text of env files outside the project (read when a run starts, so
   the scripts written while OpenIDEA lists configurations have their values). Entries no
   configuration refers to any more are removed when run.json is saved.
-- **HTTP requests**: headers, credentials, the OAuth client id and secret, and a URL with an API
-  key in its query are not curl arguments (which other local users could read from the process
+- **HTTP requests**: headers, credentials, the OAuth client id and secret, a custom proxy URL, and a
+  URL with an API key in its query are not curl arguments (which other local users could read from the process
   list). The helper script writes them to a curl config file next to itself, readable by you only
   (`umask 077`; on Windows inside the owner-only data folder), passes it with `curl -K` and
   removes it when curl ends. A request body is still an argument of curl. The "copy as curl"
