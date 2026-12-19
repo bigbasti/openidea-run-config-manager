@@ -89,6 +89,9 @@ impl Views for Main {
         if view == editor::DIALOG {
             return Ok(View::message("The configuration editor is shown by the plugin's page."));
         }
+        if view == adapters::http_request::dialog::DIALOG {
+            return Ok(View::message("The placeholders are shown by the plugin's page."));
+        }
         if view == ports::dialog::DIALOG {
             return Ok(View::message("The ports are shown by the plugin's page."));
         }
@@ -111,6 +114,10 @@ impl Views for Main {
     fn handle(&mut self, view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
         if view == editor::DIALOG {
             editor::on_view_event(event, ctx);
+            return Ok(());
+        }
+        if view == adapters::http_request::dialog::DIALOG {
+            adapters::http_request::dialog::on_view_event(event, ctx);
             return Ok(());
         }
         if view == ports::dialog::DIALOG {

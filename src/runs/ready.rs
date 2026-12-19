@@ -74,6 +74,10 @@ fn build_ready(kind: &str) -> Vec<Regex> {
             r"Local:\s+https?://[^\s]+",
             r"(?i)webpack [\d.]+ compiled successfully",
             r"(?i)compiled successfully in \d+\s*ms",
+            // webpack / Rspack's own summary, e.g. Docusaurus: `client (Rspack 1.7.12) compiled successfully`.
+            r"(?i)\((?:webpack|rspack) [\w.-]+\) compiled successfully",
+            r"(?i)\brspack [\w.-]* ?compiled successfully",
+            r"(?i)running at:? https?://",
             r"(?i)ready - started server on",
             r"Ready in \d+(\.\d+)?\s*(ms|s)",
             r"(?i)server (is )?(running|listening) on",
@@ -229,9 +233,13 @@ pub fn rebuild_patterns(cfg: &RunConfig) -> &'static [Regex] {
     rebuild_for(cfg.kind())
 }
 
-/// True when any pattern matches `text`.
+static ANSI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])").expect("built-in pattern"));
+
+/// True when any pattern matches `text`. Colour and cursor escapes (dev servers colour their
+/// output) are ignored: `\x1b[32mCompiled\x1b[39m successfully` reads as `Compiled successfully`.
 pub fn signals(text: &str, patterns: &[Regex]) -> bool {
-    patterns.iter().any(|p| p.is_match(text))
+    let text = if text.contains('\x1b') { ANSI.replace_all(text, "") } else { std::borrow::Cow::Borrowed(text) };
+    patterns.iter().any(|p| p.is_match(&text))
 }
 
 #[cfg(test)]
@@ -291,6 +299,11 @@ mod tests {
         assert!(ready("npm", "Server listening on port 3000"));
         assert!(ready("npm", "App is running on http://localhost:3000"));
         assert!(ready("npm", "TARDIS mock listening on http://127.0.0.1:9191"));
+        // Docusaurus on Rspack (webpackbar's summary, then the infrastructure logger's line).
+        assert!(ready("npm", "Client\n  ██████████ (100%) emitting after emit\n\n  client (Rspack 1.7.12) compiled successfully\n"));
+        assert!(ready("npm", "\u{1b}[32m✔\u{1b}[39m Client\n  \u{1b}[32mCompiled\u{1b}[39m successfully in 2.1s"));
+        assert!(ready("npm", "[SUCCESS] Docusaurus website is running at: http://localhost:3000/"));
+        assert!(ready("npm", "Rspack compiled successfully"));
     }
 
     #[test]

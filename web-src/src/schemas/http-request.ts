@@ -5,7 +5,8 @@ import type { FormSchema } from '../shared/formSchema';
 import { dependsOnField, envFilesField } from './sharedFields';
 
 const VAR_SYNTAX_HINT =
-  'Supports `${env:VAR}` (from `.env` files / process env), `${workspaceFolder}`, and `${userHome}`. Unresolved variables expand to an empty string at request time.';
+  'Supports `${env:VAR}` (from `.env` files / process env), `${workspaceFolder}`, and `${userHome}`. Unresolved variables expand to an empty string at request time. ' +
+  'Placeholders `{NAME:DEFAULT}` (e.g. `https://api-{ENV:dev}.example.com`) are asked for when the request runs from the tree, prefilled with the last value used; other starts use the last value or the default.';
 
 export const ASSERT_NOTICE = "Assert scripts aren't run in OpenIDEA yet \u2014 this request passes on any 2xx.";
 

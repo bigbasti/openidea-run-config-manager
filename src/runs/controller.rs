@@ -780,7 +780,9 @@ fn run_output(e: &RunOutputEvent) -> bool {
     let Some((root, mut st, cfg_id)) = locate_output(&e.run_id, e.config_id.as_deref()) else { return false };
     let Some(rec) = st.get_mut(&cfg_id) else { return false };
     if rec.kind == "http-request" {
-        crate::httpview::output(&root, &cfg_id, &e.run_id, &e.stream, &e.text);
+        // Keyed by the operation (`start`'s id, also `run-exited`'s): the host names the output by
+        // its own run id (`run-<n>`), which the record was found by or not at all.
+        crate::httpview::output(&root, &cfg_id, &rec.op_id, &e.stream, &e.text);
     }
     if (rec.is_detached() || rec.control.is_some()) && rec.op_id == e.run_id {
         heal(rec, &e.run_id);

@@ -98,6 +98,23 @@ fn a_panel_request_shows_its_response_when_curl_ends() {
     assert_eq!(host.clipboard().as_deref(), Some("{\"id\":4711,\"items\":[1,2]}"));
 }
 
+/// The host names a run's output by its run id (`run-<n>`), not by the operation id that
+/// `start` returned and `run-exited` carries; the IDE's own lines come as `system`.
+#[test]
+fn output_under_the_hosts_run_id_is_the_response() {
+    let (host, project) = setup(vec![request("a", "panel")], &["process:sh", "run.output"]);
+    let op = start(&project, "a").unwrap();
+    assert_ne!(op, "run-7");
+    let out = |text: &str, stream: &str| on_event(&ev("run-output", json!({"runId":"run-7","configId":"rcm-a","stream":stream,"text":text})));
+    out("/usr/bin/curl -sS -i https://api.example.com/orders", "system");
+    out("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"ok\":true}", "stdout");
+    out("\nProcess finished with exit code 0\n", "system");
+    on_event(&ev("run-exited", json!({"id":op,"config":"rcm-a","status":0,"killed":false})));
+    let r = page(&host).into_iter().rev().find(|m| m["cmd"] == "responses").unwrap()["response"].clone();
+    assert!(r["error"].is_null(), "{r}");
+    assert_eq!((r["status"].as_u64(), r["body"].as_str()), (Some(200), Some("{\"ok\":true}")));
+}
+
 #[test]
 fn a_request_without_an_answer_shows_curls_error() {
     let (host, project) = setup(vec![request("a", "panel")], &["process:sh", "run.output"]);
@@ -150,4 +167,108 @@ fn a_recorded_redirect_ends_in_the_final_answer() {
     assert_eq!((line.as_str(), status), ("HTTP/1.0 200 OK", 200));
     assert!(headers.iter().any(|(k, v)| k == "Content-type" && v.starts_with("text/html")), "{headers:?}");
     assert!(body.starts_with("<!DOCTYPE HTML") && body.len() == 350, "{}", body.len());
+}
+
+#[test]
+fn the_response_shows_the_filled_in_url() {
+    let mut r = request("a", "panel");
+    r["typeOptions"]["url"] = json!("https://api-{ENV:dev}.example.com/orders");
+    let (host, project) = setup(vec![r], &["process:sh", "run.output"]);
+    let op = start(&project, "a").unwrap();
+    on_event(&ev("run-output", json!({"runId":op,"configId":"rcm-a","stream":"stdout","text":"HTTP/1.1 200 OK\r\n\r\n"})));
+    on_event(&ev("run-exited", json!({"id":op,"config":"rcm-a","status":0,"killed":false})));
+    let r = page(&host).into_iter().rev().find(|m| m["cmd"] == "responses").unwrap()["response"].clone();
+    assert_eq!(r["url"], "https://api-dev.example.com/orders?page=2");
+}
+
+mod placeholder_dialog {
+    use super::*;
+    use crate::adapters::http_request::dialog::{self as pd, DIALOG as PD};
+    use crate::adapters::http_request::placeholders::{remember, remembered};
+    use crate::runs::RunState;
+    use std::collections::HashMap;
+
+    fn with_placeholders(id: &str) -> Value {
+        let mut r = request(id, "output");
+        r["typeOptions"]["url"] = json!("https://api-{ENV:dev}.example.com/{PATH:orders}");
+        r
+    }
+
+    fn tree_run(host: &MockHost, id: &str) {
+        let msg = json!({"cmd":"action","action":"run","key":format!("cfg:{id}")});
+        Main.handle(crate::view::VIEW, ViewEvent::Message(msg.to_string()), &host.invocation()).unwrap();
+    }
+
+    fn send(host: &MockHost, m: Value) {
+        Main.handle(PD, ViewEvent::Message(m.to_string()), &host.invocation()).unwrap();
+    }
+
+    fn rows(host: &MockHost) -> Value {
+        host.view_messages().into_iter().filter(|(v, _)| v == PD).map(|(_, t)| serde_json::from_str::<Value>(&t).unwrap()).last().unwrap()
+    }
+
+    #[test]
+    fn a_run_with_placeholders_asks_first() {
+        let (host, _p) = setup(vec![with_placeholders("a")], &["process:sh"]);
+        remember(ROOT, &HashMap::from([("ENV".to_string(), "prod".to_string())]));
+        tree_run(&host, "a");
+        assert!(host.revealed_views().contains(&PD.to_string()));
+        assert!(RunState::load(ROOT).get("a").is_none(), "nothing started yet");
+        send(&host, json!({"cmd":"ready"}));
+        let m = rows(&host);
+        assert_eq!(m["cmd"], "placeholders");
+        assert_eq!(m["name"], "Req a");
+        assert_eq!(
+            m["rows"],
+            json!([{"name":"ENV","default":"dev","value":"prod"},{"name":"PATH","default":"orders","value":"orders"}])
+        );
+    }
+
+    #[test]
+    fn run_remembers_the_values_and_starts() {
+        let (host, _p) = setup(vec![with_placeholders("a")], &["process:sh"]);
+        tree_run(&host, "a");
+        send(&host, json!({"cmd":"run","values":{"ENV":"test","PATH":"items"}}));
+        assert!(RunState::load(ROOT).get("a").is_some(), "started");
+        assert_eq!(rows(&host), json!({"cmd":"close"}), "the page closes once the run started");
+        let kept = remembered(ROOT);
+        assert_eq!((kept["ENV"].as_str(), kept["PATH"].as_str()), ("test", "items"));
+        let path = crate::launch::scripts::script_path(ROOT, "rcm-a", Platform::Mac).unwrap();
+        let script = openidea_plugin::host::fs::read_file(&path).unwrap();
+        assert!(script.contains("https://api-test.example.com/items"), "{script}");
+        // A second run message (double click) does not start twice.
+        send(&host, json!({"cmd":"run","values":{"ENV":"x"}}));
+        assert_eq!(remembered(ROOT)["ENV"], "test");
+    }
+
+    #[test]
+    fn cancel_or_close_starts_nothing() {
+        let (host, _p) = setup(vec![with_placeholders("a")], &["process:sh"]);
+        remember(ROOT, &HashMap::from([("ENV".to_string(), "prod".to_string())]));
+        tree_run(&host, "a");
+        send(&host, json!({"cmd":"cancel"}));
+        send(&host, json!({"cmd":"run","values":{"ENV":"x"}}));
+        assert!(RunState::load(ROOT).get("a").is_none());
+        assert_eq!(remembered(ROOT)["ENV"], "prod");
+        tree_run(&host, "a");
+        Main.handle(PD, ViewEvent::Other { kind: "closed".into(), data: "{}".into() }, &host.invocation()).unwrap();
+        send(&host, json!({"cmd":"run","values":{"ENV":"x"}}));
+        assert!(RunState::load(ROOT).get("a").is_none());
+    }
+
+    #[test]
+    fn a_page_without_a_request_closes() {
+        let (host, _p) = setup(vec![with_placeholders("a")], &["process:sh"]);
+        send(&host, json!({"cmd":"ready"}));
+        assert_eq!(rows(&host), json!({"cmd":"close"}));
+    }
+
+    #[test]
+    fn a_request_without_placeholders_starts_right_away() {
+        let (host, _p) = setup(vec![request("a", "output")], &["process:sh"]);
+        tree_run(&host, "a");
+        assert!(!host.revealed_views().contains(&PD.to_string()));
+        assert!(RunState::load(ROOT).get("a").is_some());
+        let _ = pd::DIALOG;
+    }
 }

@@ -28,6 +28,8 @@ use crate::util::shell::{command_line, Seg, Word};
 use crate::vars::VarCtx;
 
 pub mod curl;
+pub mod dialog;
+pub mod placeholders;
 
 pub struct HttpRequest;
 
@@ -104,6 +106,7 @@ impl Adapter for HttpRequest {
         if cfg.opt_str("url").trim().is_empty() {
             return Err("the URL is empty".to_string());
         }
+        let cfg = &placeholders::resolved(&ctx.root, cfg);
         let p = ctx.platform;
         let built = curl::build(cfg, &vars_of(&ctx.root, p), curl::Target::Run);
         let cwd = Word::lit(&ctx.root);
@@ -260,6 +263,7 @@ static ACTIONS: Actions = Actions;
 /// Variable references stay references (`"${API_TOKEN}"`): the command resolves them in the shell
 /// it is pasted into, and no secret value is read or sent here.
 pub fn copy_curl(cfg: &RunConfig, root: &str, target: &str, p: Platform) -> String {
+    let cfg = &placeholders::resolved(root, cfg);
     let built = curl::build(cfg, &vars_of(root, p), curl::Target::Preview);
     let args = match (target, &built.token) {
         ("token", Some(t)) => t,

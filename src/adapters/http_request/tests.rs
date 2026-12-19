@@ -608,3 +608,22 @@ fn a_custom_proxy_reaches_curl_through_the_config_file() {
     assert!(text.contains("printf '%s = \"%s\"\\n' proxy \"$(rcm_cq 'http://u:p@proxy:3128')\""), "{text}");
     assert!(text.contains("'--noproxy' 'localhost'"), "{text}");
 }
+
+#[test]
+fn placeholders_are_filled_with_remembered_values_else_defaults() {
+    let _h = MockHost::install().with_capabilities(&["storage"]);
+    let c = cfg(json!({"url": "https://a-{ENV:dev}.de/x"}));
+    let url = || {
+        let s = HttpRequest.launch(&c, &ctx_for(Platform::Mac)).unwrap();
+        rendered(&s.args, Platform::Mac).into_iter().find(|a| a.contains("https://")).unwrap()
+    };
+    assert_eq!(url(), "'https://a-dev.de/x'");
+    assert!(copy_curl(&c, "/ws", "request", Platform::Mac).contains("https://a-dev.de/x"));
+    placeholders::remember("/ws", &std::collections::HashMap::from([("OLD".to_string(), "x".to_string())]));
+    placeholders::remember("/ws", &std::collections::HashMap::from([("ENV".to_string(), "prod".to_string())]));
+    assert_eq!(url(), "'https://a-prod.de/x'");
+    assert!(copy_curl(&c, "/ws", "request", Platform::Mac).contains("https://a-prod.de/x"));
+    let kept = placeholders::remembered("/ws");
+    assert_eq!((kept["OLD"].as_str(), kept["ENV"].as_str()), ("x", "prod"));
+    assert!(placeholders::remembered("/other").is_empty(), "per project");
+}

@@ -107,7 +107,7 @@ pub fn begin(root: &str, cfg: &RunConfig, op_id: &str) {
             Capture {
                 op_id: op_id.to_string(),
                 method: method_of(cfg),
-                url: url_of(cfg),
+                url: url_of(&crate::adapters::http_request::placeholders::resolved(root, cfg)),
                 name: cfg.name().to_string(),
                 config_id: cfg.id().to_string(),
                 started_ms: now_ms(),
@@ -119,8 +119,12 @@ pub fn begin(root: &str, cfg: &RunConfig, op_id: &str) {
     });
 }
 
-/// A chunk of the run's output (cheap when nothing is captured).
+/// A chunk of the run's output (cheap when nothing is captured). The IDE's own lines (`system`:
+/// the command line, "Process finished…") are not curl's and stay out of the response.
 pub fn output(root: &str, config_id: &str, op_id: &str, stream: &str, text: &str) {
+    if stream == "system" {
+        return;
+    }
     CAPTURES.with(|c| {
         let mut c = c.borrow_mut();
         let Some(cap) = c.get_mut(&(root.to_string(), config_id.to_string())) else { return };

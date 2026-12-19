@@ -22,6 +22,7 @@ export default defineConfig({
         monitor: path.resolve(import.meta.dirname, "monitor.html"),
         network: path.resolve(import.meta.dirname, "network.html"),
         response: path.resolve(import.meta.dirname, "response.html"),
+        placeholders: path.resolve(import.meta.dirname, "placeholders.html"),
       },
     },
   },
