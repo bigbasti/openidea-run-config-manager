@@ -1,0 +1,143 @@
+//! `{NAME:DEFAULT}` placeholders in the text fields of an HTTP request (URL, query rows, headers,
+//! body, auth, proxy: every string of `typeOptions`). NAME starts with a letter or `_`, then
+//! letters, digits, `_`, `-`, `.`; the colon is required (`{NAME:}` is an empty default) and the
+//! default runs to the first `}`. A `{` right after `$` is not one: `${env:X}` keeps its meaning.
+//!
+//! A tree Run asks for the values first (the `placeholders` dialog); they are remembered per
+//! project and name in plugin storage (never in run.json). Every launch fills the placeholders
+//! with the remembered values, else the defaults.
+
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde_json::Value;
+
+use crate::model::RunConfig;
+
+static PLACEHOLDER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\{([A-Za-z_][A-Za-z0-9_.\-]*):([^{}]*)\}").expect("built-in pattern"));
+
+/// A placeholder as first seen in the request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placeholder {
+    pub name: String,
+    pub default: String,
+}
+
+/// The placeholders of `s` as `(range, name, default)`; `${…}` excluded.
+fn matches(s: &str) -> impl Iterator<Item = (std::ops::Range<usize>, &str, &str)> {
+    PLACEHOLDER.captures_iter(s).filter_map(move |c| {
+        let m = c.get(0)?;
+        if s[..m.start()].ends_with('$') {
+            return None;
+        }
+        Some((m.range(), c.get(1)?.as_str(), c.get(2)?.as_str()))
+    })
+}
+
+fn strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
+    match v {
+        Value::String(s) => out.push(s),
+        Value::Array(a) => a.iter().for_each(|x| strings(x, out)),
+        Value::Object(o) => o.values().for_each(|x| strings(x, out)),
+        _ => {}
+    }
+}
+
+/// The distinct placeholders of `cfg`'s `typeOptions`, the URL's first, then in field order; the
+/// first default of a name wins.
+pub fn find(cfg: &RunConfig) -> Vec<Placeholder> {
+    let opts = cfg.to_value().get("typeOptions").cloned().unwrap_or(Value::Null);
+    let mut texts = vec![cfg.opt_str("url")];
+    strings(&opts, &mut texts);
+    let mut out: Vec<Placeholder> = Vec::new();
+    for t in texts {
+        for (_, name, default) in matches(t) {
+            if !out.iter().any(|p| p.name == name) {
+                out.push(Placeholder { name: name.to_string(), default: default.to_string() });
+            }
+        }
+    }
+    out
+}
+
+/// `s` with each placeholder replaced by its value in `values`, else its default.
+pub fn substitute_str(s: &str, values: &HashMap<String, String>) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut at = 0;
+    for (range, name, default) in matches(s) {
+        out.push_str(&s[at..range.start]);
+        out.push_str(values.get(name).map_or(default, String::as_str));
+        at = range.end;
+    }
+    out.push_str(&s[at..]);
+    out
+}
+
+fn substitute_value(v: &mut Value, values: &HashMap<String, String>) {
+    match v {
+        Value::String(s) => *s = substitute_str(s, values),
+        Value::Array(a) => a.iter_mut().for_each(|x| substitute_value(x, values)),
+        Value::Object(o) => o.values_mut().for_each(|x| substitute_value(x, values)),
+        _ => {}
+    }
+}
+
+/// `cfg` with every string of its `typeOptions` substituted.
+pub fn substitute(cfg: &RunConfig, values: &HashMap<String, String>) -> RunConfig {
+    let mut v = cfg.to_value();
+    if let Some(opts) = v.get_mut("typeOptions") {
+        substitute_value(opts, values);
+    }
+    RunConfig::from_value(v).unwrap_or_else(|_| cfg.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn req(opts: Value) -> RunConfig {
+        RunConfig::from_value(json!({"id":"a","name":"a","type":"http-request","typeOptions":opts})).unwrap()
+    }
+
+    fn p(name: &str, default: &str) -> Placeholder {
+        Placeholder { name: name.into(), default: default.into() }
+    }
+
+    #[test]
+    fn finds_distinct_names_url_first() {
+        let c = req(json!({"url":"https://a-{ENV:dev}.x.de/{ENV:prod}/{ID:}","method":"GET"}));
+        assert_eq!(find(&c), vec![p("ENV", "dev"), p("ID", "")]);
+    }
+
+    #[test]
+    fn json_bodies_and_env_references_are_not_placeholders() {
+        let c = req(json!({"url":"https://x.de/${env:HOME}","bodyRaw":"{\"a\":1, \"b\":{\"c\":2}}","proxyUrl":"${HOST:x}"}));
+        assert!(find(&c).is_empty(), "{:?}", find(&c));
+    }
+
+    #[test]
+    fn every_text_field_counts() {
+        let c = req(json!({"url":"https://x.de",
+            "headers":[{"key":"Authorization","value":"Bearer {TOKEN:abc}","enabled":true}],
+            "queryParams":[{"key":"page","value":"{PAGE:1}","enabled":true}],
+            "authBasic":{"username":"{USER:me}","password":""}}));
+        let names: Vec<String> = find(&c).into_iter().map(|p| p.name).collect();
+        for n in ["TOKEN", "PAGE", "USER"] {
+            assert!(names.contains(&n.to_string()), "{n} in {names:?}");
+        }
+    }
+
+    #[test]
+    fn substitution_uses_values_then_defaults() {
+        let c = req(json!({"url":"https://a-{ENV:dev}.x.de/{ENV:prod}/{ID:}/${env:HOME}",
+            "headers":[{"key":"X-{K:k}","value":"{V:v}","enabled":true}]}));
+        let values = HashMap::from([("ENV".to_string(), "prod".to_string())]);
+        let s = substitute(&c, &values);
+        assert_eq!(s.opt_str("url"), "https://a-prod.x.de/prod//${env:HOME}");
+        assert_eq!(s.opt("headers").unwrap()[0], json!({"key":"X-k","value":"v","enabled":true}));
+        assert_eq!(substitute_str("{A:1}{B:2}", &HashMap::new()), "12");
+    }
+}
