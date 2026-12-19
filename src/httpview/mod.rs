@@ -107,7 +107,7 @@ pub fn begin(root: &str, cfg: &RunConfig, op_id: &str) {
             Capture {
                 op_id: op_id.to_string(),
                 method: method_of(cfg),
-                url: url_of(cfg),
+                url: url_of(&crate::adapters::http_request::placeholders::resolved(root, cfg)),
                 name: cfg.name().to_string(),
                 config_id: cfg.id().to_string(),
                 started_ms: now_ms(),

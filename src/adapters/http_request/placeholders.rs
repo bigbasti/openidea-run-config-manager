@@ -93,6 +93,38 @@ pub fn substitute(cfg: &RunConfig, values: &HashMap<String, String>) -> RunConfi
     RunConfig::from_value(v).unwrap_or_else(|_| cfg.clone())
 }
 
+fn storage_key(root: &str) -> String {
+    format!("http-placeholders:{root}")
+}
+
+/// The last values the user ran with in project `root`, by name.
+pub fn remembered(root: &str) -> HashMap<String, String> {
+    openidea_plugin::host::storage::get(&storage_key(root))
+        .ok()
+        .flatten()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// Remembers `values` for project `root` (merged: names of other requests keep theirs).
+pub fn remember(root: &str, values: &HashMap<String, String>) {
+    let mut all = remembered(root);
+    all.extend(values.iter().map(|(k, v)| (k.clone(), v.clone())));
+    let text = serde_json::to_string(&all).unwrap_or_default();
+    if let Err(e) = openidea_plugin::host::storage::set(&storage_key(root), &text) {
+        openidea_plugin::host::log(openidea_plugin::LogLevel::Warn, &format!("placeholder values not remembered: {e}"));
+    }
+}
+
+/// `cfg` as it runs in project `root`: placeholders filled with the remembered values, else the
+/// defaults (`cfg` itself when it has none).
+pub fn resolved(root: &str, cfg: &RunConfig) -> RunConfig {
+    if find(cfg).is_empty() {
+        return cfg.clone();
+    }
+    substitute(cfg, &remembered(root))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

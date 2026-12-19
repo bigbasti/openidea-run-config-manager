@@ -168,3 +168,15 @@ fn a_recorded_redirect_ends_in_the_final_answer() {
     assert!(headers.iter().any(|(k, v)| k == "Content-type" && v.starts_with("text/html")), "{headers:?}");
     assert!(body.starts_with("<!DOCTYPE HTML") && body.len() == 350, "{}", body.len());
 }
+
+#[test]
+fn the_response_shows_the_filled_in_url() {
+    let mut r = request("a", "panel");
+    r["typeOptions"]["url"] = json!("https://api-{ENV:dev}.example.com/orders");
+    let (host, project) = setup(vec![r], &["process:sh", "run.output"]);
+    let op = start(&project, "a").unwrap();
+    on_event(&ev("run-output", json!({"runId":op,"configId":"rcm-a","stream":"stdout","text":"HTTP/1.1 200 OK\r\n\r\n"})));
+    on_event(&ev("run-exited", json!({"id":op,"config":"rcm-a","status":0,"killed":false})));
+    let r = page(&host).into_iter().rev().find(|m| m["cmd"] == "responses").unwrap()["response"].clone();
+    assert_eq!(r["url"], "https://api-dev.example.com/orders?page=2");
+}
