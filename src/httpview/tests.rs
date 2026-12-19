@@ -180,3 +180,87 @@ fn the_response_shows_the_filled_in_url() {
     let r = page(&host).into_iter().rev().find(|m| m["cmd"] == "responses").unwrap()["response"].clone();
     assert_eq!(r["url"], "https://api-dev.example.com/orders?page=2");
 }
+
+mod placeholder_dialog {
+    use super::*;
+    use crate::adapters::http_request::dialog::{self as pd, DIALOG as PD};
+    use crate::adapters::http_request::placeholders::{remember, remembered};
+    use crate::runs::RunState;
+    use std::collections::HashMap;
+
+    fn with_placeholders(id: &str) -> Value {
+        let mut r = request(id, "output");
+        r["typeOptions"]["url"] = json!("https://api-{ENV:dev}.example.com/{PATH:orders}");
+        r
+    }
+
+    fn tree_run(host: &MockHost, id: &str) {
+        let msg = json!({"cmd":"action","action":"run","key":format!("cfg:{id}")});
+        Main.handle(crate::view::VIEW, ViewEvent::Message(msg.to_string()), &host.invocation()).unwrap();
+    }
+
+    fn send(host: &MockHost, m: Value) {
+        Main.handle(PD, ViewEvent::Message(m.to_string()), &host.invocation()).unwrap();
+    }
+
+    fn rows(host: &MockHost) -> Value {
+        host.view_messages().into_iter().filter(|(v, _)| v == PD).map(|(_, t)| serde_json::from_str::<Value>(&t).unwrap()).last().unwrap()
+    }
+
+    #[test]
+    fn a_run_with_placeholders_asks_first() {
+        let (host, _p) = setup(vec![with_placeholders("a")], &["process:sh"]);
+        remember(ROOT, &HashMap::from([("ENV".to_string(), "prod".to_string())]));
+        tree_run(&host, "a");
+        assert!(host.revealed_views().contains(&PD.to_string()));
+        assert!(RunState::load(ROOT).get("a").is_none(), "nothing started yet");
+        send(&host, json!({"cmd":"ready"}));
+        let m = rows(&host);
+        assert_eq!(m["cmd"], "placeholders");
+        assert_eq!(m["name"], "Req a");
+        assert_eq!(
+            m["rows"],
+            json!([{"name":"ENV","default":"dev","value":"prod"},{"name":"PATH","default":"orders","value":"orders"}])
+        );
+    }
+
+    #[test]
+    fn run_remembers_the_values_and_starts() {
+        let (host, _p) = setup(vec![with_placeholders("a")], &["process:sh"]);
+        tree_run(&host, "a");
+        send(&host, json!({"cmd":"run","values":{"ENV":"test","PATH":"items"}}));
+        assert!(RunState::load(ROOT).get("a").is_some(), "started");
+        let kept = remembered(ROOT);
+        assert_eq!((kept["ENV"].as_str(), kept["PATH"].as_str()), ("test", "items"));
+        let path = crate::launch::scripts::script_path(ROOT, "rcm-a", Platform::Mac).unwrap();
+        let script = openidea_plugin::host::fs::read_file(&path).unwrap();
+        assert!(script.contains("https://api-test.example.com/items"), "{script}");
+        // A second run message (double click) does not start twice.
+        send(&host, json!({"cmd":"run","values":{"ENV":"x"}}));
+        assert_eq!(remembered(ROOT)["ENV"], "test");
+    }
+
+    #[test]
+    fn cancel_or_close_starts_nothing() {
+        let (host, _p) = setup(vec![with_placeholders("a")], &["process:sh"]);
+        remember(ROOT, &HashMap::from([("ENV".to_string(), "prod".to_string())]));
+        tree_run(&host, "a");
+        send(&host, json!({"cmd":"cancel"}));
+        send(&host, json!({"cmd":"run","values":{"ENV":"x"}}));
+        assert!(RunState::load(ROOT).get("a").is_none());
+        assert_eq!(remembered(ROOT)["ENV"], "prod");
+        tree_run(&host, "a");
+        Main.handle(PD, ViewEvent::Other { kind: "closed".into(), data: "{}".into() }, &host.invocation()).unwrap();
+        send(&host, json!({"cmd":"run","values":{"ENV":"x"}}));
+        assert!(RunState::load(ROOT).get("a").is_none());
+    }
+
+    #[test]
+    fn a_request_without_placeholders_starts_right_away() {
+        let (host, _p) = setup(vec![request("a", "output")], &["process:sh"]);
+        tree_run(&host, "a");
+        assert!(!host.revealed_views().contains(&PD.to_string()));
+        assert!(RunState::load(ROOT).get("a").is_some());
+        let _ = pd::DIALOG;
+    }
+}

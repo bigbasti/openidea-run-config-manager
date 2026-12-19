@@ -28,6 +28,7 @@ use crate::util::shell::{command_line, Seg, Word};
 use crate::vars::VarCtx;
 
 pub mod curl;
+pub mod dialog;
 pub mod placeholders;
 
 pub struct HttpRequest;

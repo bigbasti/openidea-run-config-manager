@@ -83,6 +83,13 @@ web = "web/ports.html"
 width = 900
 height = 600
 
+[[contributes.dialogs]]
+id = "placeholders"
+title = "Request Placeholders"
+web = "web/placeholders.html"
+width = 560
+height = 480
+
 [[contributes.runConfigurations]]
 files = [".vscode/run.json"]
 

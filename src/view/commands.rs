@@ -203,6 +203,9 @@ fn action(project: &Project, action: &str, key: &str) -> Result<(), String> {
         };
     }
     match (action, t) {
+        ("run", Target::Config(id)) if asks_placeholders(project, &id) => {
+            crate::adapters::http_request::dialog::open(project, &find_config(project, &id)?)
+        }
         ("run", Target::Config(id)) if !ports_free(project, &id)? => Ok(()),
         ("run", Target::Config(id)) => runs::start_with_deps(project, &id).map(|_| ()),
         ("debug", Target::Config(id)) if !ports_free(project, &id)? => Ok(()),
@@ -248,6 +251,11 @@ fn action(project: &Project, action: &str, key: &str) -> Result<(), String> {
             Ok(())
         }
     }
+}
+
+/// An HTTP request with `{NAME:DEFAULT}` placeholders: a tree Run asks for the values first.
+fn asks_placeholders(project: &Project, id: &str) -> bool {
+    find_config(project, id).is_ok_and(|c| crate::adapters::http_request::dialog::asks(&c))
 }
 
 /// The port-conflict check of a single Run / Debug from the tree (`ports::guard`): `false` when the
