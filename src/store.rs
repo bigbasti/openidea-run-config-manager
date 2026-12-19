@@ -79,7 +79,19 @@ pub(crate) fn save_if_changed(project: &Project, file: &RunFile) -> Result<bool,
         Err(e) => return Err(e),
     }
     project.write_file(RUN_JSON, &text)?;
+    refresh_ide_list(project);
     Ok(true)
+}
+
+/// Asks the IDE to list the plugin's run configurations of `project` again (API 1.24). The
+/// refresh is asynchronous (the IDE re-lists after this call returns), so unlike running the
+/// "Reload Run Configurations" action it does not call back into the busy plugin. Calls within a
+/// few hundred milliseconds are coalesced by the host; failures (an untrusted project, a call from
+/// inside the configuration listing) only mean the list stays as it is.
+pub fn refresh_ide_list(project: &Project) {
+    if let Err(e) = openidea_plugin::host::refresh_run_configurations(Some(project)) {
+        openidea_plugin::host::log(openidea_plugin::LogLevel::Debug, &format!("run configurations not refreshed: {e}"));
+    }
 }
 
 #[cfg(test)]
@@ -110,6 +122,17 @@ mod tests {
         assert_eq!(out, RunFile::empty());
         assert_eq!(p.read_file(".vscode/run.json").unwrap(), RunFile::empty().to_text());
         assert!(matches!(ConfigStore::load(&p), Loaded::Ok(_)));
+    }
+
+    /// A written run.json asks the IDE to list the configurations again (API 1.24); an unchanged
+    /// one does not.
+    #[test]
+    fn a_written_file_refreshes_the_ides_list() {
+        let (h, p) = setup();
+        let file = RunFile::empty();
+        assert!(save_if_changed(&p, &file).unwrap());
+        assert!(!save_if_changed(&p, &file).unwrap());
+        assert_eq!(h.refreshed_run_configurations(), vec![Some("/p".to_string())]);
     }
 
     #[test]

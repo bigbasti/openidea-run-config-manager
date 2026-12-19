@@ -78,8 +78,8 @@ makes are indented under the request that made them.
 - **Debugging Java, Python and Go:** the app starts waiting for a debugger on its debug port (5005
   for Java by default). Attach with **Run › Attach to Process** or a remote debug configuration.
   JavaScript debugging attaches automatically.
-- A configuration you just created may need **Reload Run Configurations** (Find Action) before
-  OpenIDEA's own Run button knows it. The plugin's tree works right away.
+- OpenIDEA's own Run button picks up new and changed configurations by itself (OpenIDEA 0.1.61
+  or newer); there is no need for **Reload Run Configurations** any more.
 
 ## Permissions
 

@@ -205,8 +205,11 @@ Optional (the plugin works with reduced detection when denied):
 | `build.read` | Lists installed JDKs, Maven and Gradle for the editor. |
 | `clipboard` | Network monitor: Copy as cURL, Copy URL, copy a body. |
 
-There is no `ide.commands`: a plugin-triggered IDE reload deadlocks the host, so the plugin cannot
-make the IDE reload its run configurations itself (see [Known limitations](#known-limitations)).
+There is no `ide.commands`: running the IDE's "Reload Run Configurations" action from the plugin
+deadlocks the host. Instead, whenever run.json changes (the plugin's own save, an edit by hand, a
+checkout), the plugin asks the IDE to list its configurations again with
+`run.refresh-configurations` (API 1.24, OpenIDEA 0.1.61), which is asynchronous and needs no
+capability.
 
 ## Shared-file compatibility (`.vscode/run.json`)
 
@@ -249,9 +252,9 @@ not been checked on a real Windows machine yet.
 
 ## Known limitations
 
-- OpenIDEA lists configurations when it reloads its run configurations. A configuration you just
-  created or edited and start before that reload gets a hint: run **Reload Run Configurations**
-  (Find Action) and start it again, or press **Run in Terminal** to run it in a Terminal tab now.
+- The IDE re-lists the configurations shortly after run.json changes. A configuration started in
+  that moment (before the IDE listed it) gets a hint: start it again in a moment, or press
+  **Run in Terminal** to run it in a Terminal tab now.
 - A plugin reload (an update, disable/enable, or the disable that follows repeated crashes) makes
   OpenIDEA forget the plugin's runs, so they show as detached first. The plugin then re-attaches
   them (see [Re-attaching runs](#re-attaching-runs-after-a-plugin-reload) above). Runs it cannot
