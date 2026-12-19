@@ -1,0 +1,48 @@
+/*
+ * The Request Placeholders dialog. Colours come only from the IDE (`--openidea-*`); the fallbacks
+ * are CSS system colours.
+ */
+:root {
+  color-scheme: light dark;
+  --p-bg: var(--openidea-bg, Canvas);
+  --p-bg-input: var(--openidea-bg-input, Field);
+  --p-fg: var(--openidea-fg, CanvasText);
+  --p-fg-muted: var(--openidea-fg-muted, GrayText);
+  --p-border: var(--openidea-border, color-mix(in srgb, var(--p-fg) 22%, transparent));
+  --p-focus: var(--openidea-focus-ring, Highlight);
+  --p-accent: var(--openidea-accent, Highlight);
+  --p-on-accent: var(--openidea-fg-on-accent, HighlightText);
+}
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  font-family: var(--openidea-font-ui, system-ui, sans-serif);
+  font-size: var(--openidea-font-size, 13px);
+  color: var(--p-fg);
+  background: var(--p-bg);
+}
+.empty { padding: 16px; color: var(--p-fg-muted); }
+.placeholders { display: flex; flex-direction: column; height: 100%; padding: 16px; }
+h2 { font-size: 15px; font-weight: 600; margin: 0 0 4px; overflow-wrap: anywhere; }
+.muted { color: var(--p-fg-muted); }
+p.muted { margin: 0 0 14px; }
+.rows { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+.row { display: grid; grid-template-columns: minmax(90px, max-content) 1fr; gap: 12px; align-items: start; }
+.row label { padding-top: 6px; font-family: var(--openidea-font-mono, ui-monospace, monospace); overflow-wrap: anywhere; }
+.field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.field input {
+  width: 100%; height: 28px; padding: 0 8px; border-radius: 4px;
+  background: var(--p-bg-input); color: var(--p-fg); border: 1px solid var(--p-border);
+  font: inherit; outline: none;
+}
+.field input:focus { border-color: var(--p-focus); box-shadow: 0 0 0 1px var(--p-focus); }
+.hint { font-size: 11px; }
+.buttons { display: flex; justify-content: flex-end; gap: 8px; padding-top: 14px; }
+button {
+  height: 28px; padding: 0 14px; border-radius: 4px; font: inherit; cursor: pointer;
+  border: 1px solid var(--p-border); background: transparent; color: var(--p-fg);
+}
+button.primary { background: var(--p-accent); color: var(--p-on-accent); border-color: var(--p-accent); }
+button:focus-visible { outline: 2px solid var(--p-focus); outline-offset: 1px; }

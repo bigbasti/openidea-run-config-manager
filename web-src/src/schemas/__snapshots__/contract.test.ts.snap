@@ -806,7 +806,7 @@ A missing file is highlighted in orange and skipped at run time (the launch cont
         "equals": "custom",
         "key": "typeOptions.proxyMode",
       },
-      "help": "http://, https:// or socks5:// with host and port. Credentials may be included (http://user:pass@host:port); in a run they are passed to curl through a file only you can read, not on its command line. Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time.",
+      "help": "http://, https:// or socks5:// with host and port. Credentials may be included (http://user:pass@host:port); in a run they are passed to curl through a file only you can read, not on its command line. Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time. Placeholders \`{NAME:DEFAULT}\` (e.g. \`https://api-{ENV:dev}.example.com\`) are asked for when the request runs from the tree, prefilled with the last value used; other starts use the last value or the default.",
       "key": "typeOptions.proxyUrl",
       "kind": "text",
       "label": "Proxy URL",
@@ -905,7 +905,7 @@ Recursive: a dependency with its own dependencies triggers them first. Cycles ar
         "\${env:API_BASE}/health",
         "http://localhost:8080/actuator/info",
       ],
-      "help": "Full URL including scheme. Query parameters can be added inline or via the editor below — both work, the editor entries are appended after any inline \`?...\`. Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time.",
+      "help": "Full URL including scheme. Query parameters can be added inline or via the editor below — both work, the editor entries are appended after any inline \`?...\`. Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time. Placeholders \`{NAME:DEFAULT}\` (e.g. \`https://api-{ENV:dev}.example.com\`) are asked for when the request runs from the tree, prefilled with the last value used; other starts use the last value or the default.",
       "key": "typeOptions.url",
       "kind": "text",
       "label": "URL",
@@ -929,7 +929,7 @@ Recursive: a dependency with its own dependencies triggers them first. Cycles ar
 
 Both keys and values support \`\${VAR}\` interpolation.
 
-Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time.",
+Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time. Placeholders \`{NAME:DEFAULT}\` (e.g. \`https://api-{ENV:dev}.example.com\`) are asked for when the request runs from the tree, prefilled with the last value used; other starts use the last value or the default.",
       "key": "typeOptions.queryParams",
       "kind": "kvList",
       "label": "Query parameters",
@@ -939,7 +939,7 @@ Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFold
 
 \`Authorization\` is set automatically from the **Auth** section unless you add it here.
 
-Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time.",
+Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time. Placeholders \`{NAME:DEFAULT}\` (e.g. \`https://api-{ENV:dev}.example.com\`) are asked for when the request runs from the tree, prefilled with the last value used; other starts use the last value or the default.",
       "key": "typeOptions.headers",
       "kind": "httpHeaders",
       "label": "Headers",
@@ -979,7 +979,7 @@ Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFold
         "equals": "basic",
         "key": "typeOptions.authKind",
       },
-      "help": "Username for HTTP Basic auth. Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time.",
+      "help": "Username for HTTP Basic auth. Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time. Placeholders \`{NAME:DEFAULT}\` (e.g. \`https://api-{ENV:dev}.example.com\`) are asked for when the request runs from the tree, prefilled with the last value used; other starts use the last value or the default.",
       "key": "typeOptions.authBasic.username",
       "kind": "text",
       "label": "Username",
@@ -1061,7 +1061,7 @@ Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFold
 
 The runner \`POST\`s \`grant_type=client_credentials\` here, reads \`access_token\` from the JSON response, and uses it as a Bearer token.
 
-Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time.",
+Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time. Placeholders \`{NAME:DEFAULT}\` (e.g. \`https://api-{ENV:dev}.example.com\`) are asked for when the request runs from the tree, prefilled with the last value used; other starts use the last value or the default.",
       "key": "typeOptions.authOAuthClientCredentials.tokenUrl",
       "kind": "text",
       "label": "Token endpoint URL",
@@ -1073,7 +1073,7 @@ Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFold
         "equals": "oauth-client-credentials",
         "key": "typeOptions.authKind",
       },
-      "help": "OAuth client identifier issued by your authorization server. Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time.",
+      "help": "OAuth client identifier issued by your authorization server. Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time. Placeholders \`{NAME:DEFAULT}\` (e.g. \`https://api-{ENV:dev}.example.com\`) are asked for when the request runs from the tree, prefilled with the last value used; other starts use the last value or the default.",
       "key": "typeOptions.authOAuthClientCredentials.clientId",
       "kind": "text",
       "label": "Client ID",
@@ -1163,7 +1163,7 @@ Switch to **body** when your server requires \`client_id\` / \`client_secret\` a
 
 Variables are expanded **after** stringification, so put \`\${env:NAME}\` inside string values, not as bare tokens.
 
-Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time.",
+Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time. Placeholders \`{NAME:DEFAULT}\` (e.g. \`https://api-{ENV:dev}.example.com\`) are asked for when the request runs from the tree, prefilled with the last value used; other starts use the last value or the default.",
       "key": "typeOptions.bodyRaw",
       "kind": "textarea",
       "label": "JSON body",
@@ -1180,7 +1180,7 @@ Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFold
 
 Toggle the checkbox to disable a row without removing it.
 
-Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time.",
+Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time. Placeholders \`{NAME:DEFAULT}\` (e.g. \`https://api-{ENV:dev}.example.com\`) are asked for when the request runs from the tree, prefilled with the last value used; other starts use the last value or the default.",
       "key": "typeOptions.bodyForm",
       "kind": "kvList",
       "label": "Form fields",
@@ -1190,7 +1190,7 @@ Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFold
         "equals": "raw",
         "key": "typeOptions.bodyKind",
       },
-      "help": "Body sent as text/plain (override Content-Type via Headers if needed). Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time.",
+      "help": "Body sent as text/plain (override Content-Type via Headers if needed). Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time. Placeholders \`{NAME:DEFAULT}\` (e.g. \`https://api-{ENV:dev}.example.com\`) are asked for when the request runs from the tree, prefilled with the last value used; other starts use the last value or the default.",
       "key": "typeOptions.bodyRaw",
       "kind": "textarea",
       "label": "Raw body",
@@ -1202,7 +1202,7 @@ Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFold
         "equals": "xml",
         "key": "typeOptions.bodyKind",
       },
-      "help": "Sent with Content-Type application/xml. Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time.",
+      "help": "Sent with Content-Type application/xml. Supports \`\${env:VAR}\` (from \`.env\` files / process env), \`\${workspaceFolder}\`, and \`\${userHome}\`. Unresolved variables expand to an empty string at request time. Placeholders \`{NAME:DEFAULT}\` (e.g. \`https://api-{ENV:dev}.example.com\`) are asked for when the request runs from the tree, prefilled with the last value used; other starts use the last value or the default.",
       "key": "typeOptions.bodyRaw",
       "kind": "textarea",
       "label": "XML body",
