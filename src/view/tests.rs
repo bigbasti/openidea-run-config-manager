@@ -624,6 +624,7 @@ fn unlisted_config_shows_one_hint_with_run_in_terminal() {
     let (host, _project, reloads) = unlisted_host(Platform::Mac);
     action(&host, "run", "cfg:a");
     assert_eq!(reloads.get(), 0, "never runs the IDE action (it deadlocks the host)");
+    assert!(host.refreshed_run_configurations().contains(&Some(ROOT.to_string())), "asks the IDE to list it (API 1.24, asynchronous)");
     assert!(host.timers().is_empty(), "no retry timers");
     assert!(RunState::load(ROOT).records.is_empty(), "the Preparing record is removed");
     let h = hints(&host);
@@ -632,7 +633,7 @@ fn unlisted_config_shows_one_hint_with_run_in_terminal() {
     assert_eq!(h[0].notification.title, "Run Configurations");
     assert_eq!(
         h[0].notification.body,
-        "OpenIDEA hasn't loaded \"Cfg a\" yet. Run 'Reload Run Configurations' (Find Action), then start it again — or run it in a terminal now."
+        "OpenIDEA is still loading \"Cfg a\". Start it again in a moment — or run it in a terminal now."
     );
     assert_eq!(h[0].actions.len(), 1);
     assert_eq!((h[0].actions[0].label.as_str(), h[0].actions[0].command.as_str()), ("Run in Terminal", unlisted::RUN_IN_TERMINAL));
@@ -651,18 +652,20 @@ fn group_run_of_unlisted_configs_shows_one_hint() {
         assert_eq!(reloads.get(), 0);
         assert!(errors(&host).is_empty(), "{:?}", errors(&host));
         if !sequential {
-            assert!(h[0].notification.body.starts_with("OpenIDEA hasn't loaded \"Cfg a\", \"Cfg b\" yet."), "{}", h[0].notification.body);
+            assert!(h[0].notification.body.starts_with("OpenIDEA is still loading \"Cfg a\", \"Cfg b\"."), "{}", h[0].notification.body);
             assert_eq!(h[0].actions[0].argument.as_deref(), Some("a\nb"));
         }
     }
 }
 
 #[test]
-fn ready_and_run_json_changes_do_not_reload_the_ide() {
+fn a_run_json_change_refreshes_the_ides_list_without_the_reload_action() {
     let (host, _project, reloads) = unlisted_host(Platform::Mac);
+    send(&host, json!({"cmd":"ready"}));
+    assert!(host.refreshed_run_configurations().is_empty(), "nothing changed yet");
     let changed = Event::FilesChanged(FilesChanged { project: Some(ROOT.into()), modified: vec![".vscode/run.json".into()], ..FilesChanged::default() });
     Main.handle_events(&[changed], &host.invocation());
-    send(&host, json!({"cmd":"ready"}));
+    assert_eq!(host.refreshed_run_configurations(), vec![Some(ROOT.to_string())]);
     assert_eq!(reloads.get(), 0);
     assert!(host.timers().is_empty());
 }

@@ -70,6 +70,11 @@ impl Plugin for Main {
         let scope = ctx.project().and_then(|p| p.root().ok());
         for p in host::projects().unwrap_or_default() {
             let root = p.root().unwrap_or_default();
+            // run.json changed (an edit by hand, a checkout, the plugin's own save): the IDE's
+            // Run widget lists the configurations as they are now.
+            if all_changed || changed_files.contains(&root) {
+                store::refresh_ide_list(&p);
+            }
             if scope.as_ref().is_some_and(|s| *s != root) {
                 continue;
             }

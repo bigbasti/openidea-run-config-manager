@@ -1,8 +1,11 @@
 //! Configurations OpenIDEA has not listed yet. `host::start_run` only finds configurations in the
-//! IDE's cached list, which the IDE refreshes through its "Reload Run Configurations" action. The
-//! plugin cannot run that action itself: the reload calls back into this (busy) plugin and the two
-//! deadlock until the call budget kills the plugin. So a start that gets `NotFound` tells the user
-//! to reload, with a button that runs the configuration in a terminal instead (`run-in-terminal`).
+//! IDE's cached list. The plugin never runs the IDE's "Reload Run Configurations" action (the
+//! reload calls back into this busy plugin and the two deadlock until the call budget kills it);
+//! it asks for an asynchronous refresh instead (`run.refresh-configurations`, API 1.24) whenever
+//! run.json changes ([`crate::store::refresh_ide_list`]). A start that still gets `NotFound` (right
+//! after the change, before the IDE re-listed) refreshes again and tells the user to start it
+//! again in a moment, with a button that runs the configuration in a terminal now
+//! (`run-in-terminal`).
 //!
 //! The start error travels as a marked line (`<MARK><config id><SEP><name>`) through the
 //! string errors of the controller, orchestrator and tree actions, so every start request (a group
@@ -36,9 +39,9 @@ pub fn parse(line: &str) -> Option<(String, String)> {
 pub fn body(names: &[String]) -> String {
     let list = names.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ");
     if names.len() == 1 {
-        format!("OpenIDEA hasn't loaded {list} yet. Run 'Reload Run Configurations' (Find Action), then start it again — or run it in a terminal now.")
+        format!("OpenIDEA is still loading {list}. Start it again in a moment — or run it in a terminal now.")
     } else {
-        format!("OpenIDEA hasn't loaded {list} yet. Run 'Reload Run Configurations' (Find Action), then start them again — or run them in a terminal now.")
+        format!("OpenIDEA is still loading {list}. Start them again in a moment — or run them in a terminal now.")
     }
 }
 
@@ -47,6 +50,7 @@ pub fn notify(project: &Project, configs: &[(String, String)]) {
     if configs.is_empty() {
         return;
     }
+    crate::store::refresh_ide_list(project);
     let names: Vec<String> = configs.iter().map(|(_, n)| n.clone()).collect();
     let ids: Vec<&str> = configs.iter().map(|(i, _)| i.as_str()).collect();
     let text = body(&names);
@@ -73,8 +77,8 @@ mod tests {
     fn body_for_one_and_many() {
         assert_eq!(
             body(&["Queue Watcher".into()]),
-            "OpenIDEA hasn't loaded \"Queue Watcher\" yet. Run 'Reload Run Configurations' (Find Action), then start it again — or run it in a terminal now."
+            "OpenIDEA is still loading \"Queue Watcher\". Start it again in a moment — or run it in a terminal now."
         );
-        assert!(body(&["a".into(), "b".into()]).starts_with("OpenIDEA hasn't loaded \"a\", \"b\" yet."));
+        assert!(body(&["a".into(), "b".into()]).starts_with("OpenIDEA is still loading \"a\", \"b\". Start them again"));
     }
 }
