@@ -98,6 +98,23 @@ fn a_panel_request_shows_its_response_when_curl_ends() {
     assert_eq!(host.clipboard().as_deref(), Some("{\"id\":4711,\"items\":[1,2]}"));
 }
 
+/// The host names a run's output by its run id (`run-<n>`), not by the operation id that
+/// `start` returned and `run-exited` carries; the IDE's own lines come as `system`.
+#[test]
+fn output_under_the_hosts_run_id_is_the_response() {
+    let (host, project) = setup(vec![request("a", "panel")], &["process:sh", "run.output"]);
+    let op = start(&project, "a").unwrap();
+    assert_ne!(op, "run-7");
+    let out = |text: &str, stream: &str| on_event(&ev("run-output", json!({"runId":"run-7","configId":"rcm-a","stream":stream,"text":text})));
+    out("/usr/bin/curl -sS -i https://api.example.com/orders", "system");
+    out("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"ok\":true}", "stdout");
+    out("\nProcess finished with exit code 0\n", "system");
+    on_event(&ev("run-exited", json!({"id":op,"config":"rcm-a","status":0,"killed":false})));
+    let r = page(&host).into_iter().rev().find(|m| m["cmd"] == "responses").unwrap()["response"].clone();
+    assert!(r["error"].is_null(), "{r}");
+    assert_eq!((r["status"].as_u64(), r["body"].as_str()), (Some(200), Some("{\"ok\":true}")));
+}
+
 #[test]
 fn a_request_without_an_answer_shows_curls_error() {
     let (host, project) = setup(vec![request("a", "panel")], &["process:sh", "run.output"]);

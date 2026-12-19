@@ -119,8 +119,12 @@ pub fn begin(root: &str, cfg: &RunConfig, op_id: &str) {
     });
 }
 
-/// A chunk of the run's output (cheap when nothing is captured).
+/// A chunk of the run's output (cheap when nothing is captured). The IDE's own lines (`system`:
+/// the command line, "Process finished…") are not curl's and stay out of the response.
 pub fn output(root: &str, config_id: &str, op_id: &str, stream: &str, text: &str) {
+    if stream == "system" {
+        return;
+    }
     CAPTURES.with(|c| {
         let mut c = c.borrow_mut();
         let Some(cap) = c.get_mut(&(root.to_string(), config_id.to_string())) else { return };
