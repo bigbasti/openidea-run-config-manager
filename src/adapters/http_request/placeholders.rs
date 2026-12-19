@@ -45,12 +45,41 @@ fn strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
     }
 }
 
-/// The distinct placeholders of `cfg`'s `typeOptions`, the URL's first, then in field order; the
+/// The fields of `typeOptions` the request sends, as curl's arguments are built from them: the
+/// selected auth and body, a custom proxy, a custom method. The others (and the assert script,
+/// which never runs) are not asked for.
+fn sent_fields(cfg: &RunConfig) -> Vec<&'static str> {
+    let mut keys = vec!["url", "queryParams", "headers"];
+    if cfg.opt_str("method") == "CUSTOM" {
+        keys.push("customMethod");
+    }
+    match cfg.opt_str("authKind") {
+        "basic" => keys.push("authBasic"),
+        "bearer" => keys.push("authBearer"),
+        "apiKey" => keys.push("authApiKey"),
+        "oauth-client-credentials" => keys.push("authOAuthClientCredentials"),
+        _ => {}
+    }
+    match cfg.opt_str("bodyKind") {
+        "json" | "raw" | "xml" => keys.push("bodyRaw"),
+        "form-urlencoded" => keys.push("bodyForm"),
+        _ => {}
+    }
+    if cfg.opt_str("proxyMode") == "custom" {
+        keys.extend(["proxyUrl", "proxyBypass"]);
+    }
+    keys
+}
+
+/// The distinct placeholders of the fields `cfg` sends, the URL's first, then in field order; the
 /// first default of a name wins.
 pub fn find(cfg: &RunConfig) -> Vec<Placeholder> {
-    let opts = cfg.to_value().get("typeOptions").cloned().unwrap_or(Value::Null);
-    let mut texts = vec![cfg.opt_str("url")];
-    strings(&opts, &mut texts);
+    let mut texts = Vec::new();
+    for key in sent_fields(cfg) {
+        if let Some(v) = cfg.opt(key) {
+            strings(v, &mut texts);
+        }
+    }
     let mut out: Vec<Placeholder> = Vec::new();
     for t in texts {
         for (_, name, default) in matches(t) {
@@ -84,11 +113,16 @@ fn substitute_value(v: &mut Value, values: &HashMap<String, String>) {
     }
 }
 
-/// `cfg` with every string of its `typeOptions` substituted.
+/// `cfg` with every string of its `typeOptions` substituted. A name without a value takes its
+/// first default ([`find`]) everywhere, as the dialog shows it.
 pub fn substitute(cfg: &RunConfig, values: &HashMap<String, String>) -> RunConfig {
+    let mut all = values.clone();
+    for p in find(cfg) {
+        all.entry(p.name).or_insert(p.default);
+    }
     let mut v = cfg.to_value();
     if let Some(opts) = v.get_mut("typeOptions") {
-        substitute_value(opts, values);
+        substitute_value(opts, &all);
     }
     RunConfig::from_value(v).unwrap_or_else(|_| cfg.clone())
 }
@@ -155,11 +189,32 @@ mod tests {
         let c = req(json!({"url":"https://x.de",
             "headers":[{"key":"Authorization","value":"Bearer {TOKEN:abc}","enabled":true}],
             "queryParams":[{"key":"page","value":"{PAGE:1}","enabled":true}],
-            "authBasic":{"username":"{USER:me}","password":""}}));
+            "authKind":"basic","authBasic":{"username":"{USER:me}","password":""}}));
         let names: Vec<String> = find(&c).into_iter().map(|p| p.name).collect();
         for n in ["TOKEN", "PAGE", "USER"] {
             assert!(names.contains(&n.to_string()), "{n} in {names:?}");
         }
+    }
+
+    #[test]
+    fn one_name_gets_one_value_its_first_default() {
+        let c = req(json!({"url":"https://api-{ENV:dev}.x.de","headers":[{"key":"X-Env","value":"{ENV:prod}","enabled":true}]}));
+        let s = substitute(&c, &HashMap::new());
+        assert_eq!(s.opt_str("url"), "https://api-dev.x.de");
+        assert_eq!(s.opt("headers").unwrap()[0]["value"], "dev");
+    }
+
+    #[test]
+    fn fields_that_are_not_sent_are_not_asked_for() {
+        let c = req(json!({"url":"https://x.de","authKind":"bearer","authBearer":{"token":"{TOKEN:t}"},
+            "authBasic":{"username":"{USER:me}","password":""},"bodyKind":"none","bodyRaw":"{\"a\":\"{BODY:b}\"}",
+            "bodyForm":[{"key":"k","value":"{FORM:f}","enabled":true}],"proxyMode":"system","proxyUrl":"http://{PROXY:p}:8080",
+            "assertScript":"expect(res).eql({status:200})"}));
+        let names: Vec<String> = find(&c).into_iter().map(|p| p.name).collect();
+        assert_eq!(names, vec!["TOKEN".to_string()]);
+        let c = req(json!({"url":"https://x.de","bodyKind":"json","bodyRaw":"{\"a\":\"{BODY:b}\"}","proxyMode":"custom","proxyUrl":"http://{PROXY:p}:8080"}));
+        let names: Vec<String> = find(&c).into_iter().map(|p| p.name).collect();
+        assert_eq!(names, vec!["BODY".to_string(), "PROXY".to_string()]);
     }
 
     #[test]

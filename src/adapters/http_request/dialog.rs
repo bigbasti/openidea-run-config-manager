@@ -4,8 +4,10 @@
 //! remembers the values and starts the request; Cancel or closing starts nothing.
 //!
 //! Page → plugin: `{cmd:"ready"}`, `{cmd:"run", values:{name:value}}`, `{cmd:"cancel"}` (the page
-//! closes itself after `run` and `cancel`).
-//! Plugin → page: `{cmd:"placeholders", name, rows:[{name, default, value}]}`.
+//! closes itself after `cancel`).
+//! Plugin → page: `{cmd:"placeholders", name, rows:[{name, default, value}]}`, `{cmd:"close"}`
+//! (after `run` was handled, so a close never overtakes the values; also for a page that has no
+//! request to ask for).
 
 use std::collections::HashMap;
 
@@ -97,15 +99,17 @@ pub fn on_view_event(event: ViewEvent, _ctx: &Invocation) {
     let Ok(msg) = serde_json::from_str::<Value>(&text) else { return };
     let result = match msg["cmd"].as_str().unwrap_or("") {
         "ready" => {
-            if let Some((root, id)) = pending() {
-                match config(&root, &id) {
-                    Some((_, cfg)) => post(&state(&root, &cfg)),
-                    None => post(&json!({"cmd": "placeholders", "name": "", "rows": []})),
-                }
+            match pending().and_then(|(root, id)| config(&root, &id).map(|(_, cfg)| (root, cfg))) {
+                Some((root, cfg)) => post(&state(&root, &cfg)),
+                None => post(&json!({"cmd": "close"})),
             }
             Ok(())
         }
-        "run" => run(&msg["values"]),
+        "run" => {
+            let r = run(&msg["values"]);
+            post(&json!({"cmd": "close"}));
+            r
+        }
         "cancel" => {
             let _ = storage::delete(PENDING_KEY);
             Ok(())

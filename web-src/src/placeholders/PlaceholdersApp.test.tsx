@@ -44,6 +44,10 @@ describe("PlaceholdersApp", () => {
     fireEvent.change(screen.getByLabelText("ENV"), { target: { value: "test" } });
     fireEvent.click(screen.getByRole("button", { name: "Run" }));
     expect(sent().at(-1)).toEqual({ cmd: "run", values: { ENV: "test", PATH: "orders" } });
+    // Closed by the plugin once it has the values (a close first could lose the run).
+    expect(closed).not.toHaveBeenCalled();
+    expect((screen.getByRole("button", { name: "Run" }) as HTMLButtonElement).disabled).toBe(true);
+    deliver({ cmd: "close" });
     expect(closed).toHaveBeenCalled();
   });
 

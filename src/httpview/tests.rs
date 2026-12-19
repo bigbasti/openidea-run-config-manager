@@ -230,6 +230,7 @@ mod placeholder_dialog {
         tree_run(&host, "a");
         send(&host, json!({"cmd":"run","values":{"ENV":"test","PATH":"items"}}));
         assert!(RunState::load(ROOT).get("a").is_some(), "started");
+        assert_eq!(rows(&host), json!({"cmd":"close"}), "the page closes once the run started");
         let kept = remembered(ROOT);
         assert_eq!((kept["ENV"].as_str(), kept["PATH"].as_str()), ("test", "items"));
         let path = crate::launch::scripts::script_path(ROOT, "rcm-a", Platform::Mac).unwrap();
@@ -253,6 +254,13 @@ mod placeholder_dialog {
         Main.handle(PD, ViewEvent::Other { kind: "closed".into(), data: "{}".into() }, &host.invocation()).unwrap();
         send(&host, json!({"cmd":"run","values":{"ENV":"x"}}));
         assert!(RunState::load(ROOT).get("a").is_none());
+    }
+
+    #[test]
+    fn a_page_without_a_request_closes() {
+        let (host, _p) = setup(vec![with_placeholders("a")], &["process:sh"]);
+        send(&host, json!({"cmd":"ready"}));
+        assert_eq!(rows(&host), json!({"cmd":"close"}));
     }
 
     #[test]

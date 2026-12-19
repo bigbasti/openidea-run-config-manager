@@ -1,7 +1,8 @@
 /**
  * The Request Placeholders dialog: before an HTTP request with `{NAME:DEFAULT}` placeholders runs
  * from the tree, one row per name, prefilled with the last value used (else the default). Run sends
- * the values (the plugin remembers them and starts the request); Cancel starts nothing.
+ * the values (the plugin remembers them, starts the request and closes the page); Cancel starts
+ * nothing.
  */
 import { useEffect, useState } from "react";
 
@@ -21,9 +22,12 @@ export function PlaceholdersApp() {
   const [name, setName] = useState<string | null>(null);
   const [rows, setRows] = useState<PlaceholderRow[]>([]);
   const [values, setValues] = useState<Record<string, string>>({});
+  const [sending, setSending] = useState(false);
 
   useEffect(() => {
     onMessage((msg) => {
+      // The plugin closes the page once it has the values (or has nothing to ask).
+      if (msg.cmd === "close") return close();
       if (msg.cmd !== "placeholders") return;
       const next = (msg.rows as PlaceholderRow[]) ?? [];
       setName(typeof msg.name === "string" ? msg.name : "");
@@ -36,8 +40,9 @@ export function PlaceholdersApp() {
   if (name === null) return <div className="empty">Loading…</div>;
 
   const run = () => {
+    if (sending) return;
+    setSending(true);
     post({ cmd: "run", values });
-    close();
   };
   const cancel = () => {
     post({ cmd: "cancel" });
@@ -75,7 +80,7 @@ export function PlaceholdersApp() {
         <button type="button" className="secondary" onClick={cancel}>
           Cancel
         </button>
-        <button type="submit" className="primary">
+        <button type="submit" className="primary" disabled={sending}>
           Run
         </button>
       </div>
