@@ -505,10 +505,11 @@ fn edit_opens_the_editor_dialog() {
 }
 
 #[test]
-fn activate_subscribes_run_json() {
+fn activate_subscribes_run_json_and_openidea_run_toml() {
     let host = MockHost::install().with_capabilities(&["project.read", "events", "storage"]);
     Main.activate(&host.context("bigbasti.run-config-manager")).unwrap();
-    assert_eq!(host.path_subscriptions().get("files-changed"), Some(&vec![".vscode/run.json".to_string()]));
+    let want: Vec<String> = [".vscode/run.json", ".openidea/run.toml", ".openidea/run.local.toml"].map(String::from).to_vec();
+    assert_eq!(host.path_subscriptions().get("files-changed"), Some(&want));
 }
 
 const HTTP_UNSUPPORTED: &str = "Running HTTP Requests configurations isn't supported in this build yet.";
@@ -1237,4 +1238,151 @@ fn a_debug_run_is_marked_and_the_action_starts_it() {
     crate::view::tree::push_tree(&project);
     let row = node(&last_tree(&host), "cfg:n");
     assert_eq!((row["debugging"].clone(), row["description"].clone()), (json!(true), json!("Debug")));
+}
+
+// ---- OpenIDEA's own run configurations (`.openidea/run.toml`) ----
+
+const RUN_TOML: &str = r#"
+[[configurations]]
+id = "user:server"
+name = "Server"
+kind = "npm"
+command = "npm"
+
+[[configurations]]
+name = "Lint"
+command = "make lint"
+folder = "Checks"
+"#;
+
+/// `/p` with one plugin configuration and two OpenIDEA ones; `ide.commands` granted when `commands`.
+/// The returned log records every IDE action run as `<id> <arg>`.
+fn native_host(commands: bool) -> (MockHost, std::rc::Rc<std::cell::RefCell<Vec<String>>>) {
+    let mut caps_list = vec!["project.read", "project.write", "events", "storage", "process:sh"];
+    if commands {
+        caps_list.push("ide.commands");
+    }
+    let host = MockHost::install().with_capabilities(&caps_list);
+    host.set_project_root(Some(ROOT));
+    caps::set(&caps_list.iter().map(|c| c.to_string()).collect::<Vec<_>>());
+    platform::set_for_test(Platform::Mac);
+    let file = json!({"version":"1.1.0","configurations":[cc("a", None)]});
+    host.add_file(".vscode/run.json", &serde_json::to_string_pretty(&file).unwrap());
+    host.add_file(".openidea/run.toml", RUN_TOML);
+    host.add_file(".openidea/run.local.toml", "[[configurations]]\nid = \"user:mine\"\nname = \"Mine\"\nkind = \"gradle\"\n");
+    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    for id in ["run.runConfig", "run.debugConfig", "run.stop"] {
+        let l = log.clone();
+        host.on_command(id, move |arg| {
+            l.borrow_mut().push(format!("{id} {}", arg.unwrap_or("-")));
+            Ok(None)
+        });
+    }
+    (host, log)
+}
+
+#[test]
+fn native_configs_are_grouped_last() {
+    let (host, _log) = native_host(true);
+    let project = host.invocation().project().unwrap();
+    let model = tree_model(&project);
+    assert_eq!(keys(&model), ["cfg:a", "oi-group", "oi:user:server", "oi:user:lint", "oi:user:mine"]);
+    let group = node(&model, "oi-group");
+    assert_eq!(group["kind"], "native-group");
+    assert_eq!(group["label"], "OpenIDEA Run Configs");
+    assert_eq!(group["description"], "(3)");
+    assert_eq!(group["expanded"], true);
+    let server = node(&model, "oi:user:server");
+    assert_eq!(server["kind"], "native");
+    assert_eq!(server["parent"], "oi-group");
+    assert_eq!(server["icon"], "npm");
+    assert_eq!(server["actions"], json!(["run", "debug", "stop"]));
+    let lint = node(&model, "oi:user:lint");
+    assert_eq!(lint["description"], "shell · Checks");
+    assert_eq!(lint["actions"], json!(["run", "stop"]), "a shell command has no debugger");
+    assert!(node(&model, "oi:user:mine")["tooltip"].as_str().unwrap().contains("run.local.toml"));
+}
+
+#[test]
+fn no_native_group_without_run_toml() {
+    let (_host, project) = setup(vec![cc("a", None)]);
+    assert_eq!(keys(&tree_model(&project)), ["cfg:a"]);
+}
+
+#[test]
+fn native_shown_even_without_run_json() {
+    let host = MockHost::install().with_capabilities(&["project.read", "project.write", "events", "storage", "process:sh"]);
+    host.set_project_root(Some(ROOT));
+    caps::set(&["process:sh".to_string()]);
+    host.add_file(".openidea/run.toml", RUN_TOML);
+    let project = host.invocation().project().unwrap();
+    let model = tree_model(&project);
+    assert_eq!(model["status"]["kind"], "missing");
+    assert_eq!(keys(&model)[0], "oi-group");
+}
+
+#[test]
+fn native_actions_run_ide_actions() {
+    let (host, log) = native_host(true);
+    action(&host, "run", "oi:user:server");
+    action(&host, "debug", "oi:user:server");
+    action(&host, "restart", "oi:user:lint");
+    action(&host, "stop", "oi:user:lint");
+    assert_eq!(
+        *log.borrow(),
+        ["run.runConfig user:server", "run.debugConfig user:server", "run.runConfig user:lint", "run.stop -"]
+    );
+    action(&host, "edit", "oi:user:mine");
+    action(&host, "edit-native", "oi-group");
+    assert_eq!(host.opened_edit_configurations(), [Some("user:mine".to_string()), None]);
+    assert!(host.configuration_runs().is_empty(), "never through the plugin's own run API");
+    assert!(RunState::load(ROOT).records.is_empty());
+}
+
+#[test]
+fn native_run_without_ide_commands_points_to_permissions() {
+    let (host, log) = native_host(false);
+    action(&host, "run", "oi:user:server");
+    assert!(log.borrow().is_empty());
+    let h: Vec<_> = host.project_notifications().into_iter().map(|(_, n)| n).collect();
+    assert_eq!(h.len(), 1);
+    assert!(h[0].notification.body.contains("ide.commands"));
+    assert_eq!(h[0].actions[0].command, "permissions");
+}
+
+#[test]
+fn native_action_failure_is_reported() {
+    let (host, _log) = native_host(true);
+    host.on_command("run.runConfig", |_| Err(openidea_plugin::Error::Failed("boom".into())));
+    action(&host, "run", "oi:user:server");
+    let errors: Vec<_> = host.notifications().into_iter().filter(|n| n.level == openidea_plugin::NotificationLevel::Error).collect();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].body, "Run: boom");
+}
+
+#[test]
+fn run_toml_change_pushes_the_tree_without_relisting() {
+    let (host, _log) = native_host(true);
+    let before = host.view_messages().len();
+    let batch = FilesChanged { project: Some(ROOT.into()), generation: None, created: vec![], modified: vec![format!("{ROOT}/.openidea/run.toml")], removed: vec![] };
+    Main.handle_events(&[Event::FilesChanged(batch)], &host.invocation());
+    assert!(host.view_messages().len() > before, "the tree is pushed");
+    assert!(host.refreshed_run_configurations().is_empty(), "run.toml is not the plugin's list");
+}
+
+#[test]
+fn toolbar_toggles_openidea_configs_per_project() {
+    let (host, _log) = native_host(true);
+    let project = host.invocation().project().unwrap();
+    let model = tree_model(&project);
+    assert_eq!((model["nativeCount"].clone(), model["showNative"].clone()), (json!(3), json!(true)), "shown by default");
+    send(&host, json!({"cmd":"toolbar","id":"toggle-native"}));
+    let model = last_tree(&host);
+    assert_eq!(model["showNative"], false);
+    assert_eq!(model["nativeCount"], 3, "the button stays: the count is still known");
+    assert_eq!(keys(&model), ["cfg:a"]);
+    send(&host, json!({"cmd":"toolbar","id":"toggle-native"}));
+    let model = last_tree(&host);
+    assert_eq!(model["showNative"], true);
+    assert!(keys(&model).contains(&"oi-group".to_string()));
 }

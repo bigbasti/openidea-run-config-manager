@@ -15,6 +15,7 @@ pub mod scanner;
 pub mod model;
 pub mod httpview;
 pub mod monitor;
+pub mod native;
 pub mod netmon;
 pub mod ports;
 pub mod probe;
@@ -35,7 +36,7 @@ impl Plugin for Main {
         runs::on_activate();
         monitor::on_activate();
         netmon::on_activate();
-        if let Err(e) = host::subscribe_paths("files-changed", &[".vscode/run.json"]) {
+        if let Err(e) = host::subscribe_paths("files-changed", &[".vscode/run.json", native::FILES[0], native::FILES[1]]) {
             host::log(LogLevel::Warn, &format!("subscribe run.json changes: {e}"));
         }
         Ok(())
@@ -46,21 +47,30 @@ impl Plugin for Main {
         // output chunks that changes nothing reads no project list and pushes nothing.
         let _ = runs::state::take_saved();
         let mut changed_files: Vec<String> = Vec::new();
+        let mut native_changed: Vec<String> = Vec::new();
         let mut all_changed = false;
         for e in events {
             match e {
                 Event::Timer(id) if id == editor::SLOW_TIMER => editor::on_timer(),
                 Event::Timer(id) if id == monitor::POLL_TIMER => monitor::on_timer(),
                 Event::Timer(id) if id == netmon::POLL_TIMER => netmon::on_timer(),
-                Event::FilesChanged(batch) => match batch.project.clone().or_else(|| ctx.project().and_then(|p| p.root().ok())) {
-                    Some(root) => changed_files.push(root),
-                    None => all_changed = true,
-                },
+                Event::FilesChanged(batch) => {
+                    // Only run.json feeds the IDE's list of this plugin's configurations; OpenIDEA's
+                    // own run.toml files change just the tree.
+                    let paths = batch.created.iter().chain(&batch.modified).chain(&batch.removed);
+                    let plugin_file = paths.clone().any(|p| p.replace('\\', "/").ends_with(".vscode/run.json"));
+                    let only_native = !plugin_file && paths.clone().next().is_some();
+                    match batch.project.clone().or_else(|| ctx.project().and_then(|p| p.root().ok())) {
+                        Some(root) if only_native => native_changed.push(root),
+                        Some(root) => changed_files.push(root),
+                        None => all_changed = true,
+                    }
+                }
                 other => runs::on_event(other),
             }
         }
         let saved = runs::state::take_saved();
-        if saved.is_empty() && changed_files.is_empty() && !all_changed {
+        if saved.is_empty() && changed_files.is_empty() && native_changed.is_empty() && !all_changed {
             return;
         }
         // `post_view_message` goes to the invocation's window when it has one, else to every window
@@ -78,7 +88,7 @@ impl Plugin for Main {
             if scope.as_ref().is_some_and(|s| *s != root) {
                 continue;
             }
-            if all_changed || changed_files.contains(&root) || (saved.contains(&root) && view::tree::tree_outdated(&root)) {
+            if all_changed || changed_files.contains(&root) || native_changed.contains(&root) || (saved.contains(&root) && view::tree::tree_outdated(&root)) {
                 view::push_tree(&p);
             }
         }

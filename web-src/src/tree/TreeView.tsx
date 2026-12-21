@@ -3,6 +3,7 @@ import type { KeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 
 import { isDark, onMessage, onThemeChange, post } from "../bridge/openidea";
 import { menuFor } from "./actions";
+import { Glyph } from "./icons";
 import { ContextMenu } from "./ContextMenu";
 import { Toolbar } from "./Toolbar";
 import { TreeRow } from "./TreeRow";
@@ -17,6 +18,8 @@ interface Visible {
   depth: number;
   /** A blank row goes before the first top-level folder when loose rows precede it (VS Code spacer). */
   spacer: boolean;
+  /** A divider line goes before the OpenIDEA Run Configs group when the plugin's own rows precede it. */
+  separator: boolean;
 }
 
 /** Pixels the pointer moves before a press on a row becomes a drag. */
@@ -89,15 +92,20 @@ function StatusBanner({ model }: { model: TreeModel }) {
   return null;
 }
 
+/** Shown above the tree while the project has no configurations of the plugin's own. */
 function EmptyHint() {
   return (
-    <div className="empty">
-      <p>No run configurations yet.</p>
-      <button type="button" className="link-button" onClick={() => send({ cmd: "toolbar", id: "add" })}>
-        Add Run Configuration
-      </button>
+    <div className="empty" role="note">
+      <p className="empty-title">No run configurations yet</p>
+      <p>
+        Use the{" "}
+        <button type="button" className="inline-plus" title="Add Run Configuration" aria-label="Add Run Configuration" onClick={() => send({ cmd: "toolbar", id: "add" })}>
+          <Glyph name="plus" />
+        </button>{" "}
+        button above to create run configurations for your project. They will appear here, and you can start them right from here.
+      </p>
       <button type="button" className="link-button" onClick={() => send({ cmd: "toolbar", id: "auto-create" })}>
-        Auto-create Configurations
+        Or auto-create them from the project
       </button>
     </div>
   );
@@ -150,7 +158,8 @@ export function TreeView() {
       for (const n of kids.get(parent) ?? []) {
         const firstFolder = depth === 0 && n.kind === "group" && !folders;
         if (firstFolder) folders = true;
-        out.push({ node: n, depth, spacer: firstFolder && out.length > 0 });
+        const separator = depth === 0 && n.kind === "native-group" && out.length > 0;
+        out.push({ node: n, depth, spacer: firstFolder && out.length > 0, separator });
         if (n.children && isExpanded(n)) walk(n.key, depth + 1);
       }
     };
@@ -261,7 +270,7 @@ export function TreeView() {
         else if (cur) toggle(cur);
         break;
       case "F2":
-        if (cur?.kind === "config" || cur?.kind === "invalid") act("edit", cur.key);
+        if (cur?.kind === "config" || cur?.kind === "invalid" || cur?.kind === "native") act("edit", cur.key);
         else if (cur?.kind === "group") act("rename-group", cur.key);
         break;
       case "Delete":
@@ -281,12 +290,18 @@ export function TreeView() {
     treeRef.current?.focus();
   }, []);
 
-  const showEmpty = model !== null && (model.status.kind === "missing" || (model.nodes.length === 0 && model.status.kind !== "broken"));
+  // OpenIDEA's own configurations alone still get the hint: the plugin has none yet.
+  const ownNodes = model?.nodes.filter((n) => n.kind !== "native-group" && n.kind !== "native").length ?? 0;
+  const showEmpty = model !== null && model.status.kind !== "broken" && (model.status.kind === "missing" || ownNodes === 0);
 
   const rootDrop = drag?.at?.mode === "root";
   return (
     <div className={drag ? "view dragging" : "view"}>
-      <Toolbar anyRunning={model?.anyRunning ?? false} onClick={(id) => send({ cmd: "toolbar", id })} />
+      <Toolbar
+        anyRunning={model?.anyRunning ?? false}
+        native={model?.nativeCount ? { count: model.nativeCount, shown: model.showNative ?? true } : undefined}
+        onClick={(id) => send({ cmd: "toolbar", id })}
+      />
       {model && <StatusBanner model={model} />}
       {showEmpty && <EmptyHint />}
       <div
@@ -297,9 +312,10 @@ export function TreeView() {
         onKeyDown={onKeyDown}
         aria-label="Run Configurations"
       >
-        {visible.map(({ node, depth, spacer }) => (
+        {visible.map(({ node, depth, spacer, separator }) => (
           <Fragment key={node.key}>
             {spacer && <div className="spacer" aria-hidden="true" />}
+            {separator && <div className="native-separator" role="separator" />}
             <TreeRow
               node={node}
               depth={depth}
@@ -318,7 +334,7 @@ export function TreeView() {
                 }
                 setSelected(node.key);
                 treeRef.current?.focus();
-                if (node.kind === "group" || node.kind === "type") toggle(node);
+                if (node.kind === "group" || node.kind === "type" || node.kind === "native-group") toggle(node);
               }}
               onDoubleClick={() => {
                 if (node.actions.includes("run")) act("run", node.key);

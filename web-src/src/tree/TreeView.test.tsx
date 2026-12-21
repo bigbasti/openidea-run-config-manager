@@ -373,3 +373,105 @@ describe("monitoring menu entries", () => {
     expect(labels({ ...live, netMonitored: true })).toContain("Open Network Monitor");
   });
 });
+
+describe("OpenIDEA run configurations and the first-run hint", () => {
+  beforeEach(() => install(true));
+
+  const natives = [
+    node({ key: "oi-group", kind: "native-group", label: "OpenIDEA Run Configs", description: "(2)", icon: "folder", children: true, expanded: true, actions: ["edit-native"] }),
+    node({ key: "oi:user:server", kind: "native", label: "Server", parent: "oi-group", icon: "npm", actions: ["run", "debug", "stop"] }),
+    node({ key: "oi:user:lint", kind: "native", label: "Lint", parent: "oi-group", icon: "bash", actions: ["run", "stop"] }),
+  ];
+
+  it("shows_the_hint_centred_on_top_while_the_plugin_has_no_configurations", () => {
+    render(<TreeView />);
+    deliver(model([], { status: { kind: "missing" } }));
+    const hint = screen.getByRole("note");
+    expect(hint.textContent).toContain("No run configurations yet");
+    expect(hint.textContent).toContain("button above to create run configurations for your project");
+    expect(hint.textContent).toContain("can start them right from here");
+    fireEvent.click(within(hint).getByTitle("Add Run Configuration"));
+    expect(sent()).toContainEqual({ cmd: "toolbar", id: "add" });
+  });
+
+  it("keeps_the_hint_next_to_openidea_configurations_only", () => {
+    render(<TreeView />);
+    deliver(model(natives, { status: { kind: "missing" } }));
+    expect(screen.getByRole("note")).toBeTruthy();
+    expect(row("Server")).toBeTruthy();
+  });
+
+  it("hides_the_hint_once_the_plugin_has_a_configuration", () => {
+    render(<TreeView />);
+    deliver(model([node({ key: "cfg:1", label: "API" }), ...natives]));
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+
+  it("runs_debugs_and_stops_openidea_configurations_inline", () => {
+    render(<TreeView />);
+    deliver(model(natives));
+    const server = row("Server");
+    fireEvent.mouseEnter(server);
+    fireEvent.click(within(server).getByTitle("Run"));
+    fireEvent.click(within(server).getByTitle("Debug"));
+    fireEvent.click(within(server).getByTitle("Stop"));
+    expect(sent()).toEqual(
+      expect.arrayContaining([
+        { cmd: "action", action: "run", key: "oi:user:server" },
+        { cmd: "action", action: "debug", key: "oi:user:server" },
+        { cmd: "action", action: "stop", key: "oi:user:server" },
+      ]),
+    );
+    const lint = row("Lint");
+    fireEvent.mouseEnter(lint);
+    expect(within(lint).queryByTitle("Debug")).toBeNull();
+  });
+
+  it("offers_restart_and_edit_in_the_context_menu_and_collapses_the_group", () => {
+    render(<TreeView />);
+    deliver(model(natives));
+    fireEvent.contextMenu(row("Server"));
+    fireEvent.click(screen.getByText("Restart"));
+    expect(sent()).toContainEqual({ cmd: "action", action: "restart", key: "oi:user:server" });
+    fireEvent.contextMenu(row("Server"));
+    fireEvent.click(screen.getByText("Edit in OpenIDEA…"));
+    expect(sent()).toContainEqual({ cmd: "action", action: "edit", key: "oi:user:server" });
+    fireEvent.click(row("OpenIDEA Run Configs"));
+    expect(screen.queryByText("Server")).toBeNull();
+    expect(sent()).toContainEqual({ cmd: "toggle", key: "oi-group", expanded: false });
+  });
+
+  it("draws_a_separator_line_between_the_plugins_rows_and_openidea_configurations", () => {
+    render(<TreeView />);
+    deliver(model([node({ key: "cfg:1", label: "API" }), ...natives], { nativeCount: 2, showNative: true }));
+    const sep = screen.getByRole("separator");
+    expect(sep.className).toBe("native-separator");
+    expect(sep.nextElementSibling?.getAttribute("data-key")).toBe("oi-group");
+  });
+
+  it("no_separator_when_openidea_configurations_come_first", () => {
+    render(<TreeView />);
+    deliver(model(natives, { nativeCount: 2, showNative: true }));
+    expect(screen.queryByRole("separator")).toBeNull();
+  });
+
+  it("toggles_openidea_configurations_from_the_toolbar", () => {
+    render(<TreeView />);
+    deliver(model([node({ key: "cfg:1", label: "API" }), ...natives], { nativeCount: 2, showNative: true }));
+    const hide = screen.getByTitle("Hide OpenIDEA Run Configs");
+    expect(hide.getAttribute("aria-pressed")).toBe("true");
+    expect(hide.querySelector("[data-glyph]")?.getAttribute("data-glyph")).toBe("eye");
+    fireEvent.click(hide);
+    expect(sent()).toContainEqual({ cmd: "toolbar", id: "toggle-native" });
+    deliver(model([node({ key: "cfg:1", label: "API" })], { nativeCount: 2, showNative: false }));
+    const show = screen.getByTitle("Show OpenIDEA Run Configs (2)");
+    expect(show.getAttribute("aria-pressed")).toBe("false");
+    expect(show.querySelector("[data-glyph]")?.getAttribute("data-glyph")).toBe("eye-closed");
+  });
+
+  it("no_toggle_without_openidea_configurations", () => {
+    render(<TreeView />);
+    deliver(model([node({ key: "cfg:1", label: "API" })], { nativeCount: 0, showNative: true }));
+    expect(screen.queryByTitle(/OpenIDEA Run Configs/)).toBeNull();
+  });
+});

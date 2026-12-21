@@ -8,9 +8,11 @@ export type Phase = "queued" | "preparing" | "starting" | "running" | "rebuildin
 
 /**
  * `group`: a user folder; `type`: the bucket of ungrouped configurations of one type (more than one);
- * `config`; `invalid`: an entry of run.json that failed validation; `dep`: a `dependsOn` entry.
+ * `config`; `invalid`: an entry of run.json that failed validation; `dep`: a `dependsOn` entry;
+ * `native-group`: the "OpenIDEA Run Configs" group; `native`: one of OpenIDEA's own saved configurations
+ * (`.openidea/run.toml`), started through the IDE, its run state unknown.
  */
-export type NodeKind = "group" | "type" | "config" | "invalid" | "dep";
+export type NodeKind = "group" | "type" | "config" | "invalid" | "dep" | "native-group" | "native";
 
 export interface BuildAction {
   id: string;
@@ -53,6 +55,10 @@ export interface TreeModel {
   status: { kind: StatusKind; error?: string };
   platform: Platform;
   anyRunning: boolean;
+  /** OpenIDEA's own saved configurations of the project (also while they are hidden). */
+  nativeCount?: number;
+  /** The tree lists them (the toolbar's eye button). */
+  showNative?: boolean;
   nodes: TreeNode[];
 }
 
