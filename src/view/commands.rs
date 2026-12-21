@@ -65,6 +65,10 @@ fn prompt_err(e: Error) -> String {
 /// The row a page key names.
 enum Target {
     Config(String),
+    /// One of OpenIDEA's own saved configurations (`oi:<id>`).
+    Native(String),
+    /// The "OpenIDEA Run Configs" group.
+    NativeGroup,
     Invalid(usize),
     Group(String),
     Unknown,
@@ -92,6 +96,12 @@ fn resolve_dep(file: &RunFile, rest: &str) -> Option<String> {
 }
 
 fn target(project: &Project, key: &str) -> Target {
+    if let Some(id) = key.strip_prefix(super::tree::NATIVE_PREFIX) {
+        return Target::Native(id.to_string());
+    }
+    if key == super::tree::NATIVE_GROUP_KEY {
+        return Target::NativeGroup;
+    }
     if let Some(id) = key.strip_prefix("cfg:") {
         return Target::Config(id.to_string());
     }
@@ -203,6 +213,8 @@ fn action(project: &Project, action: &str, key: &str) -> Result<(), String> {
         };
     }
     match (action, t) {
+        ("run" | "debug" | "stop" | "restart" | "edit", Target::Native(id)) => crate::native::act(project, action, &id),
+        ("edit-native", Target::NativeGroup) => host::open_edit_configurations(None).map_err(|e| e.to_string()),
         ("run", Target::Config(id)) if asks_placeholders(project, &id) => {
             crate::adapters::http_request::dialog::open(project, &find_config(project, &id)?)
         }
@@ -519,6 +531,10 @@ fn toolbar(project: &Project, id: &str) -> Result<(), String> {
         "stop-all" => stop_all(project),
         "find-blocking-ports" => crate::ports::dialog::open(project),
         "refresh" => Ok(()),
+        "toggle-native" => {
+            super::tree::toggle_native(&project.root().map_err(|e| e.to_string())?);
+            Ok(())
+        }
         "open-run-json" => open_run_json(project, None),
         "permissions" => host::open_permissions().map_err(|e| e.to_string()),
         other => {

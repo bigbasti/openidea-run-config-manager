@@ -25,6 +25,9 @@ that is blocking a port.
 - **Fix "port already in use".** Before a start the plugin checks the configuration's ports and
   offers to stop the process holding one. *Find Blocking Ports* lists every listening port with its
   process.
+- **OpenIDEA's own configurations too.** Configurations saved in OpenIDEA (`.openidea/run.toml`)
+  are listed in an *OpenIDEA Run Configs* group, where you can run, debug, restart and stop them.
+  The eye button in the toolbar hides or shows this group.
 - **Shared with VS Code.** Configurations live in `.vscode/run.json`, the same file the
   [VS Code extension](https://github.com/bigbasti/run-config-manager) uses, so a team can mix both
   editors and commit the file.
@@ -78,6 +81,10 @@ makes are indented under the request that made them.
 - **Debugging Java, Python and Go:** the app starts waiting for a debugger on its debug port (5005
   for Java by default). Attach with **Run › Attach to Process** or a remote debug configuration.
   JavaScript debugging attaches automatically.
+- **OpenIDEA Run Configs:** these run in OpenIDEA's Run tool window, and their status shows there,
+  not in the tree. Restart runs the configuration again, and OpenIDEA offers to stop the running
+  one first. Stop uses OpenIDEA's Stop: it stops the only run, or lets you pick one when several
+  are running. Plugins can't stop another plugin's or the IDE's runs directly.
 - OpenIDEA's own Run button picks up new and changed configurations by itself (OpenIDEA 0.1.61
   or newer); there is no need for **Reload Run Configurations** any more.
 
@@ -87,12 +94,13 @@ OpenIDEA asks you to allow these when you install the plugin:
 
 | Permission | Why |
 | --- | --- |
-| Read the project (`project.read`) | Reads `.vscode/run.json` and recognises your project types. |
+| Read the project (`project.read`) | Reads `.vscode/run.json` and OpenIDEA's `.openidea/run.toml`, and recognises your project types. |
 | Write project files (`project.write`) | Saves your configurations to `.vscode/run.json`. Nothing else is written. |
 | Events, storage | Keeps the tree up to date and remembers folders you collapsed. |
 | Run `sh` / `powershell` (optional) | Starts your configurations, detects installed tools and lists listening ports. It stops a process only after you confirm. Without it nothing can be started. |
 | Run output, build info (optional) | Shows run status and lists installed JDKs, Maven and Gradle. |
 | Clipboard (optional) | Network monitor: Copy as cURL, copy a URL or a body. |
+| Run IDE commands (`ide.commands`, optional) | Runs, debugs and stops OpenIDEA's own run configurations from the tree. Without it they are listed but can't be started from here. |
 
 Java monitoring opens a JMX port bound to `127.0.0.1`, so it can't be reached from other machines.
 The network monitor's receiver also listens on `127.0.0.1` only, and passwords, tokens and cookies

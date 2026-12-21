@@ -189,6 +189,25 @@
   height: 22px;
 }
 
+/* Sets OpenIDEA's own run configurations apart from the plugin's. */
+.native-separator {
+  height: 0;
+  margin: 10px 12px 6px;
+  border-top: 1px solid var(--vscode-menu-border, var(--vscode-input-border));
+}
+
+.row[data-key="oi-group"] .label {
+  font-size: 0.85em;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--vscode-descriptionForeground);
+}
+
+.icon-button[aria-pressed="true"] {
+  background: var(--vscode-toolbar-hoverBackground);
+}
+
 /* ---- state colours (VS Code charts.* colours) ---- */
 
 .tone-success {
@@ -238,6 +257,43 @@
 .banner p,
 .empty p {
   margin: 0 0 4px;
+}
+
+/* The first-run hint: centred at the top of the tool window. */
+.empty {
+  margin: 16px 16px 12px;
+  text-align: center;
+  color: var(--vscode-descriptionForeground);
+}
+
+.empty .empty-title {
+  margin-bottom: 6px;
+  color: var(--vscode-foreground);
+  font-weight: 600;
+}
+
+.empty .link-button {
+  margin: 6px auto 0;
+  text-align: center;
+}
+
+.inline-plus {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  vertical-align: middle;
+  border: 1px solid var(--vscode-input-border, var(--vscode-menu-border));
+  border-radius: 4px;
+  background: none;
+  color: var(--vscode-foreground);
+  cursor: pointer;
+}
+
+.inline-plus:hover {
+  background: var(--vscode-toolbar-hoverBackground);
 }
 
 .banner-warning {

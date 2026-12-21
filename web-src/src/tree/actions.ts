@@ -22,14 +22,23 @@ export const ACTIONS: Record<string, ActionInfo> = {
   open: { title: "Open run.json", glyph: "go-to-file" },
   "add-item": { title: "Add Sub-folder or Configuration…", glyph: "plus" },
   "run-group-sequential": { title: "Run All Sequentially", glyph: "run-all" },
+  "edit-native": { title: "Edit OpenIDEA Run Configurations…", glyph: "edit" },
 };
 
 export interface ToolbarButton extends ActionInfo {
   id: string;
+  /** A toggle button's state. */
+  pressed?: boolean;
 }
 
-/** The view title buttons, in the VS Code `navigation@n` order. */
-export function toolbarButtons(anyRunning: boolean): ToolbarButton[] {
+/** The OpenIDEA Run Configs toggle: shown when the project has any; `undefined` when it has none. */
+export interface NativeToggle {
+  count: number;
+  shown: boolean;
+}
+
+/** The view title buttons, in the VS Code `navigation@n` order, then the OpenIDEA Run Configs toggle. */
+export function toolbarButtons(anyRunning: boolean, native?: NativeToggle): ToolbarButton[] {
   const all: ToolbarButton[] = [
     { id: "add", title: "Add Run Configuration", glyph: "plus" },
     { id: "auto-create", title: "Auto-create Configurations", glyph: "sparkle" },
@@ -38,6 +47,14 @@ export function toolbarButtons(anyRunning: boolean): ToolbarButton[] {
     { id: "open-run-json", title: "Open run.json", glyph: "json" },
     { id: "find-blocking-ports", title: "Find Blocking Ports", glyph: "plug" },
   ];
+  if (native && native.count > 0) {
+    all.push({
+      id: "toggle-native",
+      title: native.shown ? "Hide OpenIDEA Run Configs" : `Show OpenIDEA Run Configs (${native.count})`,
+      glyph: native.shown ? "eye" : "eye-closed",
+      pressed: native.shown,
+    });
+  }
   return all.filter((b) => b.id !== "stop-all" || anyRunning);
 }
 
@@ -104,6 +121,18 @@ export function menuFor(node: TreeNode): MenuEntry[][] {
           { label: "Delete Group", action: "delete-group" },
         ],
       ];
+    case "native":
+      return [
+        [
+          { label: "Run", action: "run" },
+          ...(node.actions.includes("debug") ? [{ label: "Debug", action: "debug" }] : []),
+          { label: "Restart", action: "restart" },
+          { label: "Stop", action: "stop" },
+        ],
+        [{ label: "Edit in OpenIDEA…", action: "edit" }],
+      ];
+    case "native-group":
+      return [[{ label: "Edit OpenIDEA Run Configurations…", action: "edit-native" }]];
     case "invalid":
       return [
         [

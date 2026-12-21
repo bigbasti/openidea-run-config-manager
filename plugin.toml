@@ -24,10 +24,10 @@ activation = [
 
 [capabilities]
 required = ["project.read", "project.write", "events", "storage"]
-optional = ["process:sh", "process:powershell", "run.output", "build.read", "clipboard"]
+optional = ["process:sh", "process:powershell", "run.output", "build.read", "clipboard", "ide.commands"]
 
 [capabilities.reasons]
-"project.read" = "Reads .vscode/run.json and detects project types (npm, Gradle, Maven, ...)."
+"project.read" = "Reads .vscode/run.json and OpenIDEA's .openidea/run.toml, and detects project types (npm, Gradle, Maven, ...)."
 "project.write" = "Saves your run configurations to .vscode/run.json."
 "events" = "Reacts to file changes and run start/exit/output to keep the tree live."
 "storage" = "Remembers per-project UI state such as collapsed groups."
@@ -36,6 +36,7 @@ optional = ["process:sh", "process:powershell", "run.output", "build.read", "cli
 "run.output" = "Shows the output of runs started from the tree."
 "build.read" = "Lists installed JDKs, Maven and Gradle for the editor."
 "clipboard" = "Network Monitor: Copy as cURL, copy a URL or a body."
+"ide.commands" = "Runs, debugs and stops OpenIDEA's own run configurations (.openidea/run.toml) from the tool window."
 
 [[contributes.views]]
 id = "configs"

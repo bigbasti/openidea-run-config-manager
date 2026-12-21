@@ -42,6 +42,21 @@ fn save_expansion(root: &str, state: &BTreeMap<String, String>) {
     };
 }
 
+fn show_native_key(root: &str) -> String {
+    format!("show-native/{}", fnv1a64_hex(root))
+}
+
+/// Whether the tree lists OpenIDEA's own run configurations (the toolbar's eye button; default on).
+pub(crate) fn show_native(root: &str) -> bool {
+    host::storage::get(&show_native_key(root)).ok().flatten().as_deref() != Some("false")
+}
+
+/// Flips [`show_native`].
+pub(crate) fn toggle_native(root: &str) {
+    let key = show_native_key(root);
+    let _ = if show_native(root) { host::storage::set(&key, "false") } else { host::storage::delete(&key) };
+}
+
 /// Records one expand/collapse choice.
 pub(crate) fn set_expanded(root: &str, key: &str, expanded: bool) {
     let mut state = load_expansion(root);
@@ -580,6 +595,69 @@ fn rows(project: &Project, file: &RunFile, runs: &RunState, expansion: &BTreeMap
     (b.nodes, b.any_running)
 }
 
+/// Key of the "OpenIDEA Run Configs" group row; its configurations are `oi:<id>`.
+pub(crate) const NATIVE_GROUP_KEY: &str = "oi-group";
+pub(crate) const NATIVE_PREFIX: &str = "oi:";
+
+/// The IDE's own saved configurations, last, under one "OpenIDEA Run Configs" group (only when
+/// there are any). Their run state is unknown to the plugin, so Run, Debug and Stop are always offered.
+fn native_rows(project: &Project, configs: Vec<crate::native::NativeConfig>, expansion: &BTreeMap<String, String>, nodes: &mut Vec<Value>) {
+    if configs.is_empty() {
+        return;
+    }
+    let mut b = Builder { project, configs: &[], runs: &RunState::empty(""), expansion, nodes: std::mem::take(nodes), any_running: false };
+    b.push(Row {
+        key: NATIVE_GROUP_KEY,
+        kind: "native-group",
+        label: "OpenIDEA Run Configs",
+        description: Some(format!("({})", configs.len())),
+        tooltip: Some(
+            "Run configurations saved in OpenIDEA (.openidea/run.toml and run.local.toml).\n\nRun, Debug and Restart start them in OpenIDEA's Run tool window; Stop uses OpenIDEA's Stop. Their run state shows in the Run tool window.".into(),
+        ),
+        icon: "folder",
+        state: None,
+        reattached: false,
+        debugging: false,
+        parent: None,
+        children: true,
+        expanded_default: true,
+        actions: &["edit-native"],
+        build_actions: vec![],
+    });
+    for cfg in &configs {
+        let key = format!("{NATIVE_PREFIX}{}", cfg.id);
+        let mut tip = format!("{} ({})", cfg.name, cfg.kind);
+        if !cfg.command.is_empty() {
+            tip.push_str(&format!("\nCommand: {}", cfg.command));
+        }
+        if let Some(folder) = &cfg.folder {
+            tip.push_str(&format!("\nFolder: {folder}"));
+        }
+        tip.push_str(if cfg.local { "\nStored in .openidea/run.local.toml" } else { "\nStored in .openidea/run.toml" });
+        let description = match &cfg.folder {
+            Some(folder) => format!("{} · {folder}", cfg.kind),
+            None => cfg.kind.clone(),
+        };
+        b.push(Row {
+            key: &key,
+            kind: "native",
+            label: &cfg.name,
+            description: Some(description),
+            tooltip: Some(tip),
+            icon: crate::native::brand(&cfg.kind),
+            state: None,
+            reattached: false,
+            debugging: false,
+            parent: Some(NATIVE_GROUP_KEY),
+            children: false,
+            expanded_default: false,
+            actions: if crate::native::debuggable(cfg) { &["run", "debug", "stop"] } else { &["run", "stop"] },
+            build_actions: vec![],
+        });
+    }
+    *nodes = b.nodes;
+}
+
 fn platform_name(p: Platform) -> &'static str {
     match p {
         Platform::Mac => "mac",
@@ -599,12 +677,19 @@ pub fn tree_model(project: &Project) -> Value {
         Loaded::Broken { error, last_good } => (json!({"kind": "broken", "error": error}), last_good),
     };
     let mut expansion = load_expansion(&root);
-    let (nodes, any_running) = match &file {
+    let (mut nodes, any_running) = match &file {
         Some(f) => rows(project, f, &RunState::load(&root), &expansion),
         None => (Vec::new(), false),
     };
+    let own = nodes.len();
+    let natives = crate::native::load(project);
+    let native_count = natives.len();
+    let show = show_native(&root);
+    if show {
+        native_rows(project, natives, &expansion, &mut nodes);
+    }
     // Forget choices for rows that no longer exist (CollapseStateStore.prune).
-    if file.is_some() {
+    if file.is_some() || nodes.len() > own {
         let live: HashSet<&str> = nodes.iter().filter_map(|n| n["key"].as_str()).collect();
         let before = expansion.len();
         expansion.retain(|k, _| live.contains(k.as_str()));
@@ -617,6 +702,8 @@ pub fn tree_model(project: &Project) -> Value {
         "status": status,
         "platform": platform_name(platform),
         "anyRunning": any_running,
+        "nativeCount": native_count,
+        "showNative": show,
         "nodes": nodes,
     })
 }
